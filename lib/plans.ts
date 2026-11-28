@@ -40,6 +40,45 @@ export const PLAN_PRICES: Record<OfficialPlan, { monthly: number; yearly: number
   ADVANCED: { monthly: 89.9, yearly: 899.0 },
 };
 
+export const PLAN_RANK: Record<OfficialPlan, number> = {
+  BASIC: 1,
+  MEDIUM: 2,
+  ADVANCED: 3,
+};
+
+export const PLAN_LIMITS: Record<
+  OfficialPlan,
+  {
+    maxProfessionals: number;
+    maxActivePackagesPerClient: number | null;
+    hasFinance: boolean;
+    hasLoyalty: boolean;
+    hasSelfService: boolean;
+  }
+> = {
+  BASIC: {
+    maxProfessionals: 1,
+    maxActivePackagesPerClient: 1,
+    hasFinance: false,
+    hasLoyalty: false,
+    hasSelfService: false,
+  },
+  MEDIUM: {
+    maxProfessionals: 2,
+    maxActivePackagesPerClient: 3,
+    hasFinance: true,
+    hasLoyalty: true,
+    hasSelfService: false,
+  },
+  ADVANCED: {
+    maxProfessionals: 30,
+    maxActivePackagesPerClient: null,
+    hasFinance: true,
+    hasLoyalty: true,
+    hasSelfService: true,
+  },
+};
+
 /**
  * Normaliza qualquer valor armazenado (inclusive valores legados como "TRIAL", "ACTIVE", "FULL")
  * para um dos três planos oficiais: "BASIC", "MEDIUM" ou "ADVANCED".
@@ -113,11 +152,25 @@ export function formatSubscriptionStatus(
       badgeClass: "border-orange-500/30 text-orange-700 dark:text-orange-300 bg-orange-500/10",
     };
   }
-  if (s === "SUSPENDED" || s === "CANCELLED") {
+  if (s === "SUSPENDED") {
     return {
       label: "Acesso Suspenso",
       isTrial: false,
       badgeClass: "border-red-500/30 text-red-700 dark:text-red-300 bg-red-500/10",
+    };
+  }
+  if (s === "CANCELLED") {
+    return {
+      label: "Assinatura Cancelada",
+      isTrial: false,
+      badgeClass: "border-red-500/30 text-red-700 dark:text-red-300 bg-red-500/10",
+    };
+  }
+  if (s === "INACTIVE") {
+    return {
+      label: "Inativo",
+      isTrial: false,
+      badgeClass: "border-zinc-500/30 text-zinc-700 dark:text-zinc-300 bg-zinc-500/10",
     };
   }
   return {

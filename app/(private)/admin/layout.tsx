@@ -19,7 +19,9 @@ export default function AdminLayout({
 
   const [subscriptionState, setSubscriptionState] = useState<{
     isBlocked: boolean;
-    status?: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED";
+    status?: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED" | "INACTIVE";
+    plan?: string;
+    daysRemaining?: number;
     reason?: string;
   } | null>(null);
 
@@ -29,6 +31,8 @@ export default function AdminLayout({
       setSubscriptionState({
         isBlocked: Boolean(sub.isBlocked),
         status: sub.status,
+        plan: sub.plan,
+        daysRemaining: sub.daysRemaining,
         reason: sub.reason,
       });
     }).catch(() => {
@@ -48,7 +52,12 @@ export default function AdminLayout({
   return (
     <SidebarProvider>
       <div className="flex min-h-screen w-full bg-background">
-        <AdminSidebar isBlocked={subscriptionState?.isBlocked} />
+        <AdminSidebar
+          isBlocked={subscriptionState?.isBlocked}
+          subscriptionPlan={subscriptionState?.plan}
+          subscriptionStatus={subscriptionState?.status}
+          daysRemaining={subscriptionState?.daysRemaining}
+        />
         <SidebarInset className="flex flex-col flex-1">
           <main className="flex-1 overflow-y-auto custom-scrollbar">
             {shouldBlockAccess ? (

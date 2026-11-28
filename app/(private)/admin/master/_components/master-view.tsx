@@ -8,6 +8,8 @@ import {
   manuallyVerifyAdminEmail,
   resendClientActivationEmail,
   extendClientTrial,
+  activateClientSubscription,
+  suspendClientSubscription,
 } from "@/app/actions/master";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -34,6 +36,8 @@ import {
   CheckCircle2,
   Clock,
   BarChart3,
+  Unlock,
+  Loader2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { formatPhone } from "@/lib/utils";
@@ -178,6 +182,99 @@ export function MasterView({ initialData }: MasterViewProps) {
     }
   };
 
+  // Ação: Ativar assinatura / Liberar acesso do cliente (+30 dias)
+  const handleActivateClient = async (organizationId: string, days = 30) => {
+    setLoadingActionId(`activate-${organizationId}`);
+    try {
+      const res = await activateClientSubscription(organizationId, days);
+      if (res.success) {
+        toast.success(res.message);
+        setData((prev) => ({
+          ...prev,
+          summary: {
+            ...prev.summary,
+            activeCount: prev.summary.activeCount + 1,
+            trialCount: Math.max(0, prev.summary.trialCount - 1),
+          },
+          clinics: prev.clinics.map((c) => {
+            if (c.id === organizationId) {
+              return {
+                ...c,
+                subscription_status: "ACTIVE",
+                current_period_end: res.current_period_end || c.current_period_end,
+                days_until_expiration: res.days_until_expiration ?? c.days_until_expiration,
+                owner: c.owner ? { ...c.owner, active: true } : c.owner,
+              };
+            }
+            return c;
+          }),
+        }));
+        if (selectedClinic?.id === organizationId) {
+          setSelectedClinic((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  subscription_status: "ACTIVE",
+                  current_period_end: res.current_period_end || prev.current_period_end,
+                  days_until_expiration: res.days_until_expiration ?? prev.days_until_expiration,
+                  owner: prev.owner ? { ...prev.owner, active: true } : prev.owner,
+                }
+              : null
+          );
+        }
+      } else {
+        toast.error(res.error || "Erro ao ativar cliente.");
+      }
+    } catch {
+      toast.error("Erro inesperado ao ativar cliente.");
+    } finally {
+      setLoadingActionId(null);
+    }
+  };
+
+  // Ação: Suspender acesso do cliente
+  const handleSuspendClient = async (organizationId: string) => {
+    setLoadingActionId(`suspend-${organizationId}`);
+    try {
+      const res = await suspendClientSubscription(organizationId);
+      if (res.success) {
+        toast.success(res.message);
+        setData((prev) => ({
+          ...prev,
+          summary: {
+            ...prev.summary,
+            activeCount: Math.max(0, prev.summary.activeCount - 1),
+          },
+          clinics: prev.clinics.map((c) => {
+            if (c.id === organizationId) {
+              return {
+                ...c,
+                subscription_status: "SUSPENDED",
+              };
+            }
+            return c;
+          }),
+        }));
+        if (selectedClinic?.id === organizationId) {
+          setSelectedClinic((prev) =>
+            prev
+              ? {
+                  ...prev,
+                  subscription_status: "SUSPENDED",
+                }
+              : null
+          );
+        }
+      } else {
+        toast.error(res.error || "Erro ao suspender cliente.");
+      }
+    } catch {
+      toast.error("Erro inesperado ao suspender cliente.");
+    } finally {
+      setLoadingActionId(null);
+    }
+  };
+
   return (
     <div className="flex flex-col gap-6 w-full">
       {/* Navegação por Tabs Minimalistas */}
@@ -222,6 +319,8 @@ export function MasterView({ initialData }: MasterViewProps) {
               onVerifyEmail={handleVerifyEmail}
               onResendEmail={handleResendEmail}
               onExtendTrial={handleExtendTrial}
+              onActivateClient={handleActivateClient}
+              onSuspendClient={handleSuspendClient}
               loadingActionId={loadingActionId}
             />
           ) : (
@@ -370,19 +469,41 @@ export function MasterView({ initialData }: MasterViewProps) {
                               </span>
                             </TableCell>
 
-                            {/* Ação (Centralizada) */}
+                            {/* Ação (Centralizada com Ativação Rápida em 1 Clique) */}
                             <TableCell className="py-4 text-center">
-                              <Button
-                                variant="outline"
-                                size="sm"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  setSelectedClinic(clinic);
-                                }}
-                                className="h-8 px-3 text-xs text-foreground hover:text-primary hover:border-primary/50 font-medium rounded-xl transition-colors cursor-pointer"
-                              >
-                                Gerenciar
-                              </Button>
+                              <div className="flex items-center justify-center gap-1.5">
+                                {clinic.subscription_status !== "ACTIVE" && (
+                                  <Button
+                                    size="sm"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      handleActivateClient(clinic.id, 30);
+                                    }}
+                                    disabled={loadingActionId === `activate-${clinic.id}`}
+                                    className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-xl transition-colors cursor-pointer gap-1"
+                                    title="Liberar acesso com 1 clique (+30 dias)"
+                                  >
+                                    {loadingActionId === `activate-${clinic.id}` ? (
+                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                    ) : (
+                                      <Unlock className="h-3.5 w-3.5" />
+                                    )}
+                                    Ativar
+                                  </Button>
+                                )}
+
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    setSelectedClinic(clinic);
+                                  }}
+                                  className="h-8 px-3 text-xs text-foreground hover:text-primary hover:border-primary/50 font-medium rounded-xl transition-colors cursor-pointer"
+                                >
+                                  Gerenciar
+                                </Button>
+                              </div>
                             </TableCell>
                           </TableRow>
                         );

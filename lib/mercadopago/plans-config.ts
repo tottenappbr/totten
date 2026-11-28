@@ -50,3 +50,32 @@ export const MP_SUBSCRIPTION_PLANS = {
 export type PlanType = "basic" | "medium" | "advanced";
 export type BillingCycle = "monthly" | "yearly";
 
+/**
+ * Localiza o plano oficial e o ciclo de cobrança a partir do preapproval_plan_id do Mercado Pago.
+ */
+export function findPlanByPreapprovalId(preapprovalPlanId?: string | null): {
+  plan: "BASIC" | "MEDIUM" | "ADVANCED";
+  planId: PlanType;
+  cycle: BillingCycle;
+} | null {
+  if (!preapprovalPlanId) return null;
+
+  const cycles: BillingCycle[] = ["monthly", "yearly"];
+  const planKeys: PlanType[] = ["basic", "medium", "advanced"];
+
+  for (const cycle of cycles) {
+    for (const planKey of planKeys) {
+      const cfg = MP_SUBSCRIPTION_PLANS[cycle][planKey];
+      if (cfg.preapprovalPlanId === preapprovalPlanId) {
+        return {
+          plan: planKey.toUpperCase() as "BASIC" | "MEDIUM" | "ADVANCED",
+          planId: planKey,
+          cycle,
+        };
+      }
+    }
+  }
+
+  return null;
+}
+

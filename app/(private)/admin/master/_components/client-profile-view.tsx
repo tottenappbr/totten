@@ -1,7 +1,7 @@
 // app/(private)/admin/master/_components/client-profile-view.tsx
 "use client";
 
-import { useState } from "react";
+import { useState, useEffect } from "react";
 import {
   type MasterClinicItem,
   updateClientPassword,
@@ -37,6 +37,10 @@ import {
   ChevronDown,
   ChevronUp,
   Edit3,
+  Unlock,
+  Lock,
+  Zap,
+  AlertTriangle,
 } from "lucide-react";
 import { Whatsapp } from "@boxicons/react";
 import { toast } from "sonner";
@@ -49,6 +53,8 @@ interface ClientProfileViewProps {
   onVerifyEmail: (adminId: string, clinicId: string) => Promise<void>;
   onResendEmail: (adminId: string) => Promise<void>;
   onExtendTrial: (organizationId: string) => Promise<void>;
+  onActivateClient: (organizationId: string, days?: number) => Promise<void>;
+  onSuspendClient: (organizationId: string) => Promise<void>;
   loadingActionId: string | null;
 }
 
@@ -59,6 +65,8 @@ export function ClientProfileView({
   onVerifyEmail,
   onResendEmail,
   onExtendTrial,
+  onActivateClient,
+  onSuspendClient,
   loadingActionId,
 }: ClientProfileViewProps) {
   // Controle de colapso do formulário de edição cadastral
@@ -87,6 +95,27 @@ export function ClientProfileView({
 
   const [savingDetails, setSavingDetails] = useState(false);
 
+  // Sincroniza formulário caso os dados da clínica sejam atualizados externamente (ex: ativação em 1 clique)
+  useEffect(() => {
+    setFormData((prev) => ({
+      ...prev,
+      name: clinic.name || "",
+      trade_name: clinic.trade_name || "",
+      document: clinic.document || "",
+      responsible_name: clinic.responsible_name || "",
+      responsible_display_name: clinic.responsible_display_name || "",
+      email_admin: clinic.email_admin || "",
+      phone_whatsapp: clinic.phone_whatsapp || "",
+      phone_landline: clinic.phone_landline || "",
+      address: clinic.address || "",
+      plan: clinic.plan || "BASIC",
+      subscription_status: clinic.subscription_status || "ACTIVE",
+      current_period_end: clinic.current_period_end
+        ? new Date(clinic.current_period_end).toISOString().split("T")[0]
+        : "",
+    }));
+  }, [clinic.subscription_status, clinic.current_period_end, clinic.plan, clinic.name]);
+
   // Estado para redefinição de senha
   const [newPassword, setNewPassword] = useState("");
   const [updatingPassword, setUpdatingPassword] = useState(false);
@@ -110,6 +139,11 @@ export function ClientProfileView({
     clinic.trial_days_left,
     clinic.current_period_end
   );
+
+  const isSubscriptionActive = clinic.subscription_status === "ACTIVE";
+  const isTrial = clinic.subscription_status === "TRIAL";
+  const isTrialExpired = isTrial && (clinic.trial_days_left === null || clinic.trial_days_left <= 0);
+  const isBlockedOrInactive = !isSubscriptionActive && (!isTrial || isTrialExpired);
 
   // Salvar alterações cadastrais
   const handleSaveDetails = async (e: React.FormEvent) => {
@@ -263,8 +297,40 @@ export function ClientProfileView({
           </div>
         </div>
 
-        {/* Links Externos: WhatsApp e Página Pública */}
-        <div className="flex items-center gap-2 self-start md:self-auto pt-2 md:pt-0">
+        {/* Links Externos e Ações Rápidas de Acesso */}
+        <div className="flex flex-wrap items-center gap-2 self-start md:self-auto pt-2 md:pt-0">
+          {!isSubscriptionActive ? (
+            <Button
+              size="sm"
+              disabled={loadingActionId === `activate-${clinic.id}`}
+              onClick={() => onActivateClient(clinic.id, 30)}
+              className="rounded-xl text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-1.5 shadow-sm shadow-emerald-600/20 cursor-pointer h-8"
+            >
+              {loadingActionId === `activate-${clinic.id}` ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Unlock className="h-3.5 w-3.5" />
+              )}
+              Liberar Acesso (+30d)
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              size="sm"
+              disabled={loadingActionId === `activate-${clinic.id}`}
+              onClick={() => onActivateClient(clinic.id, 30)}
+              className="rounded-xl text-xs border-emerald-500/40 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/10 font-medium gap-1.5 h-8 cursor-pointer"
+              title="Adicionar mais 30 dias de vigência à assinatura"
+            >
+              {loadingActionId === `activate-${clinic.id}` ? (
+                <Loader2 className="h-3.5 w-3.5 animate-spin" />
+              ) : (
+                <Zap className="h-3.5 w-3.5" />
+              )}
+              Renovar (+30d)
+            </Button>
+          )}
+
           {wppLink && (
             <Button
               asChild
@@ -293,6 +359,44 @@ export function ClientProfileView({
         </div>
       </div>
 
+      {/* Banner Destacado se o Acesso Estiver Bloqueado ou Pendente */}
+      {!isSubscriptionActive && (
+        <div className="p-4 sm:p-5 rounded-2xl border border-amber-500/40 bg-gradient-to-r from-amber-500/15 via-amber-500/5 to-transparent flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 shadow-xs">
+          <div className="flex items-start gap-3">
+            <div className="p-2.5 rounded-xl bg-amber-500/20 text-amber-700 dark:text-amber-300 shrink-0 mt-0.5 sm:mt-0">
+              <AlertTriangle className="h-5 w-5" />
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <div className="flex items-center gap-2">
+                <h4 className="text-sm font-bold text-foreground">
+                  Acesso do Cliente Bloqueado ou Não Regularizado
+                </h4>
+                <Badge variant="outline" className={`${statusInfo.badgeClass} text-[11px] py-0`}>
+                  {statusInfo.label}
+                </Badge>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                O cliente está com acesso restrito devido à situação da assinatura. Você pode liberar o acesso com 1 clique concedendo +30 dias de vigência imediata.
+              </p>
+            </div>
+          </div>
+
+          <Button
+            size="default"
+            disabled={loadingActionId === `activate-${clinic.id}`}
+            onClick={() => onActivateClient(clinic.id, 30)}
+            className="rounded-xl text-xs sm:text-sm bg-emerald-600 hover:bg-emerald-700 text-white font-semibold shadow-md shadow-emerald-600/20 shrink-0 gap-2 h-10 px-4 cursor-pointer w-full sm:w-auto"
+          >
+            {loadingActionId === `activate-${clinic.id}` ? (
+              <Loader2 className="h-4 w-4 animate-spin" />
+            ) : (
+              <Unlock className="h-4 w-4" />
+            )}
+            Liberar Acesso Agora (+30 Dias)
+          </Button>
+        </div>
+      )}
+
       {/* Grid Principal */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Coluna 1 & 2: Ações de Suporte, Assinatura e Edição Colapsada */}
@@ -306,8 +410,8 @@ export function ClientProfileView({
                   Situação Financeira e Vencimento
                 </h3>
               </div>
-              <Badge variant="outline" className="text-xs">
-                {clinic.subscription_status === "ACTIVE" ? "Em dia" : "Em teste"}
+              <Badge variant="outline" className={`${statusInfo.badgeClass} text-xs font-medium`}>
+                {statusInfo.label}
               </Badge>
             </div>
 
@@ -347,17 +451,29 @@ export function ClientProfileView({
 
               <div className="p-3.5 rounded-xl border border-border/40 bg-muted/20 flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground">Status da Conta</span>
-                <span className="text-sm font-bold text-emerald-600 dark:text-emerald-400">
-                  {clinic.subscription_status === "ACTIVE" ? "Assinatura Ativa" : "Período Gratuito"}
+                <span
+                  className={`text-sm font-bold ${
+                    isSubscriptionActive
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : isBlockedOrInactive
+                      ? "text-red-600 dark:text-red-400"
+                      : "text-amber-600 dark:text-amber-400"
+                  }`}
+                >
+                  {statusInfo.label}
                 </span>
                 <span className="text-[11px] text-muted-foreground mt-0.5">
-                  {clinic.subscription_status === "ACTIVE" ? "Pagamento confirmado" : "Avaliação inicial"}
+                  {isSubscriptionActive
+                    ? "Acesso regular liberado"
+                    : isBlockedOrInactive
+                    ? "Acesso bloqueado por pagamento/vigência"
+                    : "Avaliação inicial em andamento"}
                 </span>
               </div>
             </div>
           </div>
 
-          {/* Card 2: Ações Rápidas de Suporte (E-mail pendente, Trial, Troca de Senha) */}
+          {/* Card 2: Ações Rápidas de Suporte (Ativação de Assinatura, E-mail pendente, Trial, Troca de Senha) */}
           <div className="p-5 sm:p-6 rounded-2xl border border-border/60 bg-card/60 flex flex-col gap-4">
             <div className="flex items-center justify-between border-b border-border/40 pb-3">
               <div className="flex items-center gap-2">
@@ -369,6 +485,62 @@ export function ClientProfileView({
               <span className="text-xs text-muted-foreground">
                 Exclusivo Administrador
               </span>
+            </div>
+
+            {/* Controle e Liberação de Acesso da Assinatura com 1 Clique */}
+            <div className="p-4 rounded-xl border border-border/40 bg-muted/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex flex-col gap-0.5">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-semibold text-foreground">
+                    Acesso do Cliente à Plataforma
+                  </span>
+                  <Badge variant="outline" className={`${statusInfo.badgeClass} text-[10px] py-0`}>
+                    {statusInfo.label}
+                  </Badge>
+                </div>
+                <span className="text-xs text-muted-foreground">
+                  {isSubscriptionActive
+                    ? clinic.days_until_expiration !== null && clinic.days_until_expiration >= 0
+                      ? `Assinatura regular ativa, válida por mais ${clinic.days_until_expiration} dias.`
+                      : "Assinatura ativa e acesso do cliente liberado."
+                    : "Acesso bloqueado ou expirado. Clique ao lado para liberar o acesso imediatamente com 1 clique."}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  size="sm"
+                  disabled={loadingActionId === `activate-${clinic.id}`}
+                  onClick={() => onActivateClient(clinic.id, 30)}
+                  className="rounded-xl text-xs h-8 bg-emerald-600 hover:bg-emerald-700 text-white font-medium cursor-pointer"
+                >
+                  {loadingActionId === `activate-${clinic.id}` ? (
+                    <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                  ) : isSubscriptionActive ? (
+                    <Zap className="h-3 w-3 mr-1" />
+                  ) : (
+                    <Unlock className="h-3 w-3 mr-1" />
+                  )}
+                  {isSubscriptionActive ? "Renovar (+30 Dias)" : "Ativar Cliente (+30 Dias)"}
+                </Button>
+
+                {isSubscriptionActive && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={loadingActionId === `suspend-${clinic.id}`}
+                    onClick={() => onSuspendClient(clinic.id)}
+                    className="rounded-xl text-xs h-8 border-destructive/30 text-destructive hover:bg-destructive/10 cursor-pointer"
+                  >
+                    {loadingActionId === `suspend-${clinic.id}` ? (
+                      <Loader2 className="h-3 w-3 animate-spin mr-1" />
+                    ) : (
+                      <Lock className="h-3 w-3 mr-1" />
+                    )}
+                    Suspender Acesso
+                  </Button>
+                )}
+              </div>
             </div>
 
             {/* O cartão de verificação de e-mail só aparece se o e-mail NÃO estiver verificado */}

@@ -46,9 +46,17 @@ type Gated = { ownerOnly?: boolean; permission?: string };
 
 interface AdminSidebarProps {
   isBlocked?: boolean;
+  subscriptionPlan?: string;
+  subscriptionStatus?: string;
+  daysRemaining?: number;
 }
 
-export function AdminSidebar({ isBlocked = false }: AdminSidebarProps) {
+export function AdminSidebar({
+  isBlocked = false,
+  subscriptionPlan,
+  subscriptionStatus,
+  daysRemaining,
+}: AdminSidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
   const { setOpenMobile, isMobile } = useSidebar();
@@ -407,6 +415,9 @@ export function AdminSidebar({ isBlocked = false }: AdminSidebarProps) {
       {isOwner && !isSystemOwner && (
         <SidebarPlanCard
           onNavigate={closeMobile}
+          subscriptionPlan={subscriptionPlan}
+          subscriptionStatus={subscriptionStatus}
+          daysRemaining={daysRemaining}
         />
       )}
 

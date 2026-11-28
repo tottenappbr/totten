@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { findPlanByPreapprovalId } from "@/lib/mercadopago/plans-config";
 
 export async function POST(request: NextRequest) {
   try {
@@ -65,6 +66,41 @@ export async function POST(request: NextRequest) {
             systemStatus = "CANCELLED";
           }
 
+          // Consulta organização atual para detectar troca de assinatura
+          const existingOrg = await prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { id: true, mp_subscription_id: true },
+          });
+
+          const matchedPlan = findPlanByPreapprovalId(subData.preapproval_plan_id);
+
+          // Ao autorizar uma nova assinatura, cancela a anterior no Mercado Pago para evitar cobrança duplicada
+          if (
+            mpStatus === "authorized" &&
+            existingOrg?.mp_subscription_id &&
+            existingOrg.mp_subscription_id !== String(resourceId) &&
+            existingOrg.mp_subscription_id !== "MASTER_EXEMPT_LIFETIME"
+          ) {
+            try {
+              await fetch(
+                `https://api.mercadopago.com/preapproval/${existingOrg.mp_subscription_id}`,
+                {
+                  method: "PUT",
+                  headers: {
+                    Authorization: `Bearer ${token}`,
+                    "Content-Type": "application/json",
+                  },
+                  body: JSON.stringify({ status: "cancelled" }),
+                }
+              );
+            } catch (cancelErr) {
+              console.warn(
+                `[WEBHOOK_SUBSCRIPTION] Falha não-bloqueante ao cancelar assinatura anterior ${existingOrg.mp_subscription_id}:`,
+                cancelErr
+              );
+            }
+          }
+
           // Atualiza status e vigência
           const nextPaymentDate = subData.next_payment_date
             ? new Date(subData.next_payment_date)
@@ -76,6 +112,12 @@ export async function POST(request: NextRequest) {
               subscription_status: systemStatus,
               mp_subscription_id: String(resourceId),
               ...(nextPaymentDate ? { current_period_end: nextPaymentDate } : {}),
+              ...(mpStatus === "authorized" && matchedPlan
+                ? {
+                    plan: matchedPlan.plan,
+                    billing_cycle: matchedPlan.cycle,
+                  }
+                : {}),
             },
           });
 

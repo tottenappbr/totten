@@ -258,6 +258,104 @@ export async function resendClientActivationEmail(adminId: string) {
 }
 
 /**
+ * ⚡ Ativa imediatamente a assinatura e libera o acesso do cliente com 1 clique (+X dias de vigência)
+ */
+export async function activateClientSubscription(organizationId: string, days = 30) {
+  await requireSystemOwner();
+
+  if (!organizationId) {
+    return { success: false, error: "ID da empresa não informado." };
+  }
+
+  try {
+    const org = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { id: true, current_period_end: true },
+    });
+
+    if (!org) {
+      return { success: false, error: "Empresa não encontrada." };
+    }
+
+    const now = new Date();
+    // Se a vigência atual ainda for válida e no futuro, estende a partir dela; caso contrário, estende a partir de hoje
+    const baseDate =
+      org.current_period_end && new Date(org.current_period_end) > now
+        ? new Date(org.current_period_end)
+        : now;
+
+    const newPeriodEnd = new Date(baseDate.getTime() + days * 24 * 60 * 60 * 1000);
+
+    // 1. Atualiza status da assinatura e nova data de vencimento na organização
+    await prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        subscription_status: "ACTIVE",
+        current_period_end: newPeriodEnd,
+      },
+    });
+
+    // 2. Garante que os administradores da organização estejam com a conta ativa (active: true)
+    await prisma.admin.updateMany({
+      where: {
+        organizations: { some: { id: organizationId } },
+      },
+      data: {
+        active: true,
+      },
+    });
+
+    revalidatePath("/admin/master");
+
+    const daysUntilExpiration = Math.ceil(
+      (newPeriodEnd.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)
+    );
+
+    return {
+      success: true,
+      message: `Acesso do cliente liberado com sucesso! Assinatura ativada por mais ${days} dias.`,
+      current_period_end: newPeriodEnd.toISOString(),
+      subscription_status: "ACTIVE",
+      days_until_expiration: daysUntilExpiration,
+    };
+  } catch (error: any) {
+    console.error("[activateClientSubscription] Erro:", error);
+    return { success: false, error: "Falha ao liberar acesso do cliente." };
+  }
+}
+
+/**
+ * 🚫 Suspende ou bloqueia o acesso do cliente pelo Dono do Sistema
+ */
+export async function suspendClientSubscription(organizationId: string) {
+  await requireSystemOwner();
+
+  if (!organizationId) {
+    return { success: false, error: "ID da empresa não informado." };
+  }
+
+  try {
+    await prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        subscription_status: "SUSPENDED",
+      },
+    });
+
+    revalidatePath("/admin/master");
+
+    return {
+      success: true,
+      message: "Acesso da empresa suspenso com sucesso.",
+      subscription_status: "SUSPENDED",
+    };
+  } catch (error: any) {
+    console.error("[suspendClientSubscription] Erro:", error);
+    return { success: false, error: "Falha ao suspender o acesso do cliente." };
+  }
+}
+
+/**
  * ⏳ Prorroga o período de Trial de uma empresa cliente
  */
 export async function extendClientTrial(organizationId: string, additionalDays: number) {

@@ -1,0 +1,1352 @@
+"use client";
+
+import { useEffect, useRef, useState, useTransition } from "react";
+import type { ReactNode } from "react";
+import { useSearchParams } from "next/navigation";
+import { Check, Minus } from "@boxicons/react";
+import {
+  AlertTriangle,
+  ChevronDown,
+  Loader2,
+  RefreshCw,
+  XCircle,
+} from "lucide-react";
+import { toast } from "sonner";
+import { cn } from "@/lib/utils";
+import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
+import {
+  AlertDialog,
+  AlertDialogAction,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from "@/components/ui/alert-dialog";
+import {
+  OFFICIAL_PLANS,
+  PLAN_LIMITS,
+  PLAN_PRICES,
+  PLAN_RANK,
+  type OfficialPlan,
+} from "@/lib/plans";
+import {
+  cancelMySubscriptionAction,
+  createSubscriptionCheckoutAction,
+  syncMySubscriptionAction,
+  type MyPlanData,
+} from "../actions";
+
+type PlanId = "basic" | "medium" | "advanced";
+type ComparisonValue = string | boolean;
+
+interface PlanOption {
+  id: PlanId;
+  officialId: OfficialPlan;
+  name: string;
+  shortName: string;
+  capacityLabel: string;
+  priceMonthly: string;
+  priceYearly: string;
+  featured?: boolean;
+}
+
+const PLANS: PlanOption[] = [
+  {
+    id: "basic",
+    officialId: "BASIC",
+    name: "Plano Básico",
+    shortName: "Básico",
+    capacityLabel: "1 profissional",
+    priceMonthly: "29,90",
+    priceYearly: "299,00",
+  },
+  {
+    id: "medium",
+    officialId: "MEDIUM",
+    name: "Plano Padrão",
+    shortName: "Padrão",
+    capacityLabel: "Até 2 profissionais",
+    priceMonthly: "49,90",
+    priceYearly: "499,00",
+    featured: true,
+  },
+  {
+    id: "advanced",
+    officialId: "ADVANCED",
+    name: "Plano Avançado",
+    shortName: "Avançado",
+    capacityLabel: "Até 30 profissionais",
+    priceMonthly: "89,90",
+    priceYearly: "899,00",
+  },
+];
+
+const COMPARISON_SECTIONS: {
+  title: string;
+  rows: { label: string; values: Record<PlanId, ComparisonValue> }[];
+}[] = [
+  {
+    title: "Agenda e atendimento",
+    rows: [
+      {
+        label: "Dashboard e Agenda",
+        values: { basic: true, medium: true, advanced: true },
+      },
+      {
+        label: "Confirmações manuais e check-in",
+        values: { basic: true, medium: true, advanced: true },
+      },
+      {
+        label: "Aniversariantes e notas",
+        values: { basic: true, medium: true, advanced: true },
+      },
+      {
+        label: "Gestão de pacotes e Registros",
+        values: { basic: true, medium: true, advanced: true },
+      },
+    ],
+  },
+  {
+    title: "Cadastros e limites",
+    rows: [
+      {
+        label: "Clientes, anamnese, serviços, pacotes e estoque",
+        values: {
+          basic: "Sem limite",
+          medium: "Sem limite",
+          advanced: "Sem limite",
+        },
+      },
+      {
+        label: "Profissionais cadastrados",
+        values: { basic: "1", medium: "Até 2", advanced: "Até 30" },
+      },
+      {
+        label: "Pacotes ativos por cliente",
+        values: { basic: "Até 1", medium: "Até 3", advanced: "Sem limite" },
+      },
+    ],
+  },
+  {
+    title: "Módulos",
+    rows: [
+      { label: "Financeiro", values: { basic: false, medium: true, advanced: true } },
+      {
+        label: "Programa de Fidelidade",
+        values: { basic: false, medium: true, advanced: true },
+      },
+      {
+        label: "Autoatendimento completo",
+        values: { basic: false, medium: false, advanced: true },
+      },
+    ],
+  },
+];
+
+function formatBRL(value: number): string {
+  return value.toLocaleString("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  });
+}
+
+function formatDatePtBr(iso?: string | null): string {
+  if (!iso) return "Não definido";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "Não definido";
+  return d.toLocaleDateString("pt-BR", {
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+}
+
+function getSummaryFeaturesLine(plan: OfficialPlan): string {
+  const limits = PLAN_LIMITS[plan];
+  const items = ["Agenda"];
+  if (limits.hasFinance) items.push("Financeiro");
+  if (limits.hasLoyalty) items.push("Fidelidade");
+  if (limits.hasSelfService) items.push("Autoatendimento");
+  if (!limits.hasFinance && !limits.hasLoyalty && !limits.hasSelfService) {
+    items.push("Pacotes");
+  }
+  return items.join(" · ");
+}
+
+function getPlanCtaMeta(
+  card: PlanOption,
+  billingCycle: "monthly" | "yearly",
+  planData: MyPlanData
+): { label: string; isCurrent: boolean; isPrimaryAction: boolean } {
+  const isActive =
+    planData.subscriptionStatus === "ACTIVE" || planData.isMasterExempt;
+  const isBlockedStatus =
+    planData.subscriptionStatus === "PAST_DUE" ||
+    planData.subscriptionStatus === "SUSPENDED" ||
+    planData.subscriptionStatus === "CANCELLED" ||
+    planData.subscriptionStatus === "INACTIVE";
+
+  if (isActive && card.officialId === planData.plan) {
+    if (billingCycle === planData.billingCycle) {
+      return { label: "Plano atual", isCurrent: true, isPrimaryAction: false };
+    }
+    return {
+      label: billingCycle === "yearly" ? "Mudar para anual" : "Mudar para mensal",
+      isCurrent: false,
+      isPrimaryAction: true,
+    };
+  }
+
+  if (isActive) {
+    if (PLAN_RANK[card.officialId] > PLAN_RANK[planData.plan]) {
+      return { label: "Fazer upgrade", isCurrent: false, isPrimaryAction: true };
+    }
+    return {
+      label: "Mudar para este plano",
+      isCurrent: false,
+      isPrimaryAction: false,
+    };
+  }
+
+  if (isBlockedStatus && card.officialId === planData.plan) {
+    return { label: "Reativar plano", isCurrent: false, isPrimaryAction: true };
+  }
+
+  return {
+    label: "Assinar plano",
+    isCurrent: false,
+    isPrimaryAction: Boolean(card.featured),
+  };
+}
+
+function ComparisonCell({ value }: { value: ComparisonValue }) {
+  if (typeof value === "string") {
+    return (
+      <span className="text-sm text-zinc-700 dark:text-zinc-300">{value}</span>
+    );
+  }
+
+  return value ? (
+    <span
+      className="inline-flex size-5 items-center justify-center rounded-full bg-lime-200 text-zinc-950"
+      aria-label="Incluído"
+    >
+      <Check className="size-3.5" strokeWidth={2.5} aria-hidden="true" />
+    </span>
+  ) : (
+    <span
+      className="inline-flex size-5 items-center justify-center text-zinc-300 dark:text-zinc-600"
+      aria-label="Não incluído"
+    >
+      <Minus className="size-4" aria-hidden="true" />
+    </span>
+  );
+}
+
+export function PlanManagementView({ initialData }: { initialData: MyPlanData }) {
+  const searchParams = useSearchParams();
+  const hasSyncedFromQuery = useRef(false);
+
+  const [planData, setPlanData] = useState<MyPlanData>(initialData);
+  const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">(
+    initialData.billingCycle
+  );
+  const [mobilePlanId, setMobilePlanId] = useState<PlanId>(
+    (initialData.plan.toLowerCase() as PlanId) || "medium"
+  );
+  const [loadingPlanId, setLoadingPlanId] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
+  const [isCancelling, setIsCancelling] = useState(false);
+  const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [changePlanTarget, setChangePlanTarget] = useState<{
+    planId: PlanId;
+    officialId: OfficialPlan;
+    name: string;
+    cycle: "monthly" | "yearly";
+  } | null>(null);
+  const [, startTransition] = useTransition();
+
+  const isActive =
+    planData.subscriptionStatus === "ACTIVE" || planData.isMasterExempt;
+  const isTrial = planData.subscriptionStatus === "TRIAL" && !planData.isMasterExempt;
+  const isBlockedStatus =
+    !planData.isMasterExempt &&
+    (planData.subscriptionStatus === "PAST_DUE" ||
+      planData.subscriptionStatus === "SUSPENDED" ||
+      planData.subscriptionStatus === "CANCELLED" ||
+      planData.subscriptionStatus === "INACTIVE");
+
+  const currentPlanMeta = OFFICIAL_PLANS[planData.plan];
+  const currentLimits = PLAN_LIMITS[planData.plan];
+  const currentPlanOption =
+    PLANS.find((p) => p.officialId === planData.plan) ?? PLANS[0];
+
+  // Sincronização automática no retorno do checkout do Mercado Pago
+  useEffect(() => {
+    if (hasSyncedFromQuery.current) return;
+    const statusParam = searchParams.get("status");
+    const preapprovalIdParam = searchParams.get("preapproval_id");
+
+    if (statusParam === "success" || preapprovalIdParam) {
+      hasSyncedFromQuery.current = true;
+      setIsSyncing(true);
+
+      syncMySubscriptionAction(preapprovalIdParam || undefined)
+        .then((res) => {
+          if (res.data) {
+            setPlanData(res.data);
+            setBillingCycle(res.data.billingCycle);
+            setMobilePlanId(res.data.plan.toLowerCase() as PlanId);
+          }
+          if (res.success && res.synced) {
+            toast.success(res.message || "Assinatura sincronizada com sucesso!");
+          } else if (res.success) {
+            toast.info(
+              "Recebemos o retorno do pagamento. A confirmação final pode levar alguns instantes."
+            );
+          } else if (res.error) {
+            toast.error(res.error);
+          }
+        })
+        .catch(() => {
+          toast.error("Não foi possível verificar o status da assinatura agora.");
+        })
+        .finally(() => {
+          setIsSyncing(false);
+          if (typeof window !== "undefined") {
+            window.history.replaceState({}, "", "/admin/plan");
+          }
+        });
+    }
+  }, [searchParams]);
+
+  const scrollToPlans = () => {
+    const el = document.getElementById("plan-comparison");
+    el?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
+  const startCheckout = (planId: PlanId, cycle: "monthly" | "yearly") => {
+    setLoadingPlanId(planId);
+    toast.loading("Iniciando assinatura segura...", { id: "sub-loading" });
+
+    startTransition(async () => {
+      try {
+        const res = await createSubscriptionCheckoutAction(planId, cycle);
+        if (res.success && res.initPoint) {
+          toast.success("Redirecionando para o Mercado Pago...", {
+            id: "sub-loading",
+          });
+          window.location.href = res.initPoint;
+        } else {
+          toast.error(res.error || "Erro ao iniciar assinatura.", {
+            id: "sub-loading",
+          });
+          setLoadingPlanId(null);
+        }
+      } catch {
+        toast.error(
+          "Ocorreu um erro inesperado ao conectar ao Mercado Pago.",
+          { id: "sub-loading" }
+        );
+        setLoadingPlanId(null);
+      }
+    });
+  };
+
+  const handleSelectPlan = (
+    plan: PlanOption,
+    overrideCycle?: "monthly" | "yearly"
+  ) => {
+    const targetCycle = overrideCycle ?? billingCycle;
+
+    if (planData.isSystemOwner || planData.isMasterExempt) {
+      toast.info(
+        "A sua conta administrativa já possui acesso completo e vitalício à plataforma."
+      );
+      return;
+    }
+
+    if (
+      isActive &&
+      plan.officialId === planData.plan &&
+      targetCycle === planData.billingCycle
+    ) {
+      toast.info("Este já é o seu plano e ciclo de cobrança atual.");
+      return;
+    }
+
+    if (isActive) {
+      setChangePlanTarget({
+        planId: plan.id,
+        officialId: plan.officialId,
+        name: plan.name,
+        cycle: targetCycle,
+      });
+      return;
+    }
+
+    startCheckout(plan.id, targetCycle);
+  };
+
+  const handleManualSync = async () => {
+    setIsSyncing(true);
+    try {
+      const res = await syncMySubscriptionAction();
+      if (res.data) {
+        setPlanData(res.data);
+        setBillingCycle(res.data.billingCycle);
+        setMobilePlanId(res.data.plan.toLowerCase() as PlanId);
+      }
+      if (res.success) {
+        toast.success(res.message || "Status do plano atualizado.");
+      } else {
+        toast.error(res.error || "Não foi possível atualizar o status.");
+      }
+    } catch {
+      toast.error("Erro inesperado ao consultar status do plano.");
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleConfirmCancel = async () => {
+    setIsCancelling(true);
+    try {
+      const res = await cancelMySubscriptionAction();
+      if (res.success) {
+        if (res.data) {
+          setPlanData(res.data);
+        }
+        toast.success(res.message || "Assinatura cancelada com sucesso.");
+        setCancelDialogOpen(false);
+      } else {
+        toast.error(res.error || "Não foi possível cancelar a assinatura.");
+      }
+    } catch {
+      toast.error("Erro inesperado ao cancelar assinatura.");
+    } finally {
+      setIsCancelling(false);
+    }
+  };
+
+  // Status inline limpo (sem excesso de badges/tags)
+  const trialDaysLeft = planData.trialDaysLeft ?? 0;
+  const statusDot = (() => {
+    if (planData.isMasterExempt) {
+      return { dotClass: "bg-lime-500", label: "Acesso vitalício" };
+    }
+    if (isActive) {
+      return { dotClass: "bg-lime-500", label: "Ativo" };
+    }
+    if (isTrial) {
+      return trialDaysLeft > 0
+        ? { dotClass: "bg-amber-500", label: "Teste gratuito" }
+        : { dotClass: "bg-red-500", label: "Teste expirado" };
+    }
+    if (planData.subscriptionStatus === "PAST_DUE") {
+      return { dotClass: "bg-red-500", label: "Pagamento pendente" };
+    }
+    if (planData.subscriptionStatus === "SUSPENDED") {
+      return { dotClass: "bg-red-500", label: "Suspenso" };
+    }
+    if (planData.subscriptionStatus === "CANCELLED") {
+      return { dotClass: "bg-red-500", label: "Cancelado" };
+    }
+    return { dotClass: "bg-red-500", label: "Inativo" };
+  })();
+
+  const summaryHeadline = isTrial
+    ? "Período de Teste"
+    : currentPlanMeta.name;
+
+  const summaryMicroLabel = isTrial
+    ? "Período de teste"
+    : isActive
+    ? "Sua assinatura"
+    : "Assinatura";
+
+  const summarySubtitle = (() => {
+    if (planData.isMasterExempt) {
+      return `${planData.organizationName} · Acesso administrativo completo`;
+    }
+    if (isActive) {
+      const cycleText =
+        planData.billingCycle === "yearly" ? "Cobrança anual" : "Cobrança mensal";
+      if (!planData.currentPeriodEnd) {
+        return `${cycleText} · Sem vencimento definido`;
+      }
+      const dateStr = formatDatePtBr(planData.currentPeriodEnd);
+      if (planData.isManagedManually) {
+        return `${cycleText} · Válido até ${dateStr}`;
+      }
+      return `${cycleText} · Renova em ${dateStr}`;
+    }
+    if (isTrial) {
+      if (trialDaysLeft > 0) {
+        return `Restam ${trialDaysLeft} ${
+          trialDaysLeft === 1 ? "dia" : "dias"
+        } do período gratuito (até ${formatDatePtBr(planData.trialEndsAt)})`;
+      }
+      return "Seu período de teste de 14 dias foi encerrado.";
+    }
+    const baseMsg =
+      planData.blockReason ||
+      "Identificamos uma pendência ou cancelamento na sua assinatura.";
+    return planData.currentPeriodEnd
+      ? `${baseMsg} Último vencimento: ${formatDatePtBr(planData.currentPeriodEnd)}.`
+      : baseMsg;
+  })();
+
+  const originLabel = planData.isMasterExempt
+    ? "Conta administrativa"
+    : planData.mpSubscriptionId
+    ? "Cobrança via Mercado Pago"
+    : planData.isManagedManually
+    ? "Liberação manual pela equipe Totten"
+    : "Nenhuma assinatura ativa";
+
+  const profPercent = Math.min(
+    100,
+    Math.round(
+      (planData.usage.activeProfessionals / currentLimits.maxProfessionals) * 100
+    )
+  );
+  const profOverOrAtLimit =
+    planData.usage.activeProfessionals >= currentLimits.maxProfessionals;
+  const trialProgressPercent = Math.min(
+    100,
+    Math.max(0, Math.round(((14 - trialDaysLeft) / 14) * 100))
+  );
+
+  const activeMobilePlan =
+    PLANS.find((p) => p.id === mobilePlanId) ?? PLANS[1];
+
+  return (
+    <div className="flex flex-col gap-8 w-full">
+      {/* BLOCO 1: RESUMO MINIMALISTA DA ASSINATURA */}
+      <section
+        aria-label="Resumo da assinatura"
+        className="rounded-2xl border border-zinc-200 bg-white dark:border-border dark:bg-card divide-y divide-zinc-100 dark:divide-border/60"
+      >
+        {/* Linha 1: Identidade do plano + Gasto ativo */}
+        <div className="p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-zinc-500 dark:text-muted-foreground">
+              {summaryMicroLabel}
+            </span>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl font-semibold tracking-tight text-zinc-950 dark:text-foreground">
+                {summaryHeadline}
+              </h1>
+              <span className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-700 dark:text-zinc-300">
+                <span
+                  className={cn("size-2 rounded-full shrink-0", statusDot.dotClass)}
+                  aria-hidden="true"
+                />
+                {statusDot.label}
+              </span>
+            </div>
+            <p className="text-sm text-zinc-500 dark:text-muted-foreground">
+              {summarySubtitle}
+            </p>
+          </div>
+
+          <div className="flex flex-col sm:items-end shrink-0">
+            {planData.isMasterExempt ? (
+              <>
+                <span className="text-2xl sm:text-3xl font-semibold tracking-[-0.04em] text-zinc-950 dark:text-foreground">
+                  Isento
+                </span>
+                <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+                  Acesso irrestrito
+                </span>
+              </>
+            ) : isActive ? (
+              <>
+                <div className="flex items-baseline gap-1">
+                  <span className="text-2xl sm:text-3xl font-semibold tracking-[-0.04em] text-zinc-950 dark:text-foreground">
+                    {formatBRL(planData.activeCyclePrice)}
+                  </span>
+                  <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+                    / {planData.billingCycle === "yearly" ? "ano" : "mês"}
+                  </span>
+                </div>
+                <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+                  {planData.billingCycle === "yearly"
+                    ? `Equivalente a ${formatBRL(planData.activeMonthlySpend)}/mês`
+                    : "Gasto ativo mensal"}
+                </span>
+              </>
+            ) : (
+              <>
+                <span className="text-2xl sm:text-3xl font-semibold tracking-[-0.04em] text-zinc-950 dark:text-foreground">
+                  R$ 0,00
+                </span>
+                <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+                  Sem cobrança ativa
+                </span>
+              </>
+            )}
+          </div>
+        </div>
+
+        {/* Linha 2: Uso e limites atuais (3 colunas limpas) */}
+        <div className="p-5 sm:p-6 grid grid-cols-1 sm:grid-cols-3 gap-6">
+          {/* Coluna 1: Profissionais / Progresso do Trial */}
+          <div className="flex flex-col gap-2">
+            {isTrial ? (
+              <>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-zinc-500 dark:text-muted-foreground">
+                    Período de teste
+                  </span>
+                  <span className="font-semibold text-zinc-950 dark:text-foreground">
+                    {trialDaysLeft > 0
+                      ? `Restam ${trialDaysLeft} de 14 dias`
+                      : "0 de 14 dias"}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+                  <div
+                    className={cn(
+                      "h-full rounded-full transition-all",
+                      trialDaysLeft <= 3 ? "bg-amber-500" : "bg-lime-400"
+                    )}
+                    style={{ width: `${trialProgressPercent}%` }}
+                  />
+                </div>
+                <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+                  {planData.usage.activeProfessionals} profissionais ativos agora
+                </span>
+              </>
+            ) : (
+              <>
+                <div className="flex items-center justify-between text-xs">
+                  <span className="font-medium text-zinc-500 dark:text-muted-foreground">
+                    Profissionais
+                  </span>
+                  <span className="font-semibold text-zinc-950 dark:text-foreground">
+                    {planData.usage.activeProfessionals} de{" "}
+                    {currentLimits.maxProfessionals}
+                  </span>
+                </div>
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-zinc-100 dark:bg-zinc-800">
+                  <div
+                    className={cn(
+                      "h-full rounded-full transition-all",
+                      profOverOrAtLimit ? "bg-amber-500" : "bg-lime-400"
+                    )}
+                    style={{ width: `${profPercent}%` }}
+                  />
+                </div>
+                <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+                  {planData.usage.totalProfessionals} cadastrados no total
+                </span>
+              </>
+            )}
+          </div>
+
+          {/* Coluna 2: Pacotes por cliente */}
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-zinc-500 dark:text-muted-foreground">
+              Pacotes por cliente
+            </span>
+            <span className="text-sm font-semibold text-zinc-950 dark:text-foreground">
+              {currentLimits.maxActivePackagesPerClient === null
+                ? "Sem limite"
+                : `Até ${currentLimits.maxActivePackagesPerClient}`}
+            </span>
+            <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+              {planData.usage.totalClients} clientes cadastrados
+            </span>
+          </div>
+
+          {/* Coluna 3: Recursos incluídos */}
+          <div className="flex flex-col gap-1">
+            <span className="text-xs font-medium text-zinc-500 dark:text-muted-foreground">
+              Recursos incluídos
+            </span>
+            <span className="text-sm font-semibold text-zinc-950 dark:text-foreground">
+              {getSummaryFeaturesLine(planData.plan)}
+            </span>
+            <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+              {isBlockedStatus
+                ? "Acesso restrito até a regularização"
+                : "Todos os recursos do plano liberados"}
+            </span>
+          </div>
+        </div>
+
+        {/* Linha 3: Rodapé com origem e ações intuitivas */}
+        <div className="px-5 py-4 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+            {originLabel}
+          </span>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {isActive && !planData.isMasterExempt && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={scrollToPlans}
+                  className="rounded-xl h-9 px-4 text-xs font-semibold bg-lime-300 text-zinc-950 hover:bg-lime-400 cursor-pointer"
+                >
+                  Alterar plano
+                </Button>
+
+                <DropdownMenu>
+                  <DropdownMenuTrigger asChild>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={isSyncing}
+                      className="rounded-xl h-9 px-3 text-xs gap-1.5 cursor-pointer"
+                    >
+                      {isSyncing && (
+                        <Loader2 className="size-3.5 animate-spin" />
+                      )}
+                      Gerenciar
+                      <ChevronDown className="size-3.5 text-muted-foreground" />
+                    </Button>
+                  </DropdownMenuTrigger>
+                  <DropdownMenuContent align="end" className="w-56">
+                    <DropdownMenuItem
+                      onClick={handleManualSync}
+                      disabled={isSyncing}
+                      className="cursor-pointer text-xs"
+                    >
+                      <RefreshCw className="size-3.5" />
+                      Verificar status do pagamento
+                    </DropdownMenuItem>
+                    {planData.adminRole === "OWNER" && (
+                      <>
+                        <DropdownMenuSeparator />
+                        <DropdownMenuItem
+                          variant="destructive"
+                          onClick={() => setCancelDialogOpen(true)}
+                          className="cursor-pointer text-xs"
+                        >
+                          <XCircle className="size-3.5" />
+                          Cancelar assinatura
+                        </DropdownMenuItem>
+                      </>
+                    )}
+                  </DropdownMenuContent>
+                </DropdownMenu>
+              </>
+            )}
+
+            {isTrial && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={scrollToPlans}
+                  className="rounded-xl h-9 px-4 text-xs font-semibold bg-lime-300 text-zinc-950 hover:bg-lime-400 cursor-pointer"
+                >
+                  Escolher um plano
+                </Button>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={handleManualSync}
+                  disabled={isSyncing}
+                  className="rounded-xl h-9 px-3 text-xs text-zinc-600 dark:text-muted-foreground cursor-pointer gap-1.5"
+                >
+                  {isSyncing && <Loader2 className="size-3.5 animate-spin" />}
+                  Já assinei? Verificar
+                </Button>
+              </>
+            )}
+
+            {isBlockedStatus && (
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(loadingPlanId)}
+                  onClick={() =>
+                    handleSelectPlan(currentPlanOption, planData.billingCycle)
+                  }
+                  className="rounded-xl h-9 px-4 text-xs font-semibold bg-lime-300 text-zinc-950 hover:bg-lime-400 cursor-pointer gap-1.5"
+                >
+                  {loadingPlanId === currentPlanOption.id && (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  )}
+                  Reativar {currentPlanMeta.name}
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={handleManualSync}
+                  disabled={isSyncing}
+                  className="rounded-xl h-9 px-3 text-xs cursor-pointer gap-1.5"
+                >
+                  {isSyncing && <Loader2 className="size-3.5 animate-spin" />}
+                  Já paguei, verificar
+                </Button>
+              </>
+            )}
+          </div>
+        </div>
+      </section>
+
+      {/* BLOCO 2: TABELA UNIFICADA DE PLANOS E RECURSOS (COM TOGGLE MENSAL / ANUAL INTEGRADO) */}
+      <section
+        id="plan-comparison"
+        aria-labelledby="comparison-heading"
+        className="flex flex-col gap-5 scroll-mt-6"
+      >
+        <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between">
+          <div>
+            <h2
+              id="comparison-heading"
+              className="text-xl font-semibold tracking-tight text-zinc-950 dark:text-foreground"
+            >
+              O que está incluído em cada plano
+            </h2>
+            <p className="mt-1 text-sm text-zinc-500 dark:text-muted-foreground">
+              Compare os recursos e troque de plano ou ciclo quando precisar.
+            </p>
+          </div>
+
+          {/* Seletor Mensal / Anual integrado diretamente à tabela */}
+          <div
+            className="inline-flex w-fit items-center gap-1 rounded-full border border-zinc-200 bg-white p-1 dark:border-border dark:bg-card"
+            aria-label="Periodicidade de cobrança"
+          >
+            <button
+              type="button"
+              aria-pressed={billingCycle === "monthly"}
+              onClick={() => setBillingCycle("monthly")}
+              className={cn(
+                "rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer",
+                billingCycle === "monthly"
+                  ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
+                  : "text-zinc-500 hover:text-zinc-950 dark:text-muted-foreground dark:hover:text-foreground"
+              )}
+            >
+              Mensal
+            </button>
+            <button
+              type="button"
+              aria-pressed={billingCycle === "yearly"}
+              onClick={() => setBillingCycle("yearly")}
+              className={cn(
+                "flex items-center gap-2 rounded-full px-4 py-1.5 text-xs sm:text-sm font-medium transition-colors cursor-pointer",
+                billingCycle === "yearly"
+                  ? "bg-zinc-950 text-white dark:bg-white dark:text-zinc-950"
+                  : "text-zinc-500 hover:text-zinc-950 dark:text-muted-foreground dark:hover:text-foreground"
+              )}
+            >
+              Anual
+              <span className="rounded-full bg-lime-200 px-2 py-0.5 text-[10px] font-semibold text-zinc-950">
+                2 meses grátis
+              </span>
+            </button>
+          </div>
+        </div>
+
+        {/* DESKTOP: Tabela comparativa unificada com preços e ações integrados */}
+        <div className="hidden md:block overflow-hidden rounded-2xl border border-zinc-200 bg-white dark:border-border dark:bg-card">
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[740px] border-collapse text-left">
+              <thead>
+                <tr className="border-b border-zinc-200 dark:border-border align-top">
+                  <th
+                    scope="col"
+                    className="w-[37%] px-5 py-5 text-xs font-medium text-zinc-500 dark:text-muted-foreground align-bottom"
+                  >
+                    Recursos
+                  </th>
+                  {PLANS.map((plan) => {
+                    const price =
+                      billingCycle === "monthly"
+                        ? plan.priceMonthly
+                        : plan.priceYearly;
+                    const isCurrentColumn =
+                      isActive && plan.officialId === planData.plan;
+                    const cta = getPlanCtaMeta(plan, billingCycle, planData);
+                    const isLoading = loadingPlanId === plan.id;
+
+                    return (
+                      <th
+                        key={plan.id}
+                        scope="col"
+                        className={cn(
+                          "w-[21%] px-4 py-5 font-normal text-left",
+                          isCurrentColumn &&
+                            "bg-lime-50/70 dark:bg-lime-300/[0.04]"
+                        )}
+                      >
+                        <div className="flex flex-col gap-3">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-sm font-semibold text-zinc-950 dark:text-foreground">
+                              {plan.name}
+                            </span>
+                            {isCurrentColumn && (
+                              <span className="rounded-full bg-lime-200 px-2 py-0.5 text-[10px] font-semibold text-zinc-950">
+                                Atual
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex items-baseline gap-1">
+                            <span className="text-2xl font-semibold tracking-[-0.03em] text-zinc-950 dark:text-foreground">
+                              R$ {price}
+                            </span>
+                            <span className="text-xs text-zinc-500 dark:text-muted-foreground">
+                              / {billingCycle === "monthly" ? "mês" : "ano"}
+                            </span>
+                          </div>
+
+                          <p className="text-xs text-zinc-500 dark:text-muted-foreground">
+                            {plan.capacityLabel}
+                          </p>
+
+                          {cta.isCurrent ? (
+                            <Button
+                              type="button"
+                              disabled
+                              size="sm"
+                              variant="outline"
+                              className="w-full rounded-xl h-9 border-lime-400/50 bg-lime-100/70 text-zinc-800 dark:bg-lime-300/10 dark:text-lime-200 text-xs font-semibold gap-1.5"
+                            >
+                              <Check className="size-3.5" strokeWidth={2.5} />
+                              Plano atual
+                            </Button>
+                          ) : (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant={cta.isPrimaryAction ? "default" : "outline"}
+                              disabled={Boolean(loadingPlanId)}
+                              onClick={() => handleSelectPlan(plan)}
+                              className={cn(
+                                "w-full rounded-xl h-9 text-xs font-semibold cursor-pointer",
+                                cta.isPrimaryAction &&
+                                  "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
+                              )}
+                            >
+                              {isLoading ? (
+                                <>
+                                  <Loader2 className="mr-1.5 size-3.5 animate-spin" />
+                                  Conectando...
+                                </>
+                              ) : (
+                                cta.label
+                              )}
+                            </Button>
+                          )}
+                        </div>
+                      </th>
+                    );
+                  })}
+                </tr>
+              </thead>
+              <tbody>
+                {COMPARISON_SECTIONS.map((section) => (
+                  <FragmentSection key={section.title} title={section.title}>
+                    {section.rows.map((row) => (
+                      <tr
+                        key={row.label}
+                        className="border-b border-zinc-100 last:border-0 dark:border-border/60"
+                      >
+                        <th
+                          scope="row"
+                          className="px-5 py-3.5 text-left text-sm font-medium text-zinc-700 dark:text-zinc-300"
+                        >
+                          {row.label}
+                        </th>
+                        {PLANS.map((plan) => {
+                          const isCurrentColumn =
+                            isActive && plan.officialId === planData.plan;
+
+                          return (
+                            <td
+                              key={plan.id}
+                              className={cn(
+                                "px-4 py-3.5 text-center",
+                                isCurrentColumn &&
+                                  "bg-lime-50/40 dark:bg-lime-300/[0.03]"
+                              )}
+                            >
+                              <ComparisonCell value={row.values[plan.id]} />
+                            </td>
+                          );
+                        })}
+                      </tr>
+                    ))}
+                  </FragmentSection>
+                ))}
+              </tbody>
+              <tfoot>
+                <tr className="border-t border-zinc-200 dark:border-border">
+                  <td className="px-5 py-4 text-xs font-medium text-zinc-500 dark:text-muted-foreground">
+                    {isActive ? "Trocar ou gerenciar" : "Escolha seu plano"}
+                  </td>
+                  {PLANS.map((plan) => {
+                    const isCurrentColumn =
+                      isActive && plan.officialId === planData.plan;
+                    const cta = getPlanCtaMeta(plan, billingCycle, planData);
+                    const isLoading = loadingPlanId === plan.id;
+
+                    return (
+                      <td
+                        key={plan.id}
+                        className={cn(
+                          "px-4 py-3.5 text-center",
+                          isCurrentColumn &&
+                            "bg-lime-50/40 dark:bg-lime-300/[0.03]"
+                        )}
+                      >
+                        {cta.isCurrent ? (
+                          <Button
+                            type="button"
+                            disabled
+                            variant="outline"
+                            size="sm"
+                            className="w-full rounded-xl h-8 border-lime-400/50 bg-lime-100/70 text-zinc-800 dark:bg-lime-300/10 dark:text-lime-200 text-xs font-semibold"
+                          >
+                            Plano atual
+                          </Button>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant={cta.isPrimaryAction ? "default" : "outline"}
+                            disabled={Boolean(loadingPlanId)}
+                            onClick={() => handleSelectPlan(plan)}
+                            className={cn(
+                              "w-full rounded-xl h-8 text-xs font-semibold cursor-pointer",
+                              cta.isPrimaryAction &&
+                                "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
+                            )}
+                          >
+                            {isLoading ? "Aguarde..." : cta.label}
+                          </Button>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        {/* MOBILE: Seletor segmentado compacto + checklist de recursos */}
+        <div className="md:hidden flex flex-col gap-4 rounded-2xl border border-zinc-200 bg-white p-4 dark:border-border dark:bg-card">
+          <div
+            className="grid grid-cols-3 gap-1 rounded-xl bg-zinc-100 p-1 dark:bg-zinc-900"
+            role="tablist"
+            aria-label="Selecionar plano para comparar"
+          >
+            {PLANS.map((plan) => {
+              const selected = plan.id === mobilePlanId;
+              const isCurrentBadge =
+                isActive && plan.officialId === planData.plan;
+
+              return (
+                <button
+                  key={plan.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => setMobilePlanId(plan.id)}
+                  className={cn(
+                    "rounded-lg py-2 px-2 text-xs font-semibold transition-colors cursor-pointer flex items-center justify-center gap-1",
+                    selected
+                      ? "bg-white text-zinc-950 shadow-xs dark:bg-card dark:text-foreground"
+                      : "text-zinc-500 dark:text-muted-foreground"
+                  )}
+                >
+                  <span>{plan.shortName}</span>
+                  {isCurrentBadge && (
+                    <span
+                      className="size-1.5 rounded-full bg-lime-500 shrink-0"
+                      aria-label="Atual"
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+
+          {(() => {
+            const price =
+              billingCycle === "monthly"
+                ? activeMobilePlan.priceMonthly
+                : activeMobilePlan.priceYearly;
+            const cta = getPlanCtaMeta(activeMobilePlan, billingCycle, planData);
+            const isCurrentColumn =
+              isActive && activeMobilePlan.officialId === planData.plan;
+            const isLoading = loadingPlanId === activeMobilePlan.id;
+
+            return (
+              <div className="flex flex-col gap-5">
+                <div className="flex items-start justify-between gap-3 border-b border-zinc-100 dark:border-border/60 pb-4">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-base font-semibold text-zinc-950 dark:text-foreground">
+                        {activeMobilePlan.name}
+                      </h3>
+                      {isCurrentColumn && (
+                        <span className="rounded-full bg-lime-200 px-2 py-0.5 text-[10px] font-semibold text-zinc-950">
+                          Atual
+                        </span>
+                      )}
+                    </div>
+                    <p className="mt-0.5 text-xs text-zinc-500 dark:text-muted-foreground">
+                      {activeMobilePlan.capacityLabel}
+                    </p>
+                  </div>
+
+                  <div className="text-right">
+                    <span className="text-2xl font-semibold tracking-[-0.03em] text-zinc-950 dark:text-foreground">
+                      R$ {price}
+                    </span>
+                    <span className="ml-1 text-xs text-zinc-500 dark:text-muted-foreground">
+                      / {billingCycle === "monthly" ? "mês" : "ano"}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="space-y-4">
+                  {COMPARISON_SECTIONS.map((section) => (
+                    <div key={section.title} className="space-y-2">
+                      <h4 className="text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 dark:text-muted-foreground">
+                        {section.title}
+                      </h4>
+                      <ul className="space-y-2">
+                        {section.rows.map((row) => {
+                          const val = row.values[activeMobilePlan.id];
+                          const included = val !== false;
+                          return (
+                            <li
+                              key={row.label}
+                              className="flex items-center justify-between gap-3 text-xs"
+                            >
+                              <span
+                                className={
+                                  included
+                                    ? "text-zinc-700 dark:text-zinc-200"
+                                    : "text-zinc-400 dark:text-zinc-600"
+                                }
+                              >
+                                {row.label}
+                              </span>
+                              {typeof val === "string" ? (
+                                <span className="font-semibold text-zinc-950 dark:text-foreground shrink-0">
+                                  {val}
+                                </span>
+                              ) : (
+                                <ComparisonCell value={val} />
+                              )}
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+
+                {cta.isCurrent ? (
+                  <Button
+                    type="button"
+                    disabled
+                    variant="outline"
+                    className="w-full rounded-xl h-11 border-lime-400/50 bg-lime-100/70 text-zinc-800 dark:bg-lime-300/10 dark:text-lime-200 text-sm font-semibold gap-1.5"
+                  >
+                    <Check className="size-4" strokeWidth={2.5} />
+                    Plano atual
+                  </Button>
+                ) : (
+                  <Button
+                    type="button"
+                    disabled={Boolean(loadingPlanId)}
+                    onClick={() => handleSelectPlan(activeMobilePlan)}
+                    className={cn(
+                      "w-full rounded-xl h-11 text-sm font-semibold cursor-pointer",
+                      cta.isPrimaryAction
+                        ? "bg-lime-300 text-zinc-950 hover:bg-lime-400"
+                        : "bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                    )}
+                  >
+                    {isLoading ? (
+                      <>
+                        <Loader2 className="mr-2 size-4 animate-spin" />
+                        Conectando ao Mercado Pago...
+                      </>
+                    ) : (
+                      cta.label
+                    )}
+                  </Button>
+                )}
+              </div>
+            );
+          })()}
+        </div>
+      </section>
+
+      {/* Modal de Confirmação de Troca de Plano / Ciclo */}
+      <AlertDialog
+        open={Boolean(changePlanTarget)}
+        onOpenChange={(open) => {
+          if (!open) setChangePlanTarget(null);
+        }}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Confirmar alteração de plano</AlertDialogTitle>
+            <AlertDialogDescription asChild>
+              <div className="space-y-3 text-sm text-muted-foreground">
+                {changePlanTarget && (
+                  <>
+                    <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <span>Plano atual:</span>
+                        <span className="font-semibold text-foreground">
+                          {currentPlanMeta.name} (
+                          {planData.billingCycle === "yearly" ? "Anual" : "Mensal"})
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between">
+                        <span>Novo plano:</span>
+                        <span className="font-semibold text-foreground">
+                          {changePlanTarget.name} (
+                          {changePlanTarget.cycle === "yearly" ? "Anual" : "Mensal"} —{" "}
+                          {formatBRL(
+                            PLAN_PRICES[changePlanTarget.officialId][
+                              changePlanTarget.cycle
+                            ]
+                          )}
+                          )
+                        </span>
+                      </div>
+                    </div>
+
+                    {planData.usage.activeProfessionals >
+                      PLAN_LIMITS[changePlanTarget.officialId].maxProfessionals && (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                        <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                        <span>
+                          Você possui{" "}
+                          <strong>{planData.usage.activeProfessionals}</strong>{" "}
+                          profissionais ativos, mas o {changePlanTarget.name} permite
+                          até{" "}
+                          <strong>
+                            {
+                              PLAN_LIMITS[changePlanTarget.officialId]
+                                .maxProfessionals
+                            }
+                          </strong>
+                          . Ajuste sua equipe antes de concluir a mudança.
+                        </span>
+                      </div>
+                    )}
+
+                    <p>
+                      Ao confirmar o pagamento da nova assinatura no Mercado Pago, a
+                      assinatura anterior será substituída automaticamente para evitar
+                      cobrança duplicada. Se você desistir no checkout, seu plano
+                      atual permanece inalterado.
+                    </p>
+                  </>
+                )}
+              </div>
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Voltar</AlertDialogCancel>
+            <AlertDialogAction
+              onClick={() => {
+                if (!changePlanTarget) return;
+                const target = changePlanTarget;
+                setChangePlanTarget(null);
+                startCheckout(target.planId, target.cycle);
+              }}
+              className="bg-lime-300 text-zinc-950 hover:bg-lime-400"
+            >
+              Continuar para o Mercado Pago
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      {/* Modal de Confirmação de Cancelamento */}
+      <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Cancelar assinatura atual?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Ao cancelar a assinatura do{" "}
+              <strong className="text-foreground">{currentPlanMeta.name}</strong>, as
+              próximas cobranças recorrentes serão interrompidas e o acesso da sua
+              organização será bloqueado. Você poderá reativar ou escolher outro plano
+              a qualquer momento nesta mesma página.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={isCancelling}>
+              Manter assinatura
+            </AlertDialogCancel>
+            <AlertDialogAction
+              disabled={isCancelling}
+              onClick={(e) => {
+                e.preventDefault();
+                handleConfirmCancel();
+              }}
+              className="bg-destructive text-destructive-foreground hover:bg-destructive/90"
+            >
+              {isCancelling ? (
+                <>
+                  <Loader2 className="mr-2 size-4 animate-spin" />
+                  Cancelando...
+                </>
+              ) : (
+                "Confirmar cancelamento"
+              )}
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+    </div>
+  );
+}
+
+function FragmentSection({
+  title,
+  children,
+}: {
+  title: string;
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <tr className="border-b border-zinc-200 bg-zinc-50 dark:border-border dark:bg-muted/40">
+        <th
+          colSpan={4}
+          className="px-5 py-3 text-[10px] font-semibold uppercase tracking-[0.12em] text-zinc-500 dark:text-muted-foreground"
+        >
+          {title}
+        </th>
+      </tr>
+      {children}
+    </>
+  );
+}

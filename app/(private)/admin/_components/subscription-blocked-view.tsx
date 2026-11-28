@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 
 interface SubscriptionBlockedViewProps {
   reason?: string;
-  status?: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED";
+  status?: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED" | "INACTIVE";
 }
 
 export function SubscriptionBlockedView({ reason, status }: SubscriptionBlockedViewProps) {

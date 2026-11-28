@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 
 export type SubscriptionAccess = {
   isBlocked: boolean;
-  status: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED";
+  status: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED" | "INACTIVE";
   plan: string;
   reason?: string;
   daysRemaining?: number;
@@ -98,8 +98,13 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
     };
   }
 
-  // 3. Suspenso ou Cancelado
-  if (status === "SUSPENDED" || status === "CANCELLED" || status === "PAST_DUE") {
+  // 3. Suspenso, Cancelado, Inativo ou em Atraso
+  if (
+    status === "SUSPENDED" ||
+    status === "CANCELLED" ||
+    status === "PAST_DUE" ||
+    status === "INACTIVE"
+  ) {
     return {
       isBlocked: true,
       status,

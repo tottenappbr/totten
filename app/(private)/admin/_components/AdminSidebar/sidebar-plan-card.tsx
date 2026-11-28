@@ -6,10 +6,14 @@ import { ChevronRight } from "@boxicons/react";
 import { motion, type MotionProps } from "motion/react";
 import { cn } from "@/lib/utils";
 import { useSidebar } from "@/components/ui/sidebar";
+import { formatPlanShortName } from "@/lib/plans";
 
 interface SidebarPlanCardProps {
   onNavigate?: () => void;
   isSystemOwner?: boolean;
+  subscriptionPlan?: string;
+  subscriptionStatus?: string;
+  daysRemaining?: number;
 }
 
 const animationProps: MotionProps = {
@@ -36,6 +40,9 @@ const animationProps: MotionProps = {
 export function SidebarPlanCard({
   onNavigate,
   isSystemOwner = false,
+  subscriptionPlan,
+  subscriptionStatus,
+  daysRemaining,
 }: SidebarPlanCardProps) {
   const pathname = usePathname();
   const { state, isMobile } = useSidebar();
@@ -48,14 +55,45 @@ export function SidebarPlanCard({
     return null;
   }
 
+  const normalizedStatus = (subscriptionStatus || "").toUpperCase();
+  const isTrial = normalizedStatus === "TRIAL";
+  const isBlockedStatus =
+    normalizedStatus === "PAST_DUE" ||
+    normalizedStatus === "SUSPENDED" ||
+    normalizedStatus === "CANCELLED" ||
+    normalizedStatus === "INACTIVE";
+  const isActive = normalizedStatus === "ACTIVE";
+
+  const badgeLabel = isActive
+    ? formatPlanShortName(subscriptionPlan)
+    : isTrial
+    ? "Teste"
+    : isBlockedStatus
+    ? "Pendente"
+    : subscriptionPlan
+    ? formatPlanShortName(subscriptionPlan)
+    : "Plano";
+
+  const subtitle = isActive
+    ? "Plano ativo"
+    : isTrial
+    ? typeof daysRemaining === "number"
+      ? daysRemaining > 0
+        ? `${daysRemaining} dias de teste`
+        : "Teste expirado"
+      : "Período de teste"
+    : isBlockedStatus
+    ? "Regularizar assinatura"
+    : "Gerenciar assinatura";
+
   return (
     <div className="px-3 py-1.5 w-full">
       <Link href="/admin/plan" onClick={onNavigate} className="block w-full">
         <motion.div
           className={cn(
             "group relative flex w-full items-center justify-between overflow-hidden rounded-xl p-2.5 backdrop-blur-xl transition-all duration-300 ease-in-out hover:shadow-xs",
-            isSystemOwner
-              ? "bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/20"
+            isBlockedStatus
+              ? "bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25"
               : "bg-muted/40 hover:bg-muted/70",
             "dark:bg-[radial-gradient(circle_at_50%_0%,var(--primary)/12%_0%,transparent_70%)]",
             isPlanPage && "bg-primary/10 shadow-xs",
@@ -76,23 +114,23 @@ export function SidebarPlanCard({
               <div className="flex flex-col min-w-0 text-left">
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs font-semibold text-foreground tracking-tight">
-                    {isSystemOwner ? "Admin" : "Meu Plano"}
+                    Meu Plano
                   </span>
                   <span
                     className={cn(
                       "rounded-full px-1.5 py-0.2 text-[9px] font-semibold",
-                      isSystemOwner
+                      isBlockedStatus
                         ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
+                        : isActive
+                        ? "bg-lime-200 text-zinc-950 dark:bg-lime-300/20 dark:text-lime-300"
                         : "bg-primary/15 text-primary"
                     )}
                   >
-                    {isSystemOwner ? "FULL" : "PRO"}
+                    {badgeLabel}
                   </span>
                 </div>
                 <span className="truncate text-[10px] text-muted-foreground">
-                  {isSystemOwner
-                    ? "Acesso Vitalício"
-                    : "Ver detalhes e limites"}
+                  {subtitle}
                 </span>
               </div>
             </div>
