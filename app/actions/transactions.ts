@@ -965,14 +965,6 @@ export async function getPendingReceivables() {
         OR: [
           { payment_method: null },
           { has_charge: true },
-          {
-            transactions: {
-              none: {
-                type: "RECEITA",
-                status: "PAGO",
-              },
-            },
-          },
         ],
       },
       select: {
@@ -1374,14 +1366,6 @@ export async function processAllReceivablesPayment(
         OR: [
           { payment_method: null },
           { has_charge: true },
-          {
-            transactions: {
-              none: {
-                type: "RECEITA",
-                status: "PAGO",
-              },
-            },
-          },
         ],
       },
       include: {

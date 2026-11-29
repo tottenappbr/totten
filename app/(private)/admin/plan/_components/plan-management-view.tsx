@@ -74,7 +74,7 @@ const PLANS: PlanOption[] = [
     officialId: "MEDIUM",
     name: "Plano Padrão",
     shortName: "Padrão",
-    capacityLabel: "Até 2 profissionais",
+    capacityLabel: "Até 4 profissionais",
     priceMonthly: "49,90",
     priceYearly: "499,00",
     featured: true,
@@ -94,63 +94,63 @@ const COMPARISON_SECTIONS: {
   title: string;
   rows: { label: string; values: Record<PlanId, ComparisonValue> }[];
 }[] = [
-  {
-    title: "Agenda e atendimento",
-    rows: [
-      {
-        label: "Dashboard e Agenda",
-        values: { basic: true, medium: true, advanced: true },
-      },
-      {
-        label: "Confirmações manuais e check-in",
-        values: { basic: true, medium: true, advanced: true },
-      },
-      {
-        label: "Aniversariantes e notas",
-        values: { basic: true, medium: true, advanced: true },
-      },
-      {
-        label: "Gestão de pacotes e Registros",
-        values: { basic: true, medium: true, advanced: true },
-      },
-    ],
-  },
-  {
-    title: "Cadastros e limites",
-    rows: [
-      {
-        label: "Clientes, anamnese, serviços, pacotes e estoque",
-        values: {
-          basic: "Sem limite",
-          medium: "Sem limite",
-          advanced: "Sem limite",
+    {
+      title: "Agenda e atendimento",
+      rows: [
+        {
+          label: "Dashboard e Agenda",
+          values: { basic: true, medium: true, advanced: true },
         },
-      },
-      {
-        label: "Profissionais cadastrados",
-        values: { basic: "1", medium: "Até 2", advanced: "Até 30" },
-      },
-      {
-        label: "Pacotes ativos por cliente",
-        values: { basic: "Até 1", medium: "Até 3", advanced: "Sem limite" },
-      },
-    ],
-  },
-  {
-    title: "Módulos",
-    rows: [
-      { label: "Financeiro", values: { basic: false, medium: true, advanced: true } },
-      {
-        label: "Programa de Fidelidade",
-        values: { basic: false, medium: true, advanced: true },
-      },
-      {
-        label: "Autoatendimento completo",
-        values: { basic: false, medium: false, advanced: true },
-      },
-    ],
-  },
-];
+        {
+          label: "Confirmações manuais e check-in",
+          values: { basic: true, medium: true, advanced: true },
+        },
+        {
+          label: "Aniversariantes e notas",
+          values: { basic: true, medium: true, advanced: true },
+        },
+        {
+          label: "Gestão de pacotes e Registros",
+          values: { basic: true, medium: true, advanced: true },
+        },
+      ],
+    },
+    {
+      title: "Cadastros e limites",
+      rows: [
+        {
+          label: "Clientes, anamnese, serviços, pacotes e estoque",
+          values: {
+            basic: "Sem limite",
+            medium: "Sem limite",
+            advanced: "Sem limite",
+          },
+        },
+        {
+          label: "Profissionais cadastrados",
+          values: { basic: "1", medium: "Até 4", advanced: "Até 30" },
+        },
+        {
+          label: "Pacotes ativos por cliente",
+          values: { basic: "Até 1", medium: "Até 3", advanced: "Sem limite" },
+        },
+      ],
+    },
+    {
+      title: "Módulos",
+      rows: [
+        { label: "Financeiro", values: { basic: false, medium: true, advanced: true } },
+        {
+          label: "Programa de Fidelidade",
+          values: { basic: false, medium: true, advanced: true },
+        },
+        {
+          label: "Autoatendimento completo",
+          values: { basic: false, medium: false, advanced: true },
+        },
+      ],
+    },
+  ];
 
 function formatBRL(value: number): string {
   return value.toLocaleString("pt-BR", {
@@ -472,8 +472,8 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
   const summaryMicroLabel = isTrial
     ? "Período de teste"
     : isActive
-    ? "Sua assinatura"
-    : "Assinatura";
+      ? "Sua assinatura"
+      : "Assinatura";
 
   const summarySubtitle = (() => {
     if (planData.isMasterExempt) {
@@ -493,9 +493,8 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
     }
     if (isTrial) {
       if (trialDaysLeft > 0) {
-        return `Restam ${trialDaysLeft} ${
-          trialDaysLeft === 1 ? "dia" : "dias"
-        } do período gratuito (até ${formatDatePtBr(planData.trialEndsAt)})`;
+        return `Restam ${trialDaysLeft} ${trialDaysLeft === 1 ? "dia" : "dias"
+          } do período gratuito (até ${formatDatePtBr(planData.trialEndsAt)})`;
       }
       return "Seu período de teste de 14 dias foi encerrado.";
     }
@@ -510,10 +509,10 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
   const originLabel = planData.isMasterExempt
     ? "Conta administrativa"
     : planData.mpSubscriptionId
-    ? "Cobrança via Mercado Pago"
-    : planData.isManagedManually
-    ? "Liberação manual pela equipe Totten"
-    : "Nenhuma assinatura ativa";
+      ? "Cobrança via Mercado Pago"
+      : planData.isManagedManually
+        ? "Liberação manual pela equipe Totten"
+        : "Nenhuma assinatura ativa";
 
   const profPercent = Math.min(
     100,
@@ -890,7 +889,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                         className={cn(
                           "w-[21%] px-4 py-5 font-normal text-left",
                           isCurrentColumn &&
-                            "bg-lime-50/70 dark:bg-lime-300/[0.04]"
+                          "bg-lime-50/70 dark:bg-lime-300/[0.04]"
                         )}
                       >
                         <div className="flex flex-col gap-3">
@@ -939,7 +938,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                               className={cn(
                                 "w-full rounded-xl h-9 text-xs font-semibold cursor-pointer",
                                 cta.isPrimaryAction &&
-                                  "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
+                                "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
                               )}
                             >
                               {isLoading ? (
@@ -982,7 +981,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                               className={cn(
                                 "px-4 py-3.5 text-center",
                                 isCurrentColumn &&
-                                  "bg-lime-50/40 dark:bg-lime-300/[0.03]"
+                                "bg-lime-50/40 dark:bg-lime-300/[0.03]"
                               )}
                             >
                               <ComparisonCell value={row.values[plan.id]} />
@@ -1011,7 +1010,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                         className={cn(
                           "px-4 py-3.5 text-center",
                           isCurrentColumn &&
-                            "bg-lime-50/40 dark:bg-lime-300/[0.03]"
+                          "bg-lime-50/40 dark:bg-lime-300/[0.03]"
                         )}
                       >
                         {cta.isCurrent ? (
@@ -1034,7 +1033,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                             className={cn(
                               "w-full rounded-xl h-8 text-xs font-semibold cursor-pointer",
                               cta.isPrimaryAction &&
-                                "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
+                              "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
                             )}
                           >
                             {isLoading ? "Aguarde..." : cta.label}
@@ -1232,7 +1231,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                           {changePlanTarget.cycle === "yearly" ? "Anual" : "Mensal"} —{" "}
                           {formatBRL(
                             PLAN_PRICES[changePlanTarget.officialId][
-                              changePlanTarget.cycle
+                            changePlanTarget.cycle
                             ]
                           )}
                           )
@@ -1242,23 +1241,23 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
 
                     {planData.usage.activeProfessionals >
                       PLAN_LIMITS[changePlanTarget.officialId].maxProfessionals && (
-                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                        <AlertTriangle className="size-4 shrink-0 mt-0.5" />
-                        <span>
-                          Você possui{" "}
-                          <strong>{planData.usage.activeProfessionals}</strong>{" "}
-                          profissionais ativos, mas o {changePlanTarget.name} permite
-                          até{" "}
-                          <strong>
-                            {
-                              PLAN_LIMITS[changePlanTarget.officialId]
-                                .maxProfessionals
-                            }
-                          </strong>
-                          . Ajuste sua equipe antes de concluir a mudança.
-                        </span>
-                      </div>
-                    )}
+                        <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                          <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                          <span>
+                            Você possui{" "}
+                            <strong>{planData.usage.activeProfessionals}</strong>{" "}
+                            profissionais ativos, mas o {changePlanTarget.name} permite
+                            até{" "}
+                            <strong>
+                              {
+                                PLAN_LIMITS[changePlanTarget.officialId]
+                                  .maxProfessionals
+                              }
+                            </strong>
+                            . Ajuste sua equipe antes de concluir a mudança.
+                          </span>
+                        </div>
+                      )}
 
                     <p>
                       Ao confirmar o pagamento da nova assinatura no Mercado Pago, a

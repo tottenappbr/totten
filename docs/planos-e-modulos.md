@@ -30,7 +30,7 @@ Para a profissional que conduz a própria rotina.
 Para quem quer ampliar a operação e acompanhar a recorrência e as finanças.
 
 - Inclui tudo do Plano Básico.
-- Até 2 profissionais cadastrados.
+- Até 4 profissionais cadastrados.
 - Até 3 pacotes ativos por cliente.
 - Módulo Financeiro.
 - Programa de Fidelidade.
