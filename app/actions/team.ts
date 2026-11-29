@@ -3,10 +3,20 @@
 
 import { prisma } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import { sanitizeUrl, toTitleCase } from "@/lib/utils";
 import bcrypt from "bcryptjs";
 import { revalidatePath } from "next/cache";
 import { Prisma } from "@prisma/client";
+
+async function countActiveProfessionals(organizationId: string): Promise<number> {
+  return prisma.admin.count({
+    where: {
+      active: true,
+      organizations: { some: { id: organizationId } },
+    },
+  });
+}
 
 export async function getTeam() {
   try {
@@ -110,7 +120,19 @@ export async function getTeam() {
       schedule_rule: member.schedule_rule || defaultRule || null,
     }));
 
-    return { success: true, data: enrichedTeam };
+    const entitlements = await getOrganizationEntitlements(admin.organizationId);
+    const activeCount = enrichedTeam.filter((m) => m.active).length;
+
+    return {
+      success: true,
+      data: enrichedTeam,
+      planLimit: {
+        activeCount,
+        maxProfessionals: entitlements.maxProfessionals,
+        effectivePlan: entitlements.effectivePlan,
+        isTrial: entitlements.isTrial,
+      },
+    };
   } catch (error) {
     console.error("Erro ao buscar equipe:", error);
     return { success: false, error: "Erro ao buscar equipe." };
@@ -140,6 +162,22 @@ export async function createCollaborator(data: {
 
     if (admin.role !== "OWNER") {
       return { success: false, error: "Sem permissão." };
+    }
+
+    const [entitlements, activeCount] = await Promise.all([
+      getOrganizationEntitlements(admin.organizationId),
+      countActiveProfessionals(admin.organizationId),
+    ]);
+
+    if (activeCount >= entitlements.maxProfessionals) {
+      const label =
+        entitlements.maxProfessionals === 1
+          ? "profissional ativo"
+          : "profissionais ativos";
+      return {
+        success: false,
+        error: `Limite de ${entitlements.maxProfessionals} ${label} atingido no seu plano atual. Faça upgrade em Meu Plano para adicionar mais acessos.`,
+      };
     }
 
     const firstNameInput = data.firstName || data.name?.trim().split(" ")[0] || "";
@@ -334,6 +372,24 @@ export async function toggleCollaboratorStatus(
       return { success: false, error: "Sem permissão." };
     if (id === admin.id)
       return { success: false, error: "Você não pode desativar a si mesmo." };
+
+    if (!currentStatus) {
+      const [entitlements, activeCount] = await Promise.all([
+        getOrganizationEntitlements(admin.organizationId),
+        countActiveProfessionals(admin.organizationId),
+      ]);
+
+      if (activeCount >= entitlements.maxProfessionals) {
+        const label =
+          entitlements.maxProfessionals === 1
+            ? "profissional ativo"
+            : "profissionais ativos";
+        return {
+          success: false,
+          error: `Limite de ${entitlements.maxProfessionals} ${label} atingido no seu plano atual. Desative outro acesso ou faça upgrade em Meu Plano.`,
+        };
+      }
+    }
 
     await prisma.admin.update({
       where: { id },

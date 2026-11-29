@@ -1129,6 +1129,16 @@ export async function createPackageAction(data: any) {
       SERVICE_NOT_FOUND: "Serviço não encontrado",
     };
 
+    if (error.message?.startsWith("PACKAGE_LIMIT_REACHED:")) {
+      const limitStr = error.message.split(":")[1];
+      const limit = Number(limitStr) || 1;
+      const pkgLabel = limit === 1 ? "pacote ativo" : "pacotes ativos";
+      return {
+        success: false,
+        error: `Este cliente já atingiu o limite de ${limit} ${pkgLabel} permitido pelo seu plano atual. Encerre um pacote existente ou faça upgrade em Meu Plano.`,
+      };
+    }
+
     if (error.message && domainErrors[error.message]) {
       return { success: false, error: domainErrors[error.message] };
     }

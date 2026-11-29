@@ -3,6 +3,8 @@ import { getTenantPrisma } from "@/lib/prisma";
 import { AdminHeader } from "@/app/(private)/admin/_components/admin-header";
 import { AutoDashboardClient } from "./auto-dashboard-client";
 import { AppointmentStatus } from "@prisma/client";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
+import { PlanUpgradeGate } from "@/app/(private)/admin/_components/plan-upgrade-gate";
 
 export const metadata = {
   title: "Dashboard de Autoatendimento | Totten",
@@ -10,6 +12,21 @@ export const metadata = {
 
 export default async function AutoDashboardPage() {
   const admin = await requireAuth();
+  const entitlements = await getOrganizationEntitlements(admin.organizationId);
+
+  if (!entitlements.hasSelfService) {
+    return (
+      <>
+        <AdminHeader title="Dashboard de Autoatendimento" />
+        <PlanUpgradeGate
+          feature="self_service"
+          currentPlan={entitlements.effectivePlan}
+          isTrial={entitlements.isTrial}
+        />
+      </>
+    );
+  }
+
   const prisma = getTenantPrisma(admin.organizationId);
 
   // Timezone São Paulo

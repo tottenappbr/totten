@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { resolvePlanEntitlements, type PlanEntitlements } from "@/lib/plans";
 
 export type SubscriptionAccess = {
   isBlocked: boolean;
@@ -6,6 +7,8 @@ export type SubscriptionAccess = {
   plan: string;
   reason?: string;
   daysRemaining?: number;
+  isMasterExempt?: boolean;
+  entitlements?: PlanEntitlements;
 };
 
 export async function checkOrganizationSubscription(organizationId: string): Promise<SubscriptionAccess> {
@@ -28,6 +31,8 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
       status: "SUSPENDED",
       plan: "TRIAL",
       reason: "Organização não encontrada.",
+      isMasterExempt: false,
+      entitlements: resolvePlanEntitlements({ plan: "BASIC", status: "SUSPENDED" }),
     };
   }
 
@@ -43,12 +48,19 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
       status: "ACTIVE",
       plan: "ADVANCED",
       daysRemaining: 99999,
+      isMasterExempt: true,
+      entitlements: resolvePlanEntitlements({
+        plan: "ADVANCED",
+        status: "ACTIVE",
+        isMasterExempt: true,
+      }),
     };
   }
 
   const status = (org.subscription_status || "TRIAL") as SubscriptionAccess["status"];
   const plan = org.plan || "ADVANCED";
   const now = new Date();
+  const entitlements = resolvePlanEntitlements({ plan, status, isMasterExempt: false });
 
   // 1. Assinatura ativa com pagamento confirmado
   if (status === "ACTIVE") {
@@ -61,6 +73,8 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
           status: "PAST_DUE",
           plan,
           reason: "Renovação pendente de pagamento.",
+          isMasterExempt: false,
+          entitlements,
         };
       }
     }
@@ -68,6 +82,8 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
       isBlocked: false,
       status: "ACTIVE",
       plan,
+      isMasterExempt: false,
+      entitlements,
     };
   }
 
@@ -87,6 +103,8 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
         plan,
         daysRemaining: 0,
         reason: "Seu período de teste de 14 dias expirou. Escolha um plano para continuar utilizando o Totten.",
+        isMasterExempt: false,
+        entitlements,
       };
     }
 
@@ -95,6 +113,8 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
       status: "TRIAL",
       plan,
       daysRemaining,
+      isMasterExempt: false,
+      entitlements,
     };
   }
 
@@ -110,6 +130,8 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
       status,
       plan,
       reason: "Identificamos uma pendência no pagamento da sua assinatura. Regularize para reativar o acesso.",
+      isMasterExempt: false,
+      entitlements,
     };
   }
 
@@ -117,6 +139,8 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
     isBlocked: false,
     status: "ACTIVE",
     plan,
+    isMasterExempt: false,
+    entitlements,
   };
 }
 

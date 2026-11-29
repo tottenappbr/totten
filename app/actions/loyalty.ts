@@ -3,9 +3,27 @@
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { requireAuth } from "@/lib/auth";
+import { organizationHasFeature } from "@/lib/server/services/subscription/entitlements";
+
+const LOYALTY_PLAN_ERROR =
+  "O Programa de Fidelidade está disponível a partir do Plano Padrão.";
+
+async function requireLoyaltyAdmin() {
+  const admin = await requireAuth();
+  const allowed = await organizationHasFeature(admin.organizationId, "loyalty");
+  if (!allowed) {
+    throw new Error("LOYALTY_PLAN_REQUIRED");
+  }
+  return admin;
+}
 
 export async function getLoyaltySettings(organizationId: string) {
   try {
+    const allowed = await organizationHasFeature(organizationId, "loyalty");
+    if (!allowed) {
+      return { success: false, error: LOYALTY_PLAN_ERROR };
+    }
+
     let settings = await prisma.loyaltySettings.findUnique({
       where: { organization_id: organizationId },
       include: { rewards: true },
@@ -57,7 +75,7 @@ export async function getPaginatedLoyaltyClients({
   scope?: "global" | "specific";
 } = {}) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
     const organizationId = admin.organizationId;
 
     // Atualiza vouchers vencidos em background
@@ -138,7 +156,7 @@ export async function getPaginatedLoyaltyClients({
 
 export async function getUnenrolledClients(search = "", limit = 20) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
 
     const where: any = {
       organization_id: admin.organizationId,
@@ -195,6 +213,8 @@ export async function updateLoyaltySettings(
   }
 ) {
   try {
+    const admin = await requireLoyaltyAdmin();
+    const targetOrgId = admin.organizationId;
     const { rewards, points_per_checkin, points_per_appointment, ...otherData } = data;
 
     const mappedData: any = { ...otherData };
@@ -202,7 +222,7 @@ export async function updateLoyaltySettings(
       mappedData.is_active = data.is_active;
       if (data.is_active) {
         const current = await prisma.loyaltySettings.findUnique({
-          where: { organization_id: organizationId },
+          where: { organization_id: targetOrgId },
           select: { activated_at: true },
         });
         if (!current?.activated_at) {
@@ -238,7 +258,7 @@ export async function updateLoyaltySettings(
     }
 
     const settings = await prisma.loyaltySettings.update({
-      where: { organization_id: organizationId },
+      where: { organization_id: targetOrgId },
       data: mappedData,
     });
 
@@ -307,7 +327,7 @@ export async function updateLoyaltySettings(
     }
 
     const updatedSettings = await prisma.loyaltySettings.findUnique({
-      where: { organization_id: organizationId },
+      where: { organization_id: targetOrgId },
       include: {
         rewards: {
           orderBy: { points_cost: "asc" },
@@ -317,7 +337,10 @@ export async function updateLoyaltySettings(
 
     revalidatePath("/(private)/admin/loyalty", "page");
     return { success: true, settings: updatedSettings };
-  } catch (error) {
+  } catch (error: any) {
+    if (error?.message === "LOYALTY_PLAN_REQUIRED") {
+      return { success: false, error: LOYALTY_PLAN_ERROR };
+    }
     console.error("Erro ao atualizar configurações de fidelidade:", error);
     return { success: false, error: "Erro ao atualizar configurações" };
   }
@@ -325,6 +348,7 @@ export async function updateLoyaltySettings(
 
 export async function saveLoyaltyReward(settingsId: string, data: { id?: string; title: string; points_cost: number; conditions?: string }) {
   try {
+    await requireLoyaltyAdmin();
     if (data.id && typeof data.id === "string" && data.id.startsWith("cuid")) {
       // Editar
       const reward = await prisma.loyaltyReward.update({
@@ -400,6 +424,11 @@ export async function getClientLoyaltyInfo(clientId: string) {
     });
 
     if (!client || !client.organization.loyalty_settings) {
+      return { success: true, enrolled: false, active: false, points: 0, rewards: [] };
+    }
+
+    const hasLoyalty = await organizationHasFeature(client.organization_id, "loyalty");
+    if (!hasLoyalty) {
       return { success: true, enrolled: false, active: false, points: 0, rewards: [] };
     }
 
@@ -500,6 +529,11 @@ export async function redeemLoyaltyReward(clientId: string, rewardId: string) {
 
     if (!client || !client.organization.loyalty_settings) {
       return { success: false, error: "Cliente ou programa de fidelidade não encontrado." };
+    }
+
+    const hasLoyalty = await organizationHasFeature(client.organization_id, "loyalty");
+    if (!hasLoyalty) {
+      return { success: false, error: LOYALTY_PLAN_ERROR };
     }
 
     const settings = client.organization.loyalty_settings;
@@ -605,7 +639,7 @@ export async function redeemLoyaltyReward(clientId: string, rewardId: string) {
 
 export async function enrollClientInLoyalty(clientId: string, enroll: boolean) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
 
     const client = await prisma.client.findUnique({
       where: { id: clientId },
@@ -653,7 +687,7 @@ export async function adjustClientLoyaltyPoints(data: {
   reason: string;
 }) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
     const { clientId, points, reason } = data;
 
     if (!points || points === 0) {
@@ -745,7 +779,7 @@ export async function getPaginatedLoyaltyTransactions({
   type?: string;
 } = {}) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
     const organizationId = admin.organizationId;
 
     const safePage = Math.max(1, page);
@@ -986,7 +1020,7 @@ export async function expireOverdueVouchers(organizationId?: string) {
 
 export async function findVoucherByPin(pin: string) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
     if (!pin || !pin.trim()) {
       return { success: false, error: "Digite o código PIN do voucher." };
     }
@@ -1074,7 +1108,7 @@ export async function findVoucherByPin(pin: string) {
 
 export async function markVoucherAsUsed(voucherId: string, forceIfExpired: boolean = false) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
 
     const voucher = await prisma.clientVoucher.findFirst({
       where: {
@@ -1133,7 +1167,7 @@ export async function markVoucherAsUsed(voucherId: string, forceIfExpired: boole
 
 export async function reactivateVoucher(voucherId: string, additionalDays: number = 30) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
 
     const voucher = await prisma.clientVoucher.findFirst({
       where: {
@@ -1182,7 +1216,7 @@ export async function validateVoucherForAppointment(
   clientId?: string
 ) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
 
     const cleanPin = pin.replace(/[^a-zA-Z0-9]/g, "").trim().toUpperCase();
     if (!cleanPin || cleanPin.length < 3) {
@@ -1268,7 +1302,7 @@ export async function validateVoucherForAppointment(
 
 export async function expireInactiveLoyaltyPoints(organizationId?: string) {
   try {
-    const admin = await requireAuth();
+    const admin = await requireLoyaltyAdmin();
     const orgId = organizationId || admin.organizationId;
 
     const settings = await prisma.loyaltySettings.findUnique({

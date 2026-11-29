@@ -27,9 +27,16 @@ export class CustomPageService {
     });
 
     if (linkBio) {
+      if (!linkBio.is_active) {
+        await prisma.linkBio.update({
+          where: { id: linkBio.id },
+          data: { is_active: true },
+        });
+      }
+
       return {
         id: linkBio.id,
-        is_active: linkBio.is_active,
+        is_active: true,
         profile_image_url: linkBio.profile_image_url,
         logo_url: linkBio.logo_url,
         bio_text: linkBio.bio_text,
@@ -50,11 +57,11 @@ export class CustomPageService {
       };
     }
 
-    // Se não existe, cria um padrão
+    // Se não existe, cria um padrão já ativo para planos com acesso
     const newLinkBio = await prisma.linkBio.create({
       data: {
         organization_id: organizationId,
-        is_active: false,
+        is_active: true,
         theme_color_light: "#ffffff",
         theme_color_dark: "#000000",
         font_family: "Inter",
@@ -165,7 +172,7 @@ export class CustomPageService {
       update: updateData,
       create: {
         organization_id: organizationId,
-        is_active: data.is_active || false,
+        is_active: data.is_active ?? true,
         profile_image_url: data.profileImageUrl || "",
         bio_text: data.bioText || "",
         theme_color_light: data.themeColorLight || "#ffffff",

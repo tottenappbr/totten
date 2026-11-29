@@ -87,7 +87,8 @@ export async function requireAuth(): Promise<AuthenticatedAdmin> {
 }
 
 /**
- * 🔒 Garante que há um admin logado COM permissão financeira (OWNER ou permissão FINANCE).
+ * 🔒 Garante que há um admin logado COM permissão financeira (OWNER ou permissão FINANCE)
+ * e que o plano da organização contempla o módulo Financeiro (Plano Padrão+).
  * Lança AuthError (401) se não autenticado ou ForbiddenError (403) se não autorizado.
  */
 export async function requireFinancePermission(): Promise<AuthenticatedAdmin> {
@@ -96,6 +97,11 @@ export async function requireFinancePermission(): Promise<AuthenticatedAdmin> {
   if (!hasFinancePermission(admin)) {
     throw new ForbiddenError("Acesso negado: permissão financeira necessária");
   }
+
+  const { assertOrganizationFeature } = await import(
+    "@/lib/server/services/subscription/entitlements"
+  );
+  await assertOrganizationFeature(admin.organizationId, "finance");
 
   return admin;
 }

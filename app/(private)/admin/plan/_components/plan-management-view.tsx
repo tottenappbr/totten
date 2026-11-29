@@ -113,6 +113,10 @@ const COMPARISON_SECTIONS: {
           label: "Gestão de pacotes e Registros",
           values: { basic: true, medium: true, advanced: true },
         },
+        {
+          label: "Área do Cliente e Regras e Horários",
+          values: { basic: true, medium: true, advanced: true },
+        },
       ],
     },
     {
@@ -494,7 +498,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
     if (isTrial) {
       if (trialDaysLeft > 0) {
         return `Restam ${trialDaysLeft} ${trialDaysLeft === 1 ? "dia" : "dias"
-          } do período gratuito (até ${formatDatePtBr(planData.trialEndsAt)})`;
+          } do teste gratuito com recursos do Plano Padrão (até ${formatDatePtBr(planData.trialEndsAt)})`;
       }
       return "Seu período de teste de 14 dias foi encerrado.";
     }

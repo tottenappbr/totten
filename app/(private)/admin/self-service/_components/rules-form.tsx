@@ -675,7 +675,13 @@ function ScheduleRuleEditor({
 // ---------------------------------------------------------------------------
 // Main RulesAndHoursForm (Regras Globais e Lista de Grades)
 // ---------------------------------------------------------------------------
-export function RulesAndHoursForm({ initialData }: { initialData?: any }) {
+export function RulesAndHoursForm({
+  initialData,
+  hasSelfService = true,
+}: {
+  initialData?: any;
+  hasSelfService?: boolean;
+}) {
   const [isPending, setIsPending] = useState(false);
   const [selectedRule, setSelectedRule] = useState<any>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
@@ -814,26 +820,28 @@ export function RulesAndHoursForm({ initialData }: { initialData?: any }) {
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0 sm:px-6 space-y-6">
-              <FormField
-                control={form.control}
-                name="futureBookingLimitDays"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-bold">Dias disponíveis para agendamento (Limite)</FormLabel>
-                    <CardDescription className="mb-2">
-                      Limite máximo de dias no futuro que um cliente pode reservar.
-                    </CardDescription>
-                    <FormControl>
-                      <Input
-                        type="number"
-                        min="1"
-                        className="bg-muted/40 border-none h-11 font-bold max-w-xs"
-                        {...field}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
+              {hasSelfService && (
+                <FormField
+                  control={form.control}
+                  name="futureBookingLimitDays"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel className="font-bold">Dias disponíveis para agendamento (Limite)</FormLabel>
+                      <CardDescription className="mb-2">
+                        Limite máximo de dias no futuro que um cliente pode reservar.
+                      </CardDescription>
+                      <FormControl>
+                        <Input
+                          type="number"
+                          min="1"
+                          className="bg-muted/40 border-none h-11 font-bold max-w-xs"
+                          {...field}
+                        />
+                      </FormControl>
+                    </FormItem>
+                  )}
+                />
+              )}
 
               <FormField
                 control={form.control}

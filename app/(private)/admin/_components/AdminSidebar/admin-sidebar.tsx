@@ -28,6 +28,7 @@ import {
 } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { Crown } from "lucide-react";
+import { resolvePlanEntitlements, type PlanEntitlements } from "@/lib/plans";
 
 import { NavIcon } from "./nav-icon";
 import { NavCollapsibleGroup } from "./nav-collapsible-group";
@@ -49,6 +50,7 @@ interface AdminSidebarProps {
   subscriptionPlan?: string;
   subscriptionStatus?: string;
   daysRemaining?: number;
+  entitlements?: PlanEntitlements;
 }
 
 export function AdminSidebar({
@@ -56,6 +58,7 @@ export function AdminSidebar({
   subscriptionPlan,
   subscriptionStatus,
   daysRemaining,
+  entitlements,
 }: AdminSidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
@@ -92,6 +95,20 @@ export function AdminSidebar({
   const visibleFinance = financeSubItems.filter(canAccess);
 
   const hasModules = isOwner || canViewFinance;
+
+  const resolvedEntitlements =
+    entitlements ??
+    (subscriptionPlan && subscriptionPlan !== "UNKNOWN"
+      ? resolvePlanEntitlements({
+          plan: subscriptionPlan,
+          status: subscriptionStatus,
+          isMasterExempt: isSystemOwner,
+        })
+      : null);
+
+  const hasFinancePlan = resolvedEntitlements ? resolvedEntitlements.hasFinance : true;
+  const hasLoyaltyPlan = resolvedEntitlements ? resolvedEntitlements.hasLoyalty : true;
+  const hasSelfServicePlan = resolvedEntitlements ? resolvedEntitlements.hasSelfService : true;
 
   useEffect(() => {
     if (cadastrosSubItems.some((i) => pathname.startsWith(i.href))) {
@@ -327,13 +344,17 @@ export function AdminSidebar({
                   <SidebarMenu>
                     {/* Financeiro — Plano Padrão+ */}
                     {canViewFinance &&
-                      (isMobile ? (
+                      (!hasFinancePlan || isMobile ? (
                         <SidebarMenuItem>
                           <SidebarMenuButton
                             asChild
                             isActive={isFinanceActive}
                             className="hover:bg-muted/50"
-                            tooltip="Financeiro"
+                            tooltip={
+                              hasFinancePlan
+                                ? "Financeiro"
+                                : "Financeiro (Plano Padrão)"
+                            }
                           >
                             <Link
                               href="/admin/finance/dashboard"
@@ -344,6 +365,12 @@ export function AdminSidebar({
                               <span className="group-data-[collapsible=icon]:hidden">
                                 Financeiro
                               </span>
+                              {!hasFinancePlan && (
+                                <Lock
+                                  size="xs"
+                                  className="ml-auto opacity-60 group-data-[collapsible=icon]:hidden"
+                                />
+                              )}
                             </Link>
                           </SidebarMenuButton>
                         </SidebarMenuItem>
@@ -369,7 +396,11 @@ export function AdminSidebar({
                           asChild
                           isActive={pathname.startsWith("/admin/loyalty")}
                           className="hover:bg-muted/50"
-                          tooltip="Programa de Fidelidade"
+                          tooltip={
+                            hasLoyaltyPlan
+                              ? "Programa de Fidelidade"
+                              : "Programa de Fidelidade (Plano Padrão)"
+                          }
                         >
                           <Link
                             href="/admin/loyalty"
@@ -380,29 +411,60 @@ export function AdminSidebar({
                               icon={Trophy}
                               isActive={pathname.startsWith("/admin/loyalty")}
                             />
-                            <span className="group-data-[collapsible=icon]:hidden">
+                            <span className="group-data-[collapsible=icon]:hidden truncate">
                               Programa de Fidelidade
                             </span>
+                            {!hasLoyaltyPlan && (
+                              <Lock
+                                size="xs"
+                                className="ml-auto opacity-60 shrink-0 group-data-[collapsible=icon]:hidden"
+                              />
+                            )}
                           </Link>
                         </SidebarMenuButton>
                       </SidebarMenuItem>
                     )}
 
                     {/* Autoatendimento — Plano Avançado */}
-                    {isOwner && (
-                      <NavCollapsibleGroup
-                        label="Autoatendimento"
-                        icon={Mobile}
-                        isOpen={openModule === "autoatendimento"}
-                        onOpenChange={(open) =>
-                          setOpenModule(open ? "autoatendimento" : null)
-                        }
-                        isActive={isAutoActive}
-                        items={visibleAuto}
-                        pathname={pathname}
-                        onNavigate={closeMobile}
-                      />
-                    )}
+                    {isOwner &&
+                      (!hasSelfServicePlan ? (
+                        <SidebarMenuItem>
+                          <SidebarMenuButton
+                            asChild
+                            isActive={isAutoActive}
+                            className="hover:bg-muted/50"
+                            tooltip="Autoatendimento (Plano Avançado)"
+                          >
+                            <Link
+                              href="/admin/auto/dashboard"
+                              onClick={closeMobile}
+                              className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
+                            >
+                              <NavIcon icon={Mobile} isActive={isAutoActive} />
+                              <span className="group-data-[collapsible=icon]:hidden">
+                                Autoatendimento
+                              </span>
+                              <Lock
+                                size="xs"
+                                className="ml-auto opacity-60 group-data-[collapsible=icon]:hidden"
+                              />
+                            </Link>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      ) : (
+                        <NavCollapsibleGroup
+                          label="Autoatendimento"
+                          icon={Mobile}
+                          isOpen={openModule === "autoatendimento"}
+                          onOpenChange={(open) =>
+                            setOpenModule(open ? "autoatendimento" : null)
+                          }
+                          isActive={isAutoActive}
+                          items={visibleAuto}
+                          pathname={pathname}
+                          onNavigate={closeMobile}
+                        />
+                      ))}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>

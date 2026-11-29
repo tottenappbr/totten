@@ -7,6 +7,7 @@ import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
 import { AdminSidebar } from "./_components/AdminSidebar/admin-sidebar";
 import { getSubscriptionStatusAction } from "./_actions/get-subscription-status";
 import { SubscriptionBlockedView } from "./_components/subscription-blocked-view";
+import type { PlanEntitlements } from "@/lib/plans";
 
 export default function AdminLayout({
   children,
@@ -23,6 +24,7 @@ export default function AdminLayout({
     plan?: string;
     daysRemaining?: number;
     reason?: string;
+    entitlements?: PlanEntitlements;
   } | null>(null);
 
   useEffect(() => {
@@ -34,6 +36,7 @@ export default function AdminLayout({
         plan: sub.plan,
         daysRemaining: sub.daysRemaining,
         reason: sub.reason,
+        entitlements: sub.entitlements,
       });
     }).catch(() => {
       // Em caso de falha de conexão temporária, não bloqueia
@@ -57,6 +60,7 @@ export default function AdminLayout({
           subscriptionPlan={subscriptionState?.plan}
           subscriptionStatus={subscriptionState?.status}
           daysRemaining={subscriptionState?.daysRemaining}
+          entitlements={subscriptionState?.entitlements}
         />
         <SidebarInset className="flex flex-col flex-1">
           <main className="flex-1 overflow-y-auto custom-scrollbar">

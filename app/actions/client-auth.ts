@@ -4,6 +4,7 @@ import { prisma as db } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import * as jose from "jose";
 import { normalizeBrazilPhone, normalizeCpf } from "@/lib/phone-utils";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import nodemailer from "nodemailer";
 
 const JWT_SECRET = process.env.JWT_SECRET || "totten-super-secret-key-123";
@@ -23,6 +24,11 @@ export async function sendClientOtp(email: string, orgSlug: string) {
   try {
     const org = await db.organization.findUnique({ where: { slug: orgSlug } });
     if (!org) return { success: false, message: "Organização não encontrada" };
+
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, message: "Esta página está temporariamente indisponível." };
+    }
 
     const client = await db.client.findFirst({
       where: { email, organization_id: org.id },
@@ -94,6 +100,11 @@ export async function verifyClientOtp(email: string, code: string, orgSlug: stri
     const org = await db.organization.findUnique({ where: { slug: orgSlug } });
     if (!org) return { success: false, message: "Organização não encontrada" };
 
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, message: "Esta página está temporariamente indisponível." };
+    }
+
     const client = await db.client.findFirst({
       where: { email, organization_id: org.id },
     });
@@ -164,6 +175,11 @@ export async function loginWithCpfPhone(cpf: string, phone: string, orgSlug: str
   try {
     const org = await db.organization.findUnique({ where: { slug: orgSlug } });
     if (!org) return { success: false, message: "Organização não encontrada" };
+
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, message: "Esta página está temporariamente indisponível." };
+    }
 
     // Limpar e normalizar dados seguindo estritamente as regras de telefonia e CPF do Brasil
     const cleanCpf = normalizeCpf(cpf);

@@ -3,9 +3,26 @@ import { getTenantPrisma } from "@/lib/prisma";
 import { RequestsClientView } from "./requests-client-view";
 import { AppointmentStatus } from "@prisma/client";
 import { AdminHeader } from "@/app/(private)/admin/_components/admin-header";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
+import { PlanUpgradeGate } from "@/app/(private)/admin/_components/plan-upgrade-gate";
 
 export default async function RequestsPage() {
   const admin = await requireAuth();
+  const entitlements = await getOrganizationEntitlements(admin.organizationId);
+
+  if (!entitlements.hasSelfService) {
+    return (
+      <>
+        <AdminHeader title="Solicitações" />
+        <PlanUpgradeGate
+          feature="self_service"
+          currentPlan={entitlements.effectivePlan}
+          isTrial={entitlements.isTrial}
+        />
+      </>
+    );
+  }
+
   const prisma = getTenantPrisma(admin.organizationId);
 
   const pendingAppointments = await prisma.appointment.findMany({

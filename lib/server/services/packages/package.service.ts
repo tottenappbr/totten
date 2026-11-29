@@ -3,6 +3,7 @@ import { getTenantPrisma } from "@/lib/prisma";
 import { PaymentMethod } from "@prisma/client";
 import { triggerZibeeSyncByIds, deleteTransactionFromZibee } from "@/lib/server/integrations/zibee.service";
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import { addBrasiliaMonths } from "@/lib/date-utils";
 
 export class PackageService {
@@ -251,22 +252,36 @@ export class PackageService {
       throw new Error("CLIENT_NOT_FOUND");
     }
 
-    // TODO(Serrano): TRAVA DE SEGURANÇA TEMPORARIAMENTE DESATIVADA
-    // Essa validação impedia a sobreposição de pacotes para o mesmo cliente (vender mais de um pacote simultaneamente).
-    // Foi comentada para permitir testes. No futuro, reativar adicionando uma verificação de plano:
-    // Exemplo: se o plano for "Pro", ignora a trava; se não for, executa a trava e impede.
-    // Impede sobreposição de pacotes
-    // const existingActivePackage = await prisma.package.findFirst({
-    //   where: {
-    //     client_id: client_id,
-    //     organization_id: organizationId,
-    //     active: true,
-    //   },
-    // });
+    // Validação de limite de pacotes ativos por cliente conforme o plano da clínica
+    const entitlements = await getOrganizationEntitlements(organizationId);
+    if (entitlements.maxActivePackagesPerClient !== null) {
+      const existingActivePackages = await prisma.package.findMany({
+        where: {
+          client_id: client_id,
+          organization_id: organizationId,
+          active: true,
+        },
+        select: {
+          id: true,
+          used_sessions: true,
+          total_sessions: true,
+          expires_at: true,
+        },
+      });
 
-    // if (existingActivePackage) {
-    //   throw new Error("ACTIVE_PACKAGE_EXISTS");
-    // }
+      const now = new Date();
+      const validActiveCount = existingActivePackages.filter(
+        (p) =>
+          p.used_sessions < p.total_sessions &&
+          (!p.expires_at || p.expires_at > now),
+      ).length;
+
+      if (validActiveCount >= entitlements.maxActivePackagesPerClient) {
+        throw new Error(
+          `PACKAGE_LIMIT_REACHED:${entitlements.maxActivePackagesPerClient}`,
+        );
+      }
+    }
 
     const service = await prisma.service.findUnique({
       where: { id: service_id, organization_id: organizationId },

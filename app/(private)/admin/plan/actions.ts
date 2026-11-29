@@ -107,10 +107,6 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
     admin.id === MASTER_ADMIN_ID ||
     admin.email?.toLowerCase() === MASTER_ADMIN_EMAIL;
 
-  const plan: OfficialPlan = isMasterExempt ? "ADVANCED" : normalizePlan(org.plan);
-  const billingCycle: BillingCycle =
-    org.billing_cycle === "yearly" ? "yearly" : "monthly";
-
   const rawStatus = (org.subscription_status || "TRIAL").toUpperCase().trim();
   const validStatuses: MyPlanStatus[] = [
     "TRIAL",
@@ -125,6 +121,14 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
     : validStatuses.includes(rawStatus as MyPlanStatus)
     ? (rawStatus as MyPlanStatus)
     : subAccess.status;
+
+  const plan: OfficialPlan = isMasterExempt
+    ? "ADVANCED"
+    : subscriptionStatus === "TRIAL"
+    ? "MEDIUM"
+    : normalizePlan(org.plan);
+  const billingCycle: BillingCycle =
+    org.billing_cycle === "yearly" ? "yearly" : "monthly";
 
   const nowMs = Date.now();
 

@@ -16,7 +16,15 @@ import {
   validateCpf
 } from "@/lib/phone-utils";
 
-export function ClientLoginView({ org, theme }: { org: any, theme: any }) {
+export function ClientLoginView({
+  org,
+  theme,
+  hasCustomPage = false,
+}: {
+  org: any;
+  theme: any;
+  hasCustomPage?: boolean;
+}) {
   const [loginMethod, setLoginMethod] = useState<"EMAIL" | "CPF_PHONE">("CPF_PHONE");
   const [step, setStep] = useState<"INPUT_EMAIL" | "CODE">("INPUT_EMAIL");
 
@@ -162,18 +170,20 @@ export function ClientLoginView({ org, theme }: { org: any, theme: any }) {
 
   return (
     <div className="min-h-screen flex flex-col items-center justify-center p-4 relative font-sans bg-slate-50 text-slate-900">
-      <button
-        onClick={() => {
-          if (loginMethod === "EMAIL" && step === "CODE") {
-            setStep("INPUT_EMAIL");
-          } else {
-            router.back();
-          }
-        }}
-        className="absolute top-6 left-6 p-2 rounded-2xl hover:bg-black/5 transition-colors"
-      >
-        <ArrowLeft className="h-6 w-6" />
-      </button>
+      {((loginMethod === "EMAIL" && step === "CODE") || hasCustomPage) && (
+        <button
+          onClick={() => {
+            if (loginMethod === "EMAIL" && step === "CODE") {
+              setStep("INPUT_EMAIL");
+            } else {
+              router.push(`/${org.slug}`);
+            }
+          }}
+          className="absolute top-6 left-6 p-2 rounded-2xl hover:bg-black/5 transition-colors"
+        >
+          <ArrowLeft className="h-6 w-6" />
+        </button>
+      )}
 
       <div className="w-full max-w-md p-8 rounded-2xl shadow-xl flex flex-col items-center text-center bg-white border border-black/5">
 

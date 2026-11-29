@@ -2,12 +2,23 @@
 
 import { requireAuth } from "@/lib/auth";
 import { CustomPageService } from "@/lib/server/services/custom-page/custom-page.service";
+import { organizationHasFeature } from "@/lib/server/services/subscription/entitlements";
 import { revalidatePath } from "next/cache";
 import { sanitizeUrl } from "@/lib/utils";
+
+const CUSTOM_PAGE_PLAN_ERROR =
+  "A Página Personalizada está disponível no Plano Avançado.";
 
 export async function getCustomPageAction() {
   try {
     const admin = await requireAuth();
+    const allowed = await organizationHasFeature(
+      admin.organizationId,
+      "self_service",
+    );
+    if (!allowed) {
+      return { success: false, error: CUSTOM_PAGE_PLAN_ERROR };
+    }
     const data = await CustomPageService.getCustomPage(admin.organizationId);
     return { success: true, data };
   } catch (error: any) {
@@ -60,6 +71,13 @@ export async function updateCustomPageAction(data: {
       data.professionalSiteConfig.contact.mapUrl = sanitizeUrl(data.professionalSiteConfig.contact.mapUrl) || "";
     }
     const admin = await requireAuth();
+    const allowed = await organizationHasFeature(
+      admin.organizationId,
+      "self_service",
+    );
+    if (!allowed) {
+      return { success: false, error: CUSTOM_PAGE_PLAN_ERROR };
+    }
     await CustomPageService.updateCustomPage(admin.organizationId, data);
     
     // Revalida a rota para atualizar na UI e no site público futuramente

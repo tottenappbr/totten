@@ -3,6 +3,9 @@ import { LoyaltyView } from "./_components/loyalty-view";
 import { redirect } from "next/navigation";
 import { getLoyaltySettings, getPaginatedLoyaltyClients } from "@/app/actions/loyalty";
 import { requireAuth } from "@/lib/auth";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
+import { AdminHeader } from "@/app/(private)/admin/_components/admin-header";
+import { PlanUpgradeGate } from "@/app/(private)/admin/_components/plan-upgrade-gate";
 
 export const metadata: Metadata = {
   title: "Programa de Fidelidade | Totten",
@@ -14,6 +17,21 @@ export default async function LoyaltyPage() {
   if (!session || !session.organizationId) redirect("/login");
 
   const organizationId = session.organizationId;
+  const entitlements = await getOrganizationEntitlements(organizationId);
+
+  if (!entitlements.hasLoyalty) {
+    return (
+      <>
+        <AdminHeader title="Programa de Fidelidade" />
+        <PlanUpgradeGate
+          feature="loyalty"
+          currentPlan={entitlements.effectivePlan}
+          isTrial={entitlements.isTrial}
+        />
+      </>
+    );
+  }
+
   const { settings } = await getLoyaltySettings(organizationId);
 
   const scope = (settings?.scope as "global" | "specific") || "specific";

@@ -1,6 +1,8 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { cn } from "@/lib/utils";
+import { getClientSession } from "@/app/actions/client-auth";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import {
   Instagram,
   Facebook,
@@ -24,17 +26,21 @@ export default async function PublicLinkBioPage({
     include: { link_bio: true, settings: true },
   });
 
-  if (!org || !org.link_bio) {
+  if (!org) {
     return notFound();
   }
 
-  const linkBio = org.link_bio;
-
-  // @ts-ignore
-  if (!linkBio.is_active) {
+  const entitlements = await getOrganizationEntitlements(org.id);
+  if (entitlements.isBlocked) {
     const { PageNotAvailable } = await import("@/components/page-not-available");
     return <PageNotAvailable />;
   }
+  if (!entitlements.hasSelfService || !org.link_bio) {
+    const clientId = await getClientSession(slug);
+    redirect(clientId ? `/${slug}/cliente` : `/${slug}/login`);
+  }
+
+  const linkBio = org.link_bio;
 
   const socials = linkBio.social_links as any || { activePlatforms: [], values: {}, position: "top", style: "circle", size: "medium" };
   const links = socials.links || [];

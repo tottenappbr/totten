@@ -1,7 +1,8 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { ClientAgendarView } from "./client-agendar-view";
 import { getClientSession } from "@/app/actions/client-auth";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 
 export const dynamic = "force-dynamic";
 
@@ -52,10 +53,13 @@ export default async function AgendarPage({
     return notFound();
   }
 
-  // @ts-ignore
-  if (org.link_bio && !org.link_bio.is_active) {
+  const entitlements = await getOrganizationEntitlements(org.id);
+  if (entitlements.isBlocked) {
     const { PageNotAvailable } = await import("@/components/page-not-available");
     return <PageNotAvailable />;
+  }
+  if (!entitlements.hasSelfService) {
+    redirect(clientId ? `/${slug}/cliente` : `/${slug}/login`);
   }
 
   // Serialize via JSON to convert all Decimal/Date objects to plain values

@@ -105,6 +105,12 @@ export default function TeamPage() {
   const router = useRouter();
 
   const [team, setTeam] = useState<TeamMember[]>([]);
+  const [planLimit, setPlanLimit] = useState<{
+    activeCount: number;
+    maxProfessionals: number;
+    effectivePlan: string;
+    isTrial: boolean;
+  } | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
 
@@ -199,14 +205,34 @@ export default function TeamPage() {
     const result = await getTeam();
     if (result.success && result.data) {
       setTeam(result.data);
+      if (result.planLimit) {
+        setPlanLimit(result.planLimit);
+      }
     }
     setLoading(false);
   };
+
+  const isAtProfessionalLimit =
+    planLimit !== null && planLimit.activeCount >= planLimit.maxProfessionals;
 
   // --------------------------------------------------------
   // HANDLERS DE ABERTURA DOS MODAIS
   // --------------------------------------------------------
   const openCreate = () => {
+    if (isAtProfessionalLimit && planLimit) {
+      toast.error(
+        `Limite de ${planLimit.maxProfessionals} ${
+          planLimit.maxProfessionals === 1 ? "profissional ativo" : "profissionais ativos"
+        } atingido no seu plano atual.`,
+        {
+          action: {
+            label: "Fazer upgrade",
+            onClick: () => router.push("/admin/plan"),
+          },
+        },
+      );
+      return;
+    }
     const defaultRule = catalogOptions.scheduleRules.find(r => r.is_default);
     setFormData({
       firstName: "",
@@ -368,19 +394,30 @@ export default function TeamPage() {
       <div className="flex flex-col gap-6 p-4 md:p-6 max-w-400 mx-auto w-full animate-in fade-in duration-500 min-h-[calc(100vh-100px)]">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/50 pb-4">
           <div>
-            <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
-              <Group size="sm" className="text-primary" /> Profissionais
-            </h1>
+            <div className="flex flex-wrap items-center gap-3">
+              <h1 className="text-2xl font-bold tracking-tight text-foreground flex items-center gap-2">
+                <Group size="sm" className="text-primary" /> Profissionais
+              </h1>
+              {planLimit && (
+                <span className="text-xs font-medium text-muted-foreground tabular-nums bg-muted/60 px-2.5 py-1 rounded-full">
+                  {planLimit.activeCount} de {planLimit.maxProfessionals}{" "}
+                  {planLimit.maxProfessionals === 1
+                    ? "profissional ativo"
+                    : "profissionais ativos"}
+                </span>
+              )}
+            </div>
             <p className="text-sm text-muted-foreground mt-0.5">
               Gerencie os acessos dos seus profissionais e colaboradores.
             </p>
           </div>
           <Button
             onClick={openCreate}
+            variant={isAtProfessionalLimit ? "outline" : "default"}
             className="h-12 px-8 font-medium shadow-sm"
           >
             <UserPlus size="sm" className="mr-2" />
-            Novo Acesso
+            {isAtProfessionalLimit ? "Limite do plano atingido" : "Novo Acesso"}
           </Button>
         </div>
 

@@ -46,6 +46,19 @@ export const PLAN_RANK: Record<OfficialPlan, number> = {
   ADVANCED: 3,
 };
 
+export type PlanFeature = "finance" | "loyalty" | "self_service";
+
+export interface PlanEntitlements {
+  effectivePlan: OfficialPlan;
+  isTrial: boolean;
+  isMasterExempt: boolean;
+  maxProfessionals: number;
+  maxActivePackagesPerClient: number | null;
+  hasFinance: boolean;
+  hasLoyalty: boolean;
+  hasSelfService: boolean;
+}
+
 export const PLAN_LIMITS: Record<
   OfficialPlan,
   {
@@ -64,7 +77,7 @@ export const PLAN_LIMITS: Record<
     hasSelfService: false,
   },
   MEDIUM: {
-    maxProfessionals: 2,
+    maxProfessionals: 4,
     maxActivePackagesPerClient: 3,
     hasFinance: true,
     hasLoyalty: true,
@@ -78,6 +91,95 @@ export const PLAN_LIMITS: Record<
     hasSelfService: true,
   },
 };
+
+export const FEATURE_META: Record<
+  PlanFeature,
+  {
+    requiredPlan: OfficialPlan;
+    moduleName: string;
+    title: string;
+    description: string;
+    highlights: string[];
+  }
+> = {
+  finance: {
+    requiredPlan: "MEDIUM",
+    moduleName: "Financeiro",
+    title: "Módulo Financeiro disponível a partir do Plano Padrão",
+    description:
+      "Controle entradas, saídas, contas a receber, taxas de operadoras e resultados da sua clínica em um só lugar.",
+    highlights: [
+      "Dashboard financeiro com receitas, despesas e lucro líquido",
+      "Extrato completo de movimentações e baixa rápida",
+      "Contas a receber com controle de vencimentos",
+      "Configuração de formas de pagamento, taxas e prazos D+X",
+    ],
+  },
+  loyalty: {
+    requiredPlan: "MEDIUM",
+    moduleName: "Programa de Fidelidade",
+    title: "Programa de Fidelidade disponível a partir do Plano Padrão",
+    description:
+      "Engaje e fidelize seus clientes com pontos automáticos por check-in ou agendamento e vouchers de recompensa.",
+    highlights: [
+      "Pontuação automática em check-ins e agendamentos",
+      "Catálogo de recompensas e vouchers personalizados",
+      "Painel de clientes participantes na Área do Cliente",
+    ],
+  },
+  self_service: {
+    requiredPlan: "ADVANCED",
+    moduleName: "Autoatendimento",
+    title: "Autoatendimento disponível no Plano Avançado",
+    description:
+      "Ofereça página personalizada, site profissional e agendamento online para seus clientes reservarem horários a qualquer hora.",
+    highlights: [
+      "Página Personalizada (Link na Bio) e Site Profissional exclusivos",
+      "Autoagendamento online 24h integrado à sua agenda",
+      "Dashboard de conversão e fila de solicitações pendentes",
+      "Até 30 profissionais e pacotes ativos ilimitados por cliente",
+    ],
+  },
+};
+
+/**
+ * Resolve as permissões e limites reais de uma organização.
+ * - Master Exempt: acesso completo (ADVANCED)
+ * - TRIAL: acesso equivalente ao Plano Padrão (MEDIUM)
+ * - Caso contrário: segue o plano contratado normalizado
+ */
+export function resolvePlanEntitlements(params: {
+  plan?: string | null;
+  status?: string | null;
+  isMasterExempt?: boolean;
+}): PlanEntitlements {
+  if (params.isMasterExempt) {
+    return {
+      effectivePlan: "ADVANCED",
+      isTrial: false,
+      isMasterExempt: true,
+      ...PLAN_LIMITS.ADVANCED,
+    };
+  }
+
+  const normalizedStatus = (params.status || "").toUpperCase().trim();
+  if (normalizedStatus === "TRIAL") {
+    return {
+      effectivePlan: "MEDIUM",
+      isTrial: true,
+      isMasterExempt: false,
+      ...PLAN_LIMITS.MEDIUM,
+    };
+  }
+
+  const effectivePlan = normalizePlan(params.plan);
+  return {
+    effectivePlan,
+    isTrial: false,
+    isMasterExempt: false,
+    ...PLAN_LIMITS[effectivePlan],
+  };
+}
 
 /**
  * Normaliza qualquer valor armazenado (inclusive valores legados como "TRIAL", "ACTIVE", "FULL")

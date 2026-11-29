@@ -2,6 +2,7 @@
 import { getTenantPrisma } from "@/lib/prisma";
 import { triggerZibeeSyncByIds } from "@/lib/server/integrations/zibee.service";
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
+import { organizationHasFeature } from "@/lib/server/services/subscription/entitlements";
 
 export class TotemCheckInService {
   /**
@@ -10,6 +11,7 @@ export class TotemCheckInService {
    */
   static async processCheckIn(appointmentId: string, organizationId: string) {
     const prisma = getTenantPrisma(organizationId);
+    const hasLoyaltyPlan = await organizationHasFeature(organizationId, "loyalty");
 
     let packageInfo: { used: number; total: number } | null = null;
     const createdTxIds: string[] = [];
@@ -70,9 +72,11 @@ export class TotemCheckInService {
       const autoComplete = orgSettings?.auto_complete_on_checkin ?? true;
       const autoSettle = orgSettings?.auto_settle_on_checkin ?? true;
 
-      const loyaltySettings = await tx.loyaltySettings.findUnique({
-        where: { organization_id: organizationId },
-      });
+      const loyaltySettings = hasLoyaltyPlan
+        ? await tx.loyaltySettings.findUnique({
+            where: { organization_id: organizationId },
+          })
+        : null;
 
       // 1. Cria o registro de Check-in
       const checkIn = await tx.checkIn.create({
@@ -430,9 +434,12 @@ export class TotemCheckInService {
       throw new Error("PACKAGE_COMPLETED");
     }
 
-    const loyaltySettings = await prisma.loyaltySettings.findUnique({
-      where: { organization_id: organizationId },
-    });
+    const hasLoyaltyPlan = await organizationHasFeature(organizationId, "loyalty");
+    const loyaltySettings = hasLoyaltyPlan
+      ? await prisma.loyaltySettings.findUnique({
+          where: { organization_id: organizationId },
+        })
+      : null;
 
     const createdTxIds: string[] = [];
     const now = new Date();

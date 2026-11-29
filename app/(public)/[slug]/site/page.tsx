@@ -1,6 +1,8 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { SiteClientView } from "./site-client-view";
+import { getClientSession } from "@/app/actions/client-auth";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 
 export default async function ProfessionalSitePage({
   params,
@@ -38,17 +40,21 @@ export default async function ProfessionalSitePage({
     },
   });
 
-  if (!org || !org.link_bio) {
+  if (!org) {
     return notFound();
   }
 
-  const linkBio = org.link_bio;
-
-  // @ts-ignore
-  if (!linkBio.is_active) {
+  const entitlements = await getOrganizationEntitlements(org.id);
+  if (entitlements.isBlocked) {
     const { PageNotAvailable } = await import("@/components/page-not-available");
     return <PageNotAvailable />;
   }
+  if (!entitlements.hasSelfService || !org.link_bio) {
+    const clientId = await getClientSession(slug);
+    redirect(clientId ? `/${slug}/cliente` : `/${slug}/login`);
+  }
+
+  const linkBio = org.link_bio;
   const proSiteData = (linkBio.professional_site_config as any) || {};
   const profileConfig = (linkBio.profile_config as any) || {};
   const socialLinks = (linkBio.social_links as any) || [];

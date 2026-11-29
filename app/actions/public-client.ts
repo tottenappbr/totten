@@ -2,6 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { TotemService } from "@/lib/server/services/totem/totem.service";
+import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import { getClientLoyaltyInfo } from "./loyalty";
 
 export async function getClientHistoryByPhone(slug: string, phone: string) {
@@ -14,6 +15,11 @@ export async function getClientHistoryByPhone(slug: string, phone: string) {
 
     if (!org) {
       return { success: false, error: "Organização não encontrada" };
+    }
+
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, error: "Esta página está temporariamente indisponível." };
     }
 
     let phoneFormatado = phone;
@@ -62,6 +68,11 @@ export async function getClientHistoryById(slug: string, clientId: string) {
       return { success: false, error: "Organização não encontrada" };
     }
 
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, error: "Esta página está temporariamente indisponível." };
+    }
+
     const client = await prisma.client.findFirst({
       where: {
         id: clientId,
@@ -90,6 +101,11 @@ export async function getClientDashboardData(slug: string, clientId: string) {
 
     if (!org) {
       return { success: false, error: "Organização não encontrada" };
+    }
+
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, error: "Esta página está temporariamente indisponível." };
     }
 
     const client = await prisma.client.findFirst({
@@ -160,7 +176,9 @@ export async function getClientDashboardData(slug: string, clientId: string) {
       clinicPhone = orgSettings.phone_whatsapp || orgSettings.phone_landline || null;
     }
 
-    const loyaltyInfo = await getClientLoyaltyInfo(client.id);
+    const loyaltyInfo = entitlements.hasLoyalty
+      ? await getClientLoyaltyInfo(client.id)
+      : null;
 
     // Histórico de compras do cliente (apenas RECEITAS associadas a ele)
     const clientTransactions = await prisma.transaction.findMany({
@@ -295,8 +313,7 @@ export async function getClientDashboardData(slug: string, clientId: string) {
       clinicName: org.name,
       clinicPhone,
       loyaltyInfo,
-      // @ts-ignore
-      customPageActive: org.link_bio?.is_active ?? false
+      customPageActive: entitlements.hasSelfService
     };
 
     return JSON.parse(JSON.stringify(payload));
@@ -314,6 +331,11 @@ export async function cancelPendingAppointment(slug: string, clientId: string, a
 
     if (!org) {
       return { success: false, error: "Organização não encontrada" };
+    }
+
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, error: "Esta página está temporariamente indisponível." };
     }
 
     const appt = await prisma.appointment.findFirst({

@@ -1138,6 +1138,14 @@ export async function updateAppointment(
         (loyaltySettings.spend_points_amount || 0) > 0
       );
 
+      const { organizationHasFeature } = await import(
+        "@/lib/server/services/subscription/entitlements"
+      );
+      const hasLoyaltyPlan = await organizationHasFeature(
+        admin.organizationId,
+        "loyalty",
+      );
+
       if (
         loyaltySettings?.is_active &&
         (hasFixedPointsRule || hasSpendPointsRule) &&
@@ -1151,7 +1159,7 @@ export async function updateAppointment(
         const isEnrolled = loyaltySettings.scope === "global" || clientCurrent?.loyalty_enrolled_at !== null;
 
         if (isEnrolled && clientCurrent) {
-          if (isMarkingAsDone) {
+          if (isMarkingAsDone && hasLoyaltyPlan) {
             // 1. Pontos Fixos por Agendamento
             const fixedPoints = hasFixedPointsRule ? loyaltySettings.schedule_points : 0;
 
@@ -1221,7 +1229,11 @@ export async function updateAppointment(
               orderBy: { id: "desc" },
             });
 
-            const pointsToRevert = previousTx ? previousTx.points : (loyaltySettings.schedule_points || 0);
+            const pointsToRevert = previousTx
+              ? previousTx.points
+              : hasLoyaltyPlan
+              ? (loyaltySettings.schedule_points || 0)
+              : 0;
 
             if (pointsToRevert > 0) {
               const newPoints = Math.max(
@@ -2011,6 +2023,23 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
 
     if (!org) {
       return { success: false, error: "Organização não encontrada." };
+    }
+
+    const { getOrganizationEntitlements } = await import(
+      "@/lib/server/services/subscription/entitlements"
+    );
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return {
+        success: false,
+        error: "Este estabelecimento está temporariamente indisponível.",
+      };
+    }
+    if (!entitlements.hasSelfService) {
+      return {
+        success: false,
+        error: "O autoagendamento online não está disponível neste estabelecimento.",
+      };
     }
 
     const tenantPrisma = getTenantPrisma(org.id);

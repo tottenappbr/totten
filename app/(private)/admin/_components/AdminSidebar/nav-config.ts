@@ -5,6 +5,7 @@ import {
   LinkAlt,
   Layers,
   ClipboardCheck,
+  Clock,
 } from "@boxicons/react";
 import type { BoxIcon } from "./nav-icon";
 
@@ -70,6 +71,13 @@ export const navItems: NavItem[] = [
     active: true,
     permission: "FINANCE", // mantém a mesma regra de acesso de antes (owner ou permissão FINANCE) — remova essa linha se quiser liberar geral
   },
+  {
+    title: "Regras e Horários",
+    href: "/admin/self-service",
+    icon: Clock as BoxIcon,
+    active: true,
+    ownerOnly: true,
+  },
 ];
 
 /** Cadastros — pessoas primeiro, depois o catálogo e o estoque. */
@@ -108,7 +116,7 @@ export const registrosSubItems: SubNavItem[] = [
   },
 ];
 
-/** Autoatendimento — visão geral → pedidos → configuração → divulgação. */
+/** Autoatendimento — visão geral → pedidos → divulgação. */
 export const autoatendimentoSubItems: SubNavItem[] = [
   { title: "Dashboard", href: "/admin/auto/dashboard", active: true },
   {
@@ -116,7 +124,6 @@ export const autoatendimentoSubItems: SubNavItem[] = [
     href: "/admin/auto/requests",
     active: true,
   },
-  { title: "Regras e Horários", href: "/admin/self-service", active: true },
   {
     title: "Página Personalizada",
     href: "/admin/custom-page",
