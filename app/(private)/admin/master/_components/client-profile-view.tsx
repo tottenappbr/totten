@@ -1,7 +1,5 @@
-9996
-
-++// app/(private)/admin/master/_components/client-profile-view.tsx
-  "use client";
+// app/(private)/admin/master/_components/client-profile-view.tsx
+"use client";
 
 import { useState, useEffect } from "react";
 import {
