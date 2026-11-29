@@ -33,6 +33,8 @@ export interface MyPlanData {
   adminRole: string;
   rawPlan: string | null;
   plan: OfficialPlan;
+  accessPlanOverride: OfficialPlan | null;
+  effectivePlan: OfficialPlan;
   billingCycle: BillingCycle;
   subscriptionStatus: MyPlanStatus;
   isBlocked: boolean;
@@ -70,6 +72,7 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
           id: true,
           name: true,
           plan: true,
+          access_plan_override: true,
           billing_cycle: true,
           subscription_status: true,
           mp_subscription_id: true,
@@ -119,14 +122,20 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
   const subscriptionStatus: MyPlanStatus = isMasterExempt
     ? "ACTIVE"
     : validStatuses.includes(rawStatus as MyPlanStatus)
-    ? (rawStatus as MyPlanStatus)
-    : subAccess.status;
+      ? (rawStatus as MyPlanStatus)
+      : subAccess.status;
 
   const plan: OfficialPlan = isMasterExempt
     ? "ADVANCED"
     : subscriptionStatus === "TRIAL"
-    ? "MEDIUM"
-    : normalizePlan(org.plan);
+      ? "MEDIUM"
+      : normalizePlan(org.plan);
+  const accessPlanOverride: OfficialPlan | null =
+    !isMasterExempt && org.access_plan_override
+      ? normalizePlan(org.access_plan_override)
+      : null;
+  const effectivePlan: OfficialPlan =
+    subAccess.entitlements?.effectivePlan ?? accessPlanOverride ?? plan;
   const billingCycle: BillingCycle =
     org.billing_cycle === "yearly" ? "yearly" : "monthly";
 
@@ -174,6 +183,8 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
     adminRole: admin.role,
     rawPlan: org.plan,
     plan,
+    accessPlanOverride,
+    effectivePlan,
     billingCycle,
     subscriptionStatus,
     isBlocked: subAccess.isBlocked,
@@ -407,9 +418,9 @@ export async function syncMySubscriptionAction(preapprovalId?: string) {
               ...(nextPaymentDate ? { current_period_end: nextPaymentDate } : {}),
               ...(mpStatus === "authorized" && matchedPlan
                 ? {
-                    plan: matchedPlan.plan,
-                    billing_cycle: matchedPlan.cycle,
-                  }
+                  plan: matchedPlan.plan,
+                  billing_cycle: matchedPlan.cycle,
+                }
                 : {}),
             },
           });

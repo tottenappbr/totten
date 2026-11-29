@@ -14,6 +14,7 @@ export interface MasterClinicItem {
   name: string;
   slug: string;
   plan: OfficialPlan;
+  access_plan_override: OfficialPlan | null;
   subscription_status: string;
   trial_ends_at: string | null;
   trial_days_left: number | null;
@@ -132,6 +133,9 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
       name: org.name,
       slug: org.slug,
       plan: normalizePlan(org.plan),
+      access_plan_override: org.access_plan_override
+        ? normalizePlan(org.access_plan_override)
+        : null,
       subscription_status: org.subscription_status || "TRIAL",
       trial_ends_at: org.trial_ends_at ? org.trial_ends_at.toISOString() : null,
       trial_days_left: trialDaysLeft,
@@ -452,6 +456,7 @@ export interface UpdateClientDetailsInput {
   email_admin?: string;
   address?: string;
   plan: OfficialPlan;
+  access_plan_override?: OfficialPlan | null;
   subscription_status: string;
   current_period_end?: string | null;
 }
@@ -478,6 +483,12 @@ export async function updateClientDetails(
       plan: normalizedPlan,
       subscription_status: payload.subscription_status,
     };
+
+    if (payload.access_plan_override !== undefined) {
+      updateOrgData.access_plan_override = payload.access_plan_override
+        ? normalizePlan(payload.access_plan_override)
+        : null;
+    }
 
     if (payload.current_period_end !== undefined) {
       updateOrgData.current_period_end = payload.current_period_end

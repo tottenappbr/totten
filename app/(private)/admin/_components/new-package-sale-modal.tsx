@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
+import Link from "next/link";
 import useSWR from "swr";
 import { ResponsiveModal } from "../agenda/_components/responsive-modal";
 import { Button } from "@/components/ui/button";
@@ -19,6 +20,7 @@ import { toast } from "sonner";
 import { getPaymentMethods } from "@/app/actions/payment-methods";
 import { OrganizationPaymentMethod } from "@/types/finance";
 import { createPackageAction } from "@/app/actions/packages";
+import { getSubscriptionStatusAction } from "@/app/(private)/admin/_actions/get-subscription-status";
 import { apiClient } from "@/lib/api-client";
 
 interface PackageTemplate {
@@ -55,6 +57,9 @@ export function NewPackageSaleModal({
 
   const [generateInstallments, setGenerateInstallments] = useState(false);
   const [installmentsCount, setInstallmentsCount] = useState<number>(2);
+  const [maxActivePackagesPerClient, setMaxActivePackagesPerClient] = useState<
+    number | null
+  >(null);
 
   // Busca clientes somente se clientId não foi passado por prop
   const { data: clientsResponse, isLoading: loadingClients } = useSWR<any>(
@@ -70,6 +75,14 @@ export function NewPackageSaleModal({
   );
   const activePackages = clientData?.activePackages || [];
   const activeServiceIds = activePackages.map((p: any) => p.service_id);
+  const validActivePackagesCount = activePackages.filter((p: any) => {
+    const isExpired = p.expires_at ? new Date(p.expires_at) <= new Date() : false;
+    return p.used_sessions < p.total_sessions && !isExpired;
+  }).length;
+  const isAtPackageLimit =
+    Boolean(selectedClientId) &&
+    maxActivePackagesPerClient !== null &&
+    validActivePackagesCount >= maxActivePackagesPerClient;
 
   useEffect(() => {
     if (clientId) {
@@ -81,11 +94,12 @@ export function NewPackageSaleModal({
     const loadData = async () => {
       setLoadingData(true);
       try {
-        const [templatesData, methodsData] = await Promise.all([
+        const [templatesData, methodsData, subStatus] = await Promise.all([
           apiClient<PackageTemplate[]>("package-templates", {
             params: { active: "true" },
           }),
           getPaymentMethods(),
+          getSubscriptionStatusAction(),
         ]);
 
         setTemplates(templatesData);
@@ -93,6 +107,11 @@ export function NewPackageSaleModal({
         setTemplateId("");
 
         setPaymentMethods(methodsData as OrganizationPaymentMethod[]);
+        if (subStatus.entitlements) {
+          setMaxActivePackagesPerClient(
+            subStatus.entitlements.maxActivePackagesPerClient,
+          );
+        }
       } catch (e) {
         console.error("Erro ao carregar dados do pacote:", e);
       } finally {
@@ -187,6 +206,26 @@ export function NewPackageSaleModal({
           </div>
         )}
 
+        {isAtPackageLimit && maxActivePackagesPerClient !== null && (
+          <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-3.5 text-xs text-amber-800 dark:text-amber-200 flex items-center justify-between gap-3">
+            <span>
+              Este cliente já atingiu o limite de{" "}
+              <strong>
+                {maxActivePackagesPerClient}{" "}
+                {maxActivePackagesPerClient === 1 ? "pacote ativo" : "pacotes ativos"}
+              </strong>{" "}
+              do seu plano atual.
+            </span>
+            <Link
+              href="/admin/plan"
+              onClick={() => onOpenChange(false)}
+              className="font-semibold underline shrink-0"
+            >
+              Fazer upgrade
+            </Link>
+          </div>
+        )}
+
         <div className="flex flex-col gap-2">
           <Label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">
             Pacote Disponível
@@ -215,14 +254,14 @@ export function NewPackageSaleModal({
               {templates
                 .filter((tpl) => !activeServiceIds.includes(tpl.service_id))
                 .map((tpl) => (
-                  <SelectItem 
-                    key={tpl.id} 
-                    value={tpl.id} 
+                  <SelectItem
+                    key={tpl.id}
+                    value={tpl.id}
                     className="rounded-2xl py-2 font-medium"
                   >
                     {tpl.name}
                   </SelectItem>
-              ))}
+                ))}
             </SelectContent>
           </Select>
         </div>
@@ -381,7 +420,7 @@ export function NewPackageSaleModal({
           </Button>
           <Button
             onClick={handleAddPackage}
-            disabled={loading || templates.length === 0 || !templateId || (!clientId && !selectedClientId)}
+            disabled={loading || isAtPackageLimit || templates.length === 0 || !templateId || (!clientId && !selectedClientId)}
             className="h-12 font-black bg-primary text-primary-foreground w-full sm:w-1/2 active:scale-[0.98] transition-all"
           >
             {loading ? (

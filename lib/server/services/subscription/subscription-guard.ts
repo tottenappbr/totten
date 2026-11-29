@@ -17,6 +17,7 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
     select: {
       id: true,
       plan: true,
+      access_plan_override: true,
       subscription_status: true,
       current_period_end: true,
       trial_ends_at: true,
@@ -60,7 +61,12 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
   const status = (org.subscription_status || "TRIAL") as SubscriptionAccess["status"];
   const plan = org.plan || "ADVANCED";
   const now = new Date();
-  const entitlements = resolvePlanEntitlements({ plan, status, isMasterExempt: false });
+  const entitlements = resolvePlanEntitlements({
+    plan,
+    status,
+    isMasterExempt: false,
+    accessPlanOverride: org.access_plan_override,
+  });
 
   // 1. Assinatura ativa com pagamento confirmado
   if (status === "ACTIVE") {

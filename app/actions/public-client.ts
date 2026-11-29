@@ -8,7 +8,7 @@ import { getClientLoyaltyInfo } from "./loyalty";
 export async function getClientHistoryByPhone(slug: string, phone: string) {
   try {
     const valorLimpo = phone.replace(/\D/g, "");
-    
+
     const org = await prisma.organization.findUnique({
       where: { slug }
     });
@@ -143,11 +143,11 @@ export async function getClientDashboardData(slug: string, clientId: string) {
     }
 
     const now = new Date();
-    
+
     // Todos os appointments soltos
     const standaloneAppointments = client.appointments.filter((a: any) => !a.package_id);
     // Appointments dentro dos pacotes
-    const packageAppointments = client.packages.flatMap((pkg: any) => 
+    const packageAppointments = client.packages.flatMap((pkg: any) =>
       pkg.appointments.map((a: any) => ({ ...a, package: { name: pkg.name } }))
     );
 
@@ -296,15 +296,15 @@ export async function getClientDashboardData(slug: string, clientId: string) {
       pendingPurchasesAmount,
     };
 
-    const payload = { 
-      success: true, 
+    const payload = {
+      success: true,
       client: {
         id: client.id,
         name: client.name,
         cpf: client.cpf,
         phone: client.phone_whatsapp,
       },
-      upcoming, 
+      upcoming,
       historyPackages,
       historyStandalone,
       historyVouchers: client.ClientVoucher || [],

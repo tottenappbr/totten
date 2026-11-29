@@ -103,10 +103,10 @@ export class PackageService {
       // C. Desfaz estoque e financeiro (SÓ se houve movimentação de insumos ou baixa)
       const hasMovedStock = Boolean(
         appointment.check_in?.auto_processed ||
-          (wasRealizado && (
-            appointment.service?.track_stock ||
-            (appointment.service?.material_cost && Number(appointment.service.material_cost) > 0)
-          ))
+        (wasRealizado && (
+          appointment.service?.track_stock ||
+          (appointment.service?.material_cost && Number(appointment.service.material_cost) > 0)
+        ))
       );
 
       if (hasMovedStock && appointment.service) {
@@ -310,13 +310,13 @@ export class PackageService {
         // BLOQUEIO DE SEGURANÇA: Sobrescreve valores do frontend com a regra do banco de dados
         finalPrice = Number(template.price);
         finalTotalSessions = template.total_sessions;
-        
+
         if (template.validity_days) {
           const settings = await prisma.settings.findUnique({
             where: { organization_id: organizationId },
             select: { package_validity_mode: true },
           });
-          
+
           if (!settings || settings.package_validity_mode === "ACQUISITION") {
             expiresAt = new Date();
             expiresAt.setDate(expiresAt.getDate() + template.validity_days);
@@ -347,24 +347,24 @@ export class PackageService {
         },
       });
 
-        // 2. GERAR RECEITA À VISTA (PADRONIZAÇÃO: VALOR BRUTO + PREVISÃO D+X + DESPESA DE TAXA)
-        if (pay_upfront && (finalPaymentMethodEnum || finalPaymentMethodId) && finalPrice > 0) {
-          const txDescription = `Venda de Pacote: ${service.name} (${client.name})`;
+      // 2. GERAR RECEITA À VISTA (PADRONIZAÇÃO: VALOR BRUTO + PREVISÃO D+X + DESPESA DE TAXA)
+      if (pay_upfront && (finalPaymentMethodEnum || finalPaymentMethodId) && finalPrice > 0) {
+        const txDescription = `Venda de Pacote: ${service.name} (${client.name})`;
 
-          const { createdTxIds: newTxIds } = await createSettledRevenueWithFee({
-            tx,
-            organizationId,
-            grossAmount: finalPrice,
-            description: txDescription,
-            client_id: client.id,
-            package_id: novoPacote.id,
-            paymentMethodId: finalPaymentMethodId,
-            paymentMethodEnum: finalPaymentMethodEnum,
-            status: "PAGO",
-          });
+        const { createdTxIds: newTxIds } = await createSettledRevenueWithFee({
+          tx,
+          organizationId,
+          grossAmount: finalPrice,
+          description: txDescription,
+          client_id: client.id,
+          package_id: novoPacote.id,
+          paymentMethodId: finalPaymentMethodId,
+          paymentMethodEnum: finalPaymentMethodEnum,
+          status: "PAGO",
+        });
 
-          createdTxIds.push(...newTxIds);
-        }
+        createdTxIds.push(...newTxIds);
+      }
 
       // 3. GERAR PARCELAS (CONTAS A RECEBER PENDENTE - PARCELAMENTO)
       else if (
@@ -493,7 +493,7 @@ export class PackageService {
    */
   static async processExpiredPackages(organizationId: string) {
     const prisma = getTenantPrisma(organizationId);
-    
+
     // Buscar pacotes ativos, com data de expiração no passado, e que tenham sessões sobrando
     const expiredPackagesRaw = await prisma.package.findMany({
       where: {
@@ -527,7 +527,7 @@ export class PackageService {
               snapshot_service_duration: pkg.snapshot_service_duration,
             });
           }
-          
+
           await tx.appointment.createMany({ data: newAppointments });
 
           // Atualizar o pacote para consumir as sessões e arquivá-lo (pois acabou)
@@ -538,7 +538,7 @@ export class PackageService {
               active: false, // Arquiva automaticamente ao consumir tudo
             },
           });
-          
+
           // Registrar log
           await tx.clientNote.create({
             data: {

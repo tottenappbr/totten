@@ -822,12 +822,12 @@ export async function updateAppointment(
               ...(data.voucherId
                 ? { id: data.voucherId }
                 : {
-                    OR: [
-                      { organization_id: admin.organizationId, pin: cleanPin },
-                      { client: { organization_id: admin.organizationId }, pin: cleanPin },
-                      { client: { organization_id: admin.organizationId }, id: { endsWith: cleanPin, mode: "insensitive" } },
-                    ],
-                  }),
+                  OR: [
+                    { organization_id: admin.organizationId, pin: cleanPin },
+                    { client: { organization_id: admin.organizationId }, pin: cleanPin },
+                    { client: { organization_id: admin.organizationId }, id: { endsWith: cleanPin, mode: "insensitive" } },
+                  ],
+                }),
               client: { organization_id: admin.organizationId },
               status: "DISPONIVEL",
             },
@@ -842,8 +842,8 @@ export async function updateAppointment(
                 voucher.discount_value !== null
                   ? Number(voucher.discount_value)
                   : voucher.reward?.discount_value
-                  ? Number(voucher.reward.discount_value)
-                  : 0;
+                    ? Number(voucher.reward.discount_value)
+                    : 0;
 
               if (rType === "PERCENTAGE" && rVal > 0) {
                 voucherDiscountAmount = Number(((apptPrice * rVal) / 100).toFixed(2));
@@ -1232,8 +1232,8 @@ export async function updateAppointment(
             const pointsToRevert = previousTx
               ? previousTx.points
               : hasLoyaltyPlan
-              ? (loyaltySettings.schedule_points || 0)
-              : 0;
+                ? (loyaltySettings.schedule_points || 0)
+                : 0;
 
             if (pointsToRevert > 0) {
               const newPoints = Math.max(

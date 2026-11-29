@@ -291,7 +291,10 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
       planData.subscriptionStatus === "INACTIVE");
 
   const currentPlanMeta = OFFICIAL_PLANS[planData.plan];
-  const currentLimits = PLAN_LIMITS[planData.plan];
+  const currentLimits = PLAN_LIMITS[planData.effectivePlan];
+  const hasAccessOverride = Boolean(
+    planData.accessPlanOverride && planData.accessPlanOverride !== planData.plan,
+  );
   const currentPlanOption =
     PLANS.find((p) => p.officialId === planData.plan) ?? PLANS[0];
 
@@ -562,6 +565,11 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
             <p className="text-sm text-zinc-500 dark:text-muted-foreground">
               {summarySubtitle}
             </p>
+            {hasAccessOverride && planData.accessPlanOverride && (
+              <p className="text-xs font-medium text-lime-700 dark:text-lime-400">
+                Benefício ativo: recursos do {OFFICIAL_PLANS[planData.accessPlanOverride].name} liberados nesta conta.
+              </p>
+            )}
           </div>
 
           <div className="flex flex-col sm:items-end shrink-0">
@@ -680,7 +688,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
               Recursos incluídos
             </span>
             <span className="text-sm font-semibold text-zinc-950 dark:text-foreground">
-              {getSummaryFeaturesLine(planData.plan)}
+              {getSummaryFeaturesLine(planData.effectivePlan)}
             </span>
             <span className="text-xs text-zinc-500 dark:text-muted-foreground">
               {isBlockedStatus

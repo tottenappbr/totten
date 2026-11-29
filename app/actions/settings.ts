@@ -2,8 +2,12 @@
 "use server";
 
 import { requireAuth, requireFinancePermission } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
 import { SettingsService } from "@/lib/server/services/settings/settings.service";
+import { organizationHasFeature } from "@/lib/server/services/subscription/entitlements";
 import { revalidatePath } from "next/cache";
+
+const MAX_SCHEDULE_RULES = 3;
 
 export async function updateSettingsAction(data: {
   companyName?: string;
@@ -146,9 +150,22 @@ export async function updateSelfServiceSettingsAction(data: {
 }) {
   try {
     const admin = await requireAuth();
+    const hasSelfService = await organizationHasFeature(
+      admin.organizationId,
+      "self_service",
+    );
+
+    const payload = hasSelfService
+      ? data
+      : {
+        openingTime: data.openingTime,
+        closingTime: data.closingTime,
+        packageValidityMode: data.packageValidityMode,
+        clinicTermsOfUse: data.clinicTermsOfUse,
+      };
 
     // Delega a regra de negócio e as mutações (transação) para o Service
-    await SettingsService.updateSelfServiceSettings(admin.organizationId, data);
+    await SettingsService.updateSelfServiceSettings(admin.organizationId, payload);
 
     // Revalida o cache da rota de autoatendimento para atualizar a UI
     revalidatePath("/admin/self-service");
@@ -177,6 +194,18 @@ export async function updateSelfServiceSettingsAction(data: {
 export async function createScheduleRuleAction(name: string, isDefault: boolean) {
   try {
     const admin = await requireAuth();
+
+    const existingCount = await prisma.scheduleRule.count({
+      where: { organization_id: admin.organizationId },
+    });
+
+    if (existingCount >= MAX_SCHEDULE_RULES) {
+      return {
+        success: false,
+        error: `Limite máximo de ${MAX_SCHEDULE_RULES} grades de horários atingido. Exclua uma grade existente para criar uma nova.`,
+      };
+    }
+
     const rule = await SettingsService.createScheduleRule(admin.organizationId, name, isDefault);
     revalidatePath("/admin/self-service");
     return { success: true, data: rule };

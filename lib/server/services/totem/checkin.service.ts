@@ -74,8 +74,8 @@ export class TotemCheckInService {
 
       const loyaltySettings = hasLoyaltyPlan
         ? await tx.loyaltySettings.findUnique({
-            where: { organization_id: organizationId },
-          })
+          where: { organization_id: organizationId },
+        })
         : null;
 
       // 1. Cria o registro de Check-in
@@ -164,9 +164,9 @@ export class TotemCheckInService {
           const totalPaid = isSignalRefunded
             ? 0
             : paidRevenues.reduce(
-                (acc: number, t: any) => acc + Number(t.amount),
-                0
-              );
+              (acc: number, t: any) => acc + Number(t.amount),
+              0
+            );
           const apptPrice = Number(appt.snapshot_service_price ?? appt.service.price);
           const remainingAmount = Math.max(0, Number((apptPrice - totalPaid).toFixed(2)));
 
@@ -437,8 +437,8 @@ export class TotemCheckInService {
     const hasLoyaltyPlan = await organizationHasFeature(organizationId, "loyalty");
     const loyaltySettings = hasLoyaltyPlan
       ? await prisma.loyaltySettings.findUnique({
-          where: { organization_id: organizationId },
-        })
+        where: { organization_id: organizationId },
+      })
       : null;
 
     const createdTxIds: string[] = [];
@@ -584,7 +584,7 @@ export class TotemCheckInService {
         if (isEnrolled && clientCurrent) {
           const newPoints = Math.min(
             (clientCurrent?.loyalty_points || 0) +
-              loyaltySettings.check_in_points,
+            loyaltySettings.check_in_points,
             loyaltySettings.max_points,
           );
           await tx.client.update({

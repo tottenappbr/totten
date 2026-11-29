@@ -50,6 +50,7 @@ export type PlanFeature = "finance" | "loyalty" | "self_service";
 
 export interface PlanEntitlements {
   effectivePlan: OfficialPlan;
+  accessPlanOverride?: OfficialPlan | null;
   isTrial: boolean;
   isMasterExempt: boolean;
   maxProfessionals: number;
@@ -145,6 +146,7 @@ export const FEATURE_META: Record<
 /**
  * Resolve as permissões e limites reais de uma organização.
  * - Master Exempt: acesso completo (ADVANCED)
+ * - accessPlanOverride: libera recursos do plano definido como exceção sem alterar a cobrança
  * - TRIAL: acesso equivalente ao Plano Padrão (MEDIUM)
  * - Caso contrário: segue o plano contratado normalizado
  */
@@ -152,10 +154,12 @@ export function resolvePlanEntitlements(params: {
   plan?: string | null;
   status?: string | null;
   isMasterExempt?: boolean;
+  accessPlanOverride?: string | null;
 }): PlanEntitlements {
   if (params.isMasterExempt) {
     return {
       effectivePlan: "ADVANCED",
+      accessPlanOverride: null,
       isTrial: false,
       isMasterExempt: true,
       ...PLAN_LIMITS.ADVANCED,
@@ -163,9 +167,23 @@ export function resolvePlanEntitlements(params: {
   }
 
   const normalizedStatus = (params.status || "").toUpperCase().trim();
-  if (normalizedStatus === "TRIAL") {
+  const isTrialStatus = normalizedStatus === "TRIAL";
+
+  if (params.accessPlanOverride && params.accessPlanOverride.trim() !== "") {
+    const overridePlan = normalizePlan(params.accessPlanOverride);
+    return {
+      effectivePlan: overridePlan,
+      accessPlanOverride: overridePlan,
+      isTrial: isTrialStatus,
+      isMasterExempt: false,
+      ...PLAN_LIMITS[overridePlan],
+    };
+  }
+
+  if (isTrialStatus) {
     return {
       effectivePlan: "MEDIUM",
+      accessPlanOverride: null,
       isTrial: true,
       isMasterExempt: false,
       ...PLAN_LIMITS.MEDIUM,
@@ -175,6 +193,7 @@ export function resolvePlanEntitlements(params: {
   const effectivePlan = normalizePlan(params.plan);
   return {
     effectivePlan,
+    accessPlanOverride: null,
     isTrial: false,
     isMasterExempt: false,
     ...PLAN_LIMITS[effectivePlan],

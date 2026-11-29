@@ -9,10 +9,10 @@ export class CustomPageService {
 
     const linkBio = await prisma.linkBio.findUnique({
       where: { organization_id: organizationId },
-      include: { 
-        organization: { 
-          select: { 
-            slug: true, 
+      include: {
+        organization: {
+          select: {
+            slug: true,
             name: true,
             settings: {
               select: {
@@ -21,8 +21,8 @@ export class CustomPageService {
                 address: true
               }
             }
-          } 
-        } 
+          }
+        }
       }
     });
 
@@ -77,10 +77,10 @@ export class CustomPageService {
           location: ""
         }
       },
-      include: { 
-        organization: { 
-          select: { 
-            slug: true, 
+      include: {
+        organization: {
+          select: {
+            slug: true,
             name: true,
             settings: {
               select: {
@@ -89,8 +89,8 @@ export class CustomPageService {
                 address: true
               }
             }
-          } 
-        } 
+          }
+        }
       }
     });
 
@@ -152,14 +152,14 @@ export class CustomPageService {
         });
       }
     }
-    
+
     if (data.globalContactWhatsapp !== undefined) {
       await prisma.settings.updateMany({
         where: { organization_id: organizationId },
         data: { phone_whatsapp: data.globalContactWhatsapp },
       });
     }
-    
+
     if (data.globalLocationAddress !== undefined) {
       await prisma.settings.updateMany({
         where: { organization_id: organizationId },

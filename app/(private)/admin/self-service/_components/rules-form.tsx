@@ -1,6 +1,7 @@
 "use client";
 
 import { useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useFieldArray, useForm } from "react-hook-form";
 import * as z from "zod";
@@ -45,7 +46,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { LoaderLines, Plus, Trash, CalendarAlt, Clock, Star, Edit, InfoCircle } from "@boxicons/react";
+import { LoaderLines, Plus, Trash, CalendarAlt, Clock, Star, Edit, InfoCircle, Lock } from "@boxicons/react";
 import { updateSelfServiceSettingsAction, createScheduleRuleAction, updateScheduleRuleAction, deleteScheduleRuleAction } from "@/app/actions/settings";
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
@@ -682,9 +683,24 @@ export function RulesAndHoursForm({
   initialData?: any;
   hasSelfService?: boolean;
 }) {
+  const router = useRouter();
   const [isPending, setIsPending] = useState(false);
   const [selectedRule, setSelectedRule] = useState<any>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+
+  const MAX_SCHEDULE_RULES = 3;
+
+  const notifySelfServiceLocked = () => {
+    toast.info(
+      "Esta configuração faz parte do módulo de Autoatendimento. Ative o Plano Avançado para personalizar.",
+      {
+        action: {
+          label: "Ver Plano Avançado",
+          onClick: () => router.push("/admin/plan"),
+        },
+      },
+    );
+  };
 
   const form = useForm<SettingsFormValues>({
     resolver: zodResolver(settingsSchema),
@@ -703,16 +719,25 @@ export function RulesAndHoursForm({
   async function onSubmitSettings(data: SettingsFormValues) {
     setIsPending(true);
     try {
-      const response = await updateSelfServiceSettingsAction({
-        futureBookingLimitDays: data.futureBookingLimitDays,
-        openingTime: data.openingTime,
-        closingTime: data.closingTime,
-        scheduleGenerationType: data.scheduleGenerationType,
-        allowOverLimitAppointments: data.allowOverLimitAppointments,
-        termsOfUse: data.termsOfUse,
-        clinicTermsOfUse: data.clinicTermsOfUse,
-        packageValidityMode: data.packageValidityMode,
-      } as any);
+      const response = await updateSelfServiceSettingsAction(
+        hasSelfService
+          ? {
+            futureBookingLimitDays: data.futureBookingLimitDays,
+            openingTime: data.openingTime,
+            closingTime: data.closingTime,
+            scheduleGenerationType: data.scheduleGenerationType,
+            allowOverLimitAppointments: data.allowOverLimitAppointments,
+            termsOfUse: data.termsOfUse,
+            clinicTermsOfUse: data.clinicTermsOfUse,
+            packageValidityMode: data.packageValidityMode,
+          }
+          : {
+            openingTime: data.openingTime,
+            closingTime: data.closingTime,
+            clinicTermsOfUse: data.clinicTermsOfUse,
+            packageValidityMode: data.packageValidityMode,
+          },
+      );
 
       if (!response.success) {
         toast.error(response.error || "Erro ao salvar as configurações");
@@ -738,6 +763,7 @@ export function RulesAndHoursForm({
   };
 
   const scheduleRules = initialData?.scheduleRules || [];
+  const isAtScheduleLimit = scheduleRules.length >= MAX_SCHEDULE_RULES;
 
   return (
     <div className="space-y-8">
@@ -746,17 +772,31 @@ export function RulesAndHoursForm({
       <Card className="border-none shadow-none bg-transparent sm:bg-card">
         <CardHeader className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 px-0 sm:px-6">
           <div>
-            <CardTitle>Grades de Horários (Templates)</CardTitle>
-            <CardDescription>
-              Crie grades de horários e associe aos seus profissionais.
+            <div className="flex flex-wrap items-center gap-2.5">
+              <CardTitle>Grades de Horários (Templates)</CardTitle>
+              <span className="text-xs font-medium text-muted-foreground tabular-nums bg-muted/60 px-2.5 py-0.5 rounded-full">
+                {scheduleRules.length} de {MAX_SCHEDULE_RULES} grades
+              </span>
+            </div>
+            <CardDescription className="mt-1">
+              Crie até {MAX_SCHEDULE_RULES} grades de horários e associe aos seus profissionais.
             </CardDescription>
           </div>
-          <Button onClick={() => {
-            setSelectedRule(null);
-            setIsEditorOpen(true);
-          }}>
+          <Button
+            variant={isAtScheduleLimit ? "outline" : "default"}
+            onClick={() => {
+              if (isAtScheduleLimit) {
+                toast.error(
+                  `Você atingiu o limite máximo de ${MAX_SCHEDULE_RULES} grades de horários. Exclua uma grade existente para criar outra.`,
+                );
+                return;
+              }
+              setSelectedRule(null);
+              setIsEditorOpen(true);
+            }}
+          >
             <Plus className="w-4 h-4 mr-2" />
-            Nova Grade
+            {isAtScheduleLimit ? `Limite atingido (${MAX_SCHEDULE_RULES}/${MAX_SCHEDULE_RULES})` : "Nova Grade"}
           </Button>
         </CardHeader>
         <CardContent className="px-0 sm:px-6 space-y-4">
@@ -820,56 +860,6 @@ export function RulesAndHoursForm({
               </CardDescription>
             </CardHeader>
             <CardContent className="px-0 sm:px-6 space-y-6">
-              {hasSelfService && (
-                <FormField
-                  control={form.control}
-                  name="futureBookingLimitDays"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel className="font-bold">Dias disponíveis para agendamento (Limite)</FormLabel>
-                      <CardDescription className="mb-2">
-                        Limite máximo de dias no futuro que um cliente pode reservar.
-                      </CardDescription>
-                      <FormControl>
-                        <Input
-                          type="number"
-                          min="1"
-                          className="bg-muted/40 border-none h-11 font-bold max-w-xs"
-                          {...field}
-                        />
-                      </FormControl>
-                    </FormItem>
-                  )}
-                />
-              )}
-
-              <FormField
-                control={form.control}
-                name="scheduleGenerationType"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel className="font-bold">Intervalo da Grade (Horários)</FormLabel>
-                    <CardDescription className="mb-2">
-                      Define de quanto em quanto tempo os horários aparecerão para o cliente (ex: a cada 15 min, 30 min).
-                    </CardDescription>
-                    <Select onValueChange={field.onChange} defaultValue={field.value}>
-                      <FormControl>
-                        <SelectTrigger className="bg-muted/40 border-none h-11 max-w-xs">
-                          <SelectValue placeholder="Selecione o intervalo" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="fixed_10">A cada 10 minutos</SelectItem>
-                        <SelectItem value="fixed_15">A cada 15 minutos</SelectItem>
-                        <SelectItem value="fixed_20">A cada 20 minutos</SelectItem>
-                        <SelectItem value="fixed_30">A cada 30 minutos</SelectItem>
-                        <SelectItem value="fixed_60">A cada 60 minutos</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </FormItem>
-                )}
-              />
-
               <FormField
                 control={form.control}
                 name="packageValidityMode"
@@ -950,28 +940,133 @@ export function RulesAndHoursForm({
                 />
               </div>
 
-              <FormField
-                control={form.control}
-                name="allowOverLimitAppointments"
-                render={({ field }) => (
-                  <FormItem className="flex flex-row items-center justify-between rounded-2xl border p-4 shadow-sm bg-card">
-                    <div className="space-y-0.5">
-                      <FormLabel className="text-base font-bold">
-                        Permitir agendamentos além do horário de fechamento
-                      </FormLabel>
-                      <CardDescription>
-                        Se o serviço durar 1h e o profissional fechar às 19:00, o cliente poderá agendar às 18:30 ou 19:00 (o modo padrão bloqueia esses horários).
-                      </CardDescription>
-                    </div>
-                    <FormControl>
-                      <Switch
-                        checked={field.value}
-                        onCheckedChange={field.onChange}
-                      />
-                    </FormControl>
-                  </FormItem>
-                )}
-              />
+              {/* Configurações exclusivas do módulo de Autoatendimento (Plano Avançado) */}
+              <div className="rounded-2xl border border-border/70 bg-muted/20 p-4 sm:p-5 space-y-5">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border/50">
+                  <div>
+                    <h4 className="text-sm font-bold text-foreground">
+                      Configurações de Autoatendimento Online
+                    </h4>
+                    <p className="text-xs text-muted-foreground">
+                      Regras aplicadas à página pública de autoagendamento.
+                    </p>
+                  </div>
+                  {!hasSelfService && (
+                    <button
+                      type="button"
+                      onClick={notifySelfServiceLocked}
+                      className="inline-flex items-center gap-1.5 self-start sm:self-auto text-xs font-medium text-muted-foreground bg-background border border-border/70 px-3 py-1.5 rounded-full hover:text-foreground transition-colors"
+                    >
+                      <Lock size="xs" />
+                      Exclusivo do Plano Avançado
+                    </button>
+                  )}
+                </div>
+
+                <div
+                  onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                  className={cn(!hasSelfService && "cursor-not-allowed")}
+                >
+                  <FormField
+                    control={form.control}
+                    name="futureBookingLimitDays"
+                    render={({ field }) => (
+                      <FormItem className={cn(!hasSelfService && "opacity-60 pointer-events-none")}>
+                        <FormLabel className="font-bold flex items-center gap-1.5">
+                          Dias disponíveis para agendamento (Limite)
+                          {!hasSelfService && <Lock size="xs" className="opacity-70" />}
+                        </FormLabel>
+                        <CardDescription className="mb-2">
+                          Limite máximo de dias no futuro que um cliente pode reservar.
+                        </CardDescription>
+                        <FormControl>
+                          <Input
+                            type="number"
+                            min="1"
+                            disabled={!hasSelfService}
+                            className="bg-background border-border/50 h-11 font-bold max-w-xs"
+                            {...field}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div
+                  onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                  className={cn(!hasSelfService && "cursor-not-allowed")}
+                >
+                  <FormField
+                    control={form.control}
+                    name="scheduleGenerationType"
+                    render={({ field }) => (
+                      <FormItem className={cn(!hasSelfService && "opacity-60 pointer-events-none")}>
+                        <FormLabel className="font-bold flex items-center gap-1.5">
+                          Intervalo da Grade (Horários)
+                          {!hasSelfService && <Lock size="xs" className="opacity-70" />}
+                        </FormLabel>
+                        <CardDescription className="mb-2">
+                          Define de quanto em quanto tempo os horários aparecerão para o cliente na página de autoatendimento (ex: a cada 15 min, 30 min).
+                        </CardDescription>
+                        <Select
+                          onValueChange={field.onChange}
+                          defaultValue={field.value}
+                          disabled={!hasSelfService}
+                        >
+                          <FormControl>
+                            <SelectTrigger className="bg-background border-border/50 h-11 max-w-xs">
+                              <SelectValue placeholder="Selecione o intervalo" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="fixed_10">A cada 10 minutos</SelectItem>
+                            <SelectItem value="fixed_15">A cada 15 minutos</SelectItem>
+                            <SelectItem value="fixed_20">A cada 20 minutos</SelectItem>
+                            <SelectItem value="fixed_30">A cada 30 minutos</SelectItem>
+                            <SelectItem value="fixed_60">A cada 60 minutos</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                <div
+                  onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                  className={cn(!hasSelfService && "cursor-not-allowed")}
+                >
+                  <FormField
+                    control={form.control}
+                    name="allowOverLimitAppointments"
+                    render={({ field }) => (
+                      <FormItem
+                        className={cn(
+                          "flex flex-row items-center justify-between rounded-2xl border p-4 shadow-sm bg-card",
+                          !hasSelfService && "opacity-60 pointer-events-none",
+                        )}
+                      >
+                        <div className="space-y-0.5 pr-4">
+                          <FormLabel className="text-base font-bold flex items-center gap-1.5">
+                            Permitir agendamentos além do horário de fechamento
+                            {!hasSelfService && <Lock size="xs" className="opacity-70 shrink-0" />}
+                          </FormLabel>
+                          <CardDescription>
+                            Se o serviço durar 1h e o profissional fechar às 19:00, o cliente poderá agendar às 18:30 ou 19:00 no autoatendimento (o modo padrão bloqueia esses horários).
+                          </CardDescription>
+                        </div>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={!hasSelfService}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
 
               <FormField
                 control={form.control}

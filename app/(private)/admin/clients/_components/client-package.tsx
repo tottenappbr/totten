@@ -2,6 +2,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import { useRouter } from "next/navigation";
 import useSWR, { mutate } from "swr";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -45,6 +46,7 @@ import { ptBR } from "date-fns/locale";
 
 //  CORREÇÃO: Importando exatamente o nome exportado na Action
 import { archivePackage, createPackageAction } from "@/app/actions/packages";
+import { getSubscriptionStatusAction } from "@/app/(private)/admin/_actions/get-subscription-status";
 import { apiClient } from "@/lib/api-client";
 import { NewPackageSaleModal } from "../../_components/new-package-sale-modal";
 
@@ -67,12 +69,39 @@ interface ClientPackageProps {
 }
 
 export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
+  const router = useRouter();
   const packageCacheKey = `clients/${clientId}/packages`;
   const { data: packages, isLoading: isLoadingPackages } = useSWR<
     PackageType[]
   >(packageCacheKey, apiClient);
 
   const activePackages = packages?.filter((pkg) => pkg.active) || [];
+  const validActivePackages = activePackages.filter(
+    (pkg) => pkg.used_sessions < pkg.total_sessions && !pkg.isExpired,
+  );
+
+  const [maxActivePackagesPerClient, setMaxActivePackagesPerClient] = useState<
+    number | null
+  >(null);
+
+  useEffect(() => {
+    let active = true;
+    getSubscriptionStatusAction()
+      .then((sub) => {
+        if (!active) return;
+        if (sub.entitlements) {
+          setMaxActivePackagesPerClient(sub.entitlements.maxActivePackagesPerClient);
+        }
+      })
+      .catch(() => { });
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const isAtPackageLimit =
+    maxActivePackagesPerClient !== null &&
+    validActivePackages.length >= maxActivePackagesPerClient;
 
   const [addPkgOpen, setAddPkgOpen] = useState(false);
 
@@ -224,17 +253,37 @@ export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
         <Button
           size="sm"
           variant="outline"
-          onClick={() => setAddPkgOpen(true)}
-          disabled={!clientActive || activePackages.length >= 2}
+          onClick={() => {
+            if (isAtPackageLimit && maxActivePackagesPerClient !== null) {
+              const pkgLabel =
+                maxActivePackagesPerClient === 1 ? "pacote ativo" : "pacotes ativos";
+              toast.error(
+                `Este cliente já atingiu o limite de ${maxActivePackagesPerClient} ${pkgLabel} do seu plano atual.`,
+                {
+                  action: {
+                    label: "Fazer upgrade",
+                    onClick: () => router.push("/admin/plan"),
+                  },
+                },
+              );
+              return;
+            }
+            setAddPkgOpen(true);
+          }}
+          disabled={!clientActive}
           title={
-            activePackages.length >= 2
-              ? "Limite de 2 pacotes simultâneos atingido"
+            isAtPackageLimit && maxActivePackagesPerClient !== null
+              ? `Limite de ${maxActivePackagesPerClient} ${maxActivePackagesPerClient === 1 ? "pacote ativo" : "pacotes ativos"
+              } do plano atingido`
               : ""
           }
-          className="h-8 border-primary/20 text-primary select-none transition-transform duration-100 ease-out hover:bg-transparent hover:text-primary active:scale-95 active:bg-primary/10 text-xs font-medium px-3 disabled:opacity-50 disabled:cursor-not-allowed"
+          className={cn(
+            "h-8 border-primary/20 text-primary select-none transition-transform duration-100 ease-out hover:bg-transparent hover:text-primary active:scale-95 active:bg-primary/10 text-xs font-medium px-3 disabled:opacity-50 disabled:cursor-not-allowed",
+            isAtPackageLimit && "opacity-60 border-border text-muted-foreground hover:text-muted-foreground",
+          )}
         >
           <Plus className="h-3.5 w-3.5 mr-1" strokeWidth={2} />
-          {activePackages.length >= 2 ? "Limite Atingido" : "Nova venda"}
+          {isAtPackageLimit ? "Limite atingido" : "Nova venda"}
         </Button>
       </CardHeader>
 

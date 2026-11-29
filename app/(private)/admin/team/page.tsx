@@ -221,8 +221,7 @@ export default function TeamPage() {
   const openCreate = () => {
     if (isAtProfessionalLimit && planLimit) {
       toast.error(
-        `Limite de ${planLimit.maxProfessionals} ${
-          planLimit.maxProfessionals === 1 ? "profissional ativo" : "profissionais ativos"
+        `Limite de ${planLimit.maxProfessionals} ${planLimit.maxProfessionals === 1 ? "profissional ativo" : "profissionais ativos"
         } atingido no seu plano atual.`,
         {
           action: {
@@ -562,8 +561,8 @@ export default function TeamPage() {
               {modalView === "create"
                 ? "Adicionar Colaborador"
                 : selectedMember?.role === "OWNER"
-                ? "Editar Perfil do Administrador"
-                : "Editar Colaborador"}
+                  ? "Editar Perfil do Administrador"
+                  : "Editar Colaborador"}
             </DialogTitle>
             {selectedMember?.role === "OWNER" && (
               <DialogDescription className="text-xs text-muted-foreground">
@@ -954,8 +953,8 @@ export default function TeamPage() {
               {modalView === "create"
                 ? "Salvar Acesso"
                 : selectedMember?.role === "OWNER"
-                ? "Salvar Perfil do Administrador"
-                : "Atualizar Dados"}
+                  ? "Salvar Perfil do Administrador"
+                  : "Atualizar Dados"}
             </Button>
           </DialogFooter>
         </DialogContent>

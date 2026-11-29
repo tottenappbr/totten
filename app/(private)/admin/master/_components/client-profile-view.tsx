@@ -1,5 +1,7 @@
-// app/(private)/admin/master/_components/client-profile-view.tsx
-"use client";
+9996
+
+++// app/(private)/admin/master/_components/client-profile-view.tsx
+  "use client";
 
 import { useState, useEffect } from "react";
 import {
@@ -89,6 +91,7 @@ export function ClientProfileView({
     phone_landline: clinic.phone_landline || "",
     address: clinic.address || "",
     plan: clinic.plan || "BASIC",
+    access_plan_override: (clinic.access_plan_override || "NONE") as OfficialPlan | "NONE",
     subscription_status: clinic.subscription_status || "ACTIVE",
     current_period_end: initialDateStr,
   });
@@ -109,12 +112,13 @@ export function ClientProfileView({
       phone_landline: clinic.phone_landline || "",
       address: clinic.address || "",
       plan: clinic.plan || "BASIC",
+      access_plan_override: (clinic.access_plan_override || "NONE") as OfficialPlan | "NONE",
       subscription_status: clinic.subscription_status || "ACTIVE",
       current_period_end: clinic.current_period_end
         ? new Date(clinic.current_period_end).toISOString().split("T")[0]
         : "",
     }));
-  }, [clinic.subscription_status, clinic.current_period_end, clinic.plan, clinic.name]);
+  }, [clinic.subscription_status, clinic.current_period_end, clinic.plan, clinic.access_plan_override, clinic.name]);
 
   // Estado para redefinição de senha
   const [newPassword, setNewPassword] = useState("");
@@ -154,9 +158,13 @@ export function ClientProfileView({
     }
 
     setSavingDetails(true);
+    const resolvedOverride: OfficialPlan | null =
+      formData.access_plan_override === "NONE" ? null : formData.access_plan_override;
+
     try {
       const res = await updateClientDetails(clinic.id, {
         ...formData,
+        access_plan_override: resolvedOverride,
         current_period_end: formData.current_period_end
           ? new Date(`${formData.current_period_end}T23:59:59.000Z`).toISOString()
           : null,
@@ -176,6 +184,7 @@ export function ClientProfileView({
           phone_landline: formData.phone_landline.trim(),
           address: formData.address.trim(),
           plan: formData.plan,
+          access_plan_override: resolvedOverride,
           subscription_status: formData.subscription_status,
           current_period_end: formData.current_period_end
             ? new Date(`${formData.current_period_end}T23:59:59.000Z`).toISOString()
@@ -422,7 +431,9 @@ export function ClientProfileView({
                   {OFFICIAL_PLANS[clinic.plan]?.name || "Plano Básico"}
                 </span>
                 <span className="text-[11px] text-muted-foreground mt-0.5">
-                  Cobrança Mensal
+                  {clinic.access_plan_override
+                    ? `Acesso liberado: ${OFFICIAL_PLANS[clinic.access_plan_override]?.name}`
+                    : "Cobrança Mensal"}
                 </span>
               </div>
 
@@ -431,34 +442,33 @@ export function ClientProfileView({
                 <span className="text-sm font-bold text-foreground">
                   {clinic.current_period_end
                     ? new Date(clinic.current_period_end).toLocaleDateString("pt-BR", {
-                        day: "2-digit",
-                        month: "2-digit",
-                        year: "numeric",
-                        timeZone: "UTC",
-                      })
+                      day: "2-digit",
+                      month: "2-digit",
+                      year: "numeric",
+                      timeZone: "UTC",
+                    })
                     : clinic.trial_ends_at
-                    ? new Date(clinic.trial_ends_at).toLocaleDateString("pt-BR")
-                    : "Não definido"}
+                      ? new Date(clinic.trial_ends_at).toLocaleDateString("pt-BR")
+                      : "Não definido"}
                 </span>
                 <span className="text-[11px] text-muted-foreground mt-0.5">
                   {clinic.days_until_expiration !== null && clinic.days_until_expiration >= 0
                     ? `Expira em ${clinic.days_until_expiration} dias`
                     : clinic.trial_days_left !== null
-                    ? `${clinic.trial_days_left} dias de teste`
-                    : "Data de cobrança regular"}
+                      ? `${clinic.trial_days_left} dias de teste`
+                      : "Data de cobrança regular"}
                 </span>
               </div>
 
               <div className="p-3.5 rounded-xl border border-border/40 bg-muted/20 flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground">Status da Conta</span>
                 <span
-                  className={`text-sm font-bold ${
-                    isSubscriptionActive
+                  className={`text-sm font-bold ${isSubscriptionActive
                       ? "text-emerald-600 dark:text-emerald-400"
                       : isBlockedOrInactive
-                      ? "text-red-600 dark:text-red-400"
-                      : "text-amber-600 dark:text-amber-400"
-                  }`}
+                        ? "text-red-600 dark:text-red-400"
+                        : "text-amber-600 dark:text-amber-400"
+                    }`}
                 >
                   {statusInfo.label}
                 </span>
@@ -466,8 +476,8 @@ export function ClientProfileView({
                   {isSubscriptionActive
                     ? "Acesso regular liberado"
                     : isBlockedOrInactive
-                    ? "Acesso bloqueado por pagamento/vigência"
-                    : "Avaliação inicial em andamento"}
+                      ? "Acesso bloqueado por pagamento/vigência"
+                      : "Avaliação inicial em andamento"}
                 </span>
               </div>
             </div>
@@ -798,7 +808,7 @@ export function ClientProfileView({
                   {/* Plano Oficial (Select Padronizado) */}
                   <div className="flex flex-col gap-1.5">
                     <label className="font-medium text-foreground">
-                      Plano Atribuído
+                      Plano Atribuído (Cobrança)
                     </label>
                     <Select
                       value={formData.plan}
@@ -811,6 +821,32 @@ export function ClientProfileView({
                         <SelectItem value="BASIC">Plano Básico</SelectItem>
                         <SelectItem value="MEDIUM">Plano Padrão</SelectItem>
                         <SelectItem value="ADVANCED">Plano Avançado</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+
+                  {/* Nível de Acesso Liberado (Cortesia / Exceção) */}
+                  <div className="flex flex-col gap-1.5">
+                    <label className="font-medium text-foreground">
+                      Nível de Acesso Liberado (Exceção)
+                    </label>
+                    <Select
+                      value={formData.access_plan_override}
+                      onValueChange={(val) =>
+                        setFormData({
+                          ...formData,
+                          access_plan_override: val as OfficialPlan | "NONE",
+                        })
+                      }
+                    >
+                      <SelectTrigger className="h-9 rounded-xl text-xs bg-background">
+                        <SelectValue placeholder="Seguir plano contratado" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="NONE">Seguir plano contratado (Padrão)</SelectItem>
+                        <SelectItem value="BASIC">Limitar ao Plano Básico</SelectItem>
+                        <SelectItem value="MEDIUM">Liberar recursos do Plano Padrão</SelectItem>
+                        <SelectItem value="ADVANCED">Liberar recursos do Plano Avançado</SelectItem>
                       </SelectContent>
                     </Select>
                   </div>

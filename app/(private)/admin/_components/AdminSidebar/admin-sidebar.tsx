@@ -100,10 +100,10 @@ export function AdminSidebar({
     entitlements ??
     (subscriptionPlan && subscriptionPlan !== "UNKNOWN"
       ? resolvePlanEntitlements({
-          plan: subscriptionPlan,
-          status: subscriptionStatus,
-          isMasterExempt: isSystemOwner,
-        })
+        plan: subscriptionPlan,
+        status: subscriptionStatus,
+        isMasterExempt: isSystemOwner,
+      })
       : null);
 
   const hasFinancePlan = resolvedEntitlements ? resolvedEntitlements.hasFinance : true;

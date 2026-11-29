@@ -1682,32 +1682,32 @@ export async function processBatchReceivablesPayment(
     const pendingAppointments =
       appointmentIds.length > 0
         ? await prisma.appointment.findMany({
-            where: {
-              id: { in: appointmentIds },
-              organization_id: admin.organizationId,
-              package_id: null,
-            },
-            include: {
-              client: true,
-              service: true,
-              transactions: true,
-            },
-          })
+          where: {
+            id: { in: appointmentIds },
+            organization_id: admin.organizationId,
+            package_id: null,
+          },
+          include: {
+            client: true,
+            service: true,
+            transactions: true,
+          },
+        })
         : [];
 
     const pendingTransactions =
       transactionIds.length > 0
         ? await prisma.transaction.findMany({
-            where: {
-              id: { in: transactionIds },
-              organization_id: admin.organizationId,
-              type: "RECEITA",
-              status: "PENDENTE",
-            },
-            include: {
-              client: true,
-            },
-          })
+          where: {
+            id: { in: transactionIds },
+            organization_id: admin.organizationId,
+            type: "RECEITA",
+            status: "PENDENTE",
+          },
+          include: {
+            client: true,
+          },
+        })
         : [];
 
     const createdOrUpdatedTxIds: string[] = [];
