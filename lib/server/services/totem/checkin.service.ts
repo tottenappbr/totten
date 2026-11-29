@@ -1,6 +1,6 @@
 // lib/server/services/totem/checkin.service.ts
 import { getTenantPrisma } from "@/lib/prisma";
-import { triggerZibeeSyncById } from "@/lib/server/integrations/zibee.service";
+import { triggerZibeeSyncByIds } from "@/lib/server/integrations/zibee.service";
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
 
 export class TotemCheckInService {
@@ -228,15 +228,15 @@ export class TotemCheckInService {
                 const costOfUsedQty = Number(usedQty) * Number(stockData.unit_cost);
 
                 if (costOfUsedQty > 0) {
-                  const now = new Date();
+                  const expenseDate = appt.date_time || new Date();
                   const expTx = await tx.transaction.create({
                     data: {
                       type: "DESPESA",
                       description: `Custo de Insumo: ${stockData.name}`,
                       amount: costOfUsedQty,
-                      date: now,
-                      due_date: now,
-                      settlement_date: now,
+                      date: expenseDate,
+                      due_date: expenseDate,
+                      settlement_date: expenseDate,
                       status: "PAGO",
                       organization_id: organizationId,
                       appointment_id: appt.id,
@@ -252,15 +252,15 @@ export class TotemCheckInService {
             Number(service.material_cost) > 0
           ) {
             // Fluxo de Custo Fixo de Material
-            const now = new Date();
+            const expenseDate = appt.date_time || new Date();
             const expTx = await tx.transaction.create({
               data: {
                 type: "DESPESA",
                 description: `Custo de Material: ${service.name}`,
                 amount: service.material_cost,
-                date: now,
-                due_date: now,
-                settlement_date: now,
+                date: expenseDate,
+                due_date: expenseDate,
+                settlement_date: expenseDate,
                 status: "PAGO",
                 organization_id: organizationId,
                 appointment_id: appt.id,
@@ -349,7 +349,9 @@ export class TotemCheckInService {
     });
 
     // Disparar sincronização com Zibee para as transações criadas no check-in
-    createdTxIds.forEach((txId) => triggerZibeeSyncById(txId).catch(console.error));
+    if (createdTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdTxIds, organizationId).catch(console.error);
+    }
 
     return {
       clientName: result.appt.client.name,
@@ -608,9 +610,9 @@ export class TotemCheckInService {
     });
 
     // Disparar sincronização com Zibee para transações criadas no check-in
-    createdTxIds.forEach((txId) =>
-      triggerZibeeSyncById(txId).catch(console.error),
-    );
+    if (createdTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdTxIds, organizationId).catch(console.error);
+    }
 
     return {
       client: {

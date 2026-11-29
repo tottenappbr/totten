@@ -11,7 +11,9 @@ import {
 } from "@prisma/client";
 import {
   triggerZibeeSyncById,
+  triggerZibeeSyncByIds,
   deleteTransactionFromZibee,
+  ZIBEE_ENABLED_ORG_ID,
 } from "@/lib/server/integrations/zibee.service";
 import {
   calculatePaymentSettlementAndFee,
@@ -24,6 +26,22 @@ import {
   addBrasiliaMonths,
   addBrasiliaWeeks,
 } from "@/lib/date-utils";
+
+function resolveSettlementBaseDate(
+  originalDate: Date,
+  paymentDateMode?: string,
+): Date {
+  if (!paymentDateMode || paymentDateMode === "ORIGINAL") {
+    return originalDate;
+  }
+  if (paymentDateMode === "TODAY") {
+    return new Date();
+  }
+  if (/^\d{4}-\d{2}-\d{2}$/.test(paymentDateMode)) {
+    return parseDateToBrasilia(paymentDateMode);
+  }
+  return originalDate;
+}
 
 // --- 1. CRIAR TRANSAÇÃO MANUAL (COM RECORRÊNCIA) ---
 export async function createTransaction(data: {
@@ -71,18 +89,22 @@ export async function createTransaction(data: {
         data: transactionsToCreate,
       });
 
-      // Disparo automático em lote para o Zibee (assíncrono e não-bloqueante)
-      prisma.transaction
-        .findMany({
-          where: { recurrence_id: recurrenceId, organization_id: admin.organizationId },
+      // Disparo automático em lote para o Zibee via after()
+      if (admin.organizationId === ZIBEE_ENABLED_ORG_ID) {
+        const createdRecTxs = await prisma.transaction.findMany({
+          where: {
+            recurrence_id: recurrenceId,
+            organization_id: admin.organizationId,
+          },
           select: { id: true },
-        })
-        .then((txs) =>
-          txs.forEach((t) =>
-            triggerZibeeSyncById(t.id, admin.organizationId).catch(console.error),
-          ),
-        )
-        .catch(console.error);
+        });
+        if (createdRecTxs.length > 0) {
+          triggerZibeeSyncByIds(
+            createdRecTxs.map((t) => t.id),
+            admin.organizationId,
+          ).catch(console.error);
+        }
+      }
     } else {
       let txDate = parseDateToBrasilia(data.date);
       let feeAmount = 0;
@@ -318,30 +340,33 @@ export async function updateTransaction(
       }
     });
 
-    // 4. Sincronização externa (Zibee) não-bloqueante
-    for (const txId of syncedTxIds) {
-      triggerZibeeSyncById(txId, admin.organizationId).catch(console.error);
+    // 4. Sincronização externa (Zibee) não-bloqueante via after()
+    if (syncedTxIds.length > 0) {
+      triggerZibeeSyncByIds(syncedTxIds, admin.organizationId).catch(console.error);
     }
     for (const delId of deletedFeeTxIds) {
       deleteTransactionFromZibee(delId, admin.organizationId).catch(console.error);
     }
 
-    if (data.updateFuture && currentTx.recurrence_id) {
-      prisma.transaction
-        .findMany({
-          where: {
-            organization_id: admin.organizationId,
-            recurrence_id: currentTx.recurrence_id,
-            date: { gt: currentTx.date },
-          },
-          select: { id: true },
-        })
-        .then((txs) =>
-          txs.forEach((t) =>
-            triggerZibeeSyncById(t.id, admin.organizationId).catch(console.error),
-          ),
-        )
-        .catch(console.error);
+    if (
+      data.updateFuture &&
+      currentTx.recurrence_id &&
+      admin.organizationId === ZIBEE_ENABLED_ORG_ID
+    ) {
+      const futureTxs = await prisma.transaction.findMany({
+        where: {
+          organization_id: admin.organizationId,
+          recurrence_id: currentTx.recurrence_id,
+          date: { gt: currentTx.date },
+        },
+        select: { id: true },
+      });
+      if (futureTxs.length > 0) {
+        triggerZibeeSyncByIds(
+          futureTxs.map((t) => t.id),
+          admin.organizationId,
+        ).catch(console.error);
+      }
     }
 
     revalidatePath("/admin/finance/dashboard");
@@ -1046,9 +1071,11 @@ export async function processReceivablePayment(
   sourceType: "APPOINTMENT" | "TRANSACTION",
   paymentMethod: string,
   paymentMethodId?: string,
+  paymentDateMode: string = "ORIGINAL",
 ) {
   try {
     const admin = await requireFinancePermission();
+    const auditNow = new Date();
 
     if (sourceType === "APPOINTMENT") {
       const appt = await prisma.appointment.findUnique({
@@ -1075,7 +1102,7 @@ export async function processReceivablePayment(
 
       const remainingAmount = Math.max(0, Number((fullPrice - paidRevenue).toFixed(2)));
 
-      let txIdToSync: string | null = null;
+      const txIdsToSync: string[] = [];
 
       await prisma.$transaction(async (tx) => {
         await tx.appointment.update({
@@ -1100,10 +1127,12 @@ export async function processReceivablePayment(
             ? `Serviço Quitado (Saldo Restante): ${apptName} (${appt.client.name})`
             : `Serviço Realizado: ${apptName} (${appt.client.name})`;
 
-        const paymentDate = new Date();
-
         if (!pendingRevenueTx) {
-          const originalDueDate = appt.date_time || paymentDate;
+          const originalDueDate = appt.date_time || auditNow;
+          const effectiveDate = resolveSettlementBaseDate(
+            originalDueDate,
+            paymentDateMode,
+          );
           const result = await createSettledRevenueWithFee({
             prismaClient: tx,
             organizationId: admin.organizationId,
@@ -1114,18 +1143,18 @@ export async function processReceivablePayment(
             appointmentId: appt.id,
             clientId: appt.client_id,
             adminId: admin.id,
-            baseDate: paymentDate,
+            baseDate: effectiveDate,
             dueDate: originalDueDate, // Preserva a data original do agendamento como vencimento
             feeDescription: `Taxa Cartão - Serviço: ${apptName}`,
           });
-          txIdToSync = result.revenueTx.id;
+          txIdsToSync.push(result.revenueTx.id);
           if (result.feeTx) {
-            triggerZibeeSyncById(result.feeTx.id, admin.organizationId).catch(console.error);
+            txIdsToSync.push(result.feeTx.id);
           }
 
           if (appt.client_id) {
             const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-            const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+            const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
             const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
             const noteText =
               diffDays > 0
@@ -1137,12 +1166,20 @@ export async function processReceivablePayment(
                 client_id: appt.client_id,
                 organization_id: admin.organizationId,
                 text: noteText,
-                date: paymentDate,
+                date: auditNow,
               },
             });
           }
         } else {
-          const originalDueDate = pendingRevenueTx.due_date || pendingRevenueTx.date || appt.date_time || paymentDate;
+          const originalDueDate =
+            pendingRevenueTx.due_date ||
+            pendingRevenueTx.date ||
+            appt.date_time ||
+            auditNow;
+          const effectiveDate = resolveSettlementBaseDate(
+            originalDueDate,
+            paymentDateMode,
+          );
           const { settlementDate, feeAmount, method } =
             await calculatePaymentSettlementAndFee({
               prismaClient: tx,
@@ -1150,7 +1187,7 @@ export async function processReceivablePayment(
               grossAmount: remainingAmount,
               paymentMethodId: paymentMethodId || null,
               paymentMethodEnum: paymentMethod as PaymentMethod,
-              baseDate: paymentDate,
+              baseDate: effectiveDate,
             });
 
           await tx.transaction.update({
@@ -1158,14 +1195,14 @@ export async function processReceivablePayment(
             data: {
               amount: remainingAmount,
               status: "PAGO",
-              date: paymentDate, // Data do efetivo pagamento no caixa
+              date: effectiveDate, // Respeita data de competência escolhida (original ou manual/hoje)
               due_date: originalDueDate, // Preserva o vencimento original para controle de inadimplência/pontualidade
-              settlement_date: settlementDate, // Guarda a data em que o valor compensará na conta (D+X)
+              settlement_date: settlementDate, // Guarda a data de liquidação D+X
               payment_method_id: method?.id || paymentMethodId || null,
               admin_id: admin.id,
             },
           });
-          txIdToSync = pendingRevenueTx.id;
+          txIdsToSync.push(pendingRevenueTx.id);
 
           if (feeAmount > 0) {
             const feeTx = await tx.transaction.create({
@@ -1173,7 +1210,7 @@ export async function processReceivablePayment(
                 type: "DESPESA",
                 description: `Taxa Cartão - Serviço: ${apptName}`,
                 amount: feeAmount,
-                date: paymentDate,
+                date: effectiveDate,
                 settlement_date: settlementDate, // Liquidação bancária
                 status: "PAGO",
                 organization_id: admin.organizationId,
@@ -1184,12 +1221,12 @@ export async function processReceivablePayment(
                 parent_transaction_id: pendingRevenueTx.id,
               },
             });
-            triggerZibeeSyncById(feeTx.id, admin.organizationId).catch(console.error);
+            txIdsToSync.push(feeTx.id);
           }
 
           if (appt.client_id) {
             const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-            const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+            const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
             const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
             const methodLabel = method?.name || paymentMethod;
             const noteText =
@@ -1202,15 +1239,15 @@ export async function processReceivablePayment(
                 client_id: appt.client_id,
                 organization_id: admin.organizationId,
                 text: noteText,
-                date: paymentDate,
+                date: auditNow,
               },
             });
           }
         }
       });
 
-      if (txIdToSync) {
-        triggerZibeeSyncById(txIdToSync, admin.organizationId).catch(console.error);
+      if (txIdsToSync.length > 0) {
+        triggerZibeeSyncByIds(txIdsToSync, admin.organizationId).catch(console.error);
       }
 
       revalidatePath("/admin/agenda");
@@ -1221,8 +1258,12 @@ export async function processReceivablePayment(
       });
 
       if (manualTx) {
-        const paymentDate = new Date();
-        const originalDueDate = manualTx.due_date || manualTx.date;
+        const originalDueDate = manualTx.due_date || manualTx.date || auditNow;
+        const effectiveDate = resolveSettlementBaseDate(
+          originalDueDate,
+          paymentDateMode,
+        );
+        const txIdsToSync: string[] = [];
 
         const { settlementDate, feeAmount, method } =
           await calculatePaymentSettlementAndFee({
@@ -1230,20 +1271,21 @@ export async function processReceivablePayment(
             grossAmount: Number(manualTx.amount),
             paymentMethodId: paymentMethodId || null,
             paymentMethodEnum: paymentMethod as PaymentMethod,
-            baseDate: paymentDate,
+            baseDate: effectiveDate,
           });
 
         await prisma.transaction.update({
           where: { id, organization_id: admin.organizationId },
           data: {
             status: "PAGO",
-            date: paymentDate, // Data do efetivo pagamento no caixa
+            date: effectiveDate, // Respeita data de competência escolhida (original ou manual/hoje)
             due_date: originalDueDate, // Preserva a data de vencimento original sem sobrescrever!
             settlement_date: settlementDate, // Guarda a data de liquidação bancária D+X
             payment_method_id: method?.id || paymentMethodId || null,
             admin_id: admin.id, // Assina quem quitou a pendência
           },
         });
+        txIdsToSync.push(id);
 
         if (feeAmount > 0) {
           const feeTx = await prisma.transaction.create({
@@ -1251,7 +1293,7 @@ export async function processReceivablePayment(
               type: "DESPESA",
               description: `Taxa - ${manualTx.description}`,
               amount: feeAmount,
-              date: paymentDate,
+              date: effectiveDate,
               settlement_date: settlementDate, // Liquidação
               status: "PAGO",
               organization_id: admin.organizationId,
@@ -1261,13 +1303,13 @@ export async function processReceivablePayment(
               parent_transaction_id: manualTx.id,
             },
           });
-          triggerZibeeSyncById(feeTx.id, admin.organizationId).catch(console.error);
+          txIdsToSync.push(feeTx.id);
         }
 
         // Histórico de pontualidade/inadimplência do cliente
         if (manualTx.client_id) {
           const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-          const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+          const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
           const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
           const methodLabel = method?.name || paymentMethod;
           const isInstallment = !!manualTx.installment;
@@ -1285,14 +1327,14 @@ export async function processReceivablePayment(
               client_id: manualTx.client_id,
               organization_id: admin.organizationId,
               text: noteText,
-              date: paymentDate,
+              date: auditNow,
             },
           });
         }
-      }
 
-      // Sincroniza a liquidação no Zibee
-      triggerZibeeSyncById(id, admin.organizationId).catch(console.error);
+        // Sincroniza a liquidação e eventual taxa no Zibee via after()
+        triggerZibeeSyncByIds(txIdsToSync, admin.organizationId).catch(console.error);
+      }
     }
 
     revalidatePath("/admin/finance/dashboard");
@@ -1313,6 +1355,7 @@ export async function processReceivablePayment(
 export async function processAllReceivablesPayment(
   paymentMethod: string,
   paymentMethodId?: string,
+  paymentDateMode: string = "ORIGINAL",
 ) {
   try {
     const admin = await requireFinancePermission();
@@ -1363,7 +1406,7 @@ export async function processAllReceivablesPayment(
 
     const createdOrUpdatedTxIds: string[] = [];
 
-    const paymentDate = new Date();
+    const auditNow = new Date();
 
     await prisma.$transaction(async (tx) => {
       // Baixa nos agendamentos
@@ -1400,7 +1443,11 @@ export async function processAllReceivablesPayment(
             : `Serviço Realizado: ${apptName} (${appt.client.name})`;
 
         if (!pendingRevenueTx) {
-          const originalDueDate = appt.date_time || paymentDate;
+          const originalDueDate = appt.date_time || auditNow;
+          const effectiveDate = resolveSettlementBaseDate(
+            originalDueDate,
+            paymentDateMode,
+          );
           const result = await createSettledRevenueWithFee({
             prismaClient: tx,
             organizationId: admin.organizationId,
@@ -1411,7 +1458,7 @@ export async function processAllReceivablesPayment(
             appointmentId: appt.id,
             clientId: appt.client_id,
             adminId: admin.id,
-            baseDate: paymentDate,
+            baseDate: effectiveDate,
             dueDate: originalDueDate, // Preserva a data original do agendamento como vencimento
             feeDescription: `Taxa Cartão - Serviço: ${apptName}`,
           });
@@ -1422,7 +1469,7 @@ export async function processAllReceivablesPayment(
 
           if (appt.client_id) {
             const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-            const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+            const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
             const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
             const noteText =
               diffDays > 0
@@ -1434,12 +1481,20 @@ export async function processAllReceivablesPayment(
                 client_id: appt.client_id,
                 organization_id: admin.organizationId,
                 text: noteText,
-                date: paymentDate,
+                date: auditNow,
               },
             });
           }
         } else {
-          const originalDueDate = pendingRevenueTx.due_date || pendingRevenueTx.date || appt.date_time || paymentDate;
+          const originalDueDate =
+            pendingRevenueTx.due_date ||
+            pendingRevenueTx.date ||
+            appt.date_time ||
+            auditNow;
+          const effectiveDate = resolveSettlementBaseDate(
+            originalDueDate,
+            paymentDateMode,
+          );
           const { settlementDate, feeAmount, method } =
             await calculatePaymentSettlementAndFee({
               prismaClient: tx,
@@ -1447,7 +1502,7 @@ export async function processAllReceivablesPayment(
               grossAmount: remainingAmount,
               paymentMethodId: paymentMethodId || null,
               paymentMethodEnum: paymentMethod as PaymentMethod,
-              baseDate: paymentDate,
+              baseDate: effectiveDate,
             });
 
           await tx.transaction.update({
@@ -1455,9 +1510,9 @@ export async function processAllReceivablesPayment(
             data: {
               amount: remainingAmount,
               status: "PAGO",
-              date: paymentDate, // Data do efetivo pagamento no caixa
+              date: effectiveDate, // Mantém competência original por padrão (ou hoje se selecionado)
               due_date: originalDueDate, // Preserva a data de vencimento original
-              settlement_date: settlementDate, // Guarda compensação sem alterar competência
+              settlement_date: settlementDate, // Guarda compensação D+X
               payment_method_id: method?.id || paymentMethodId || null,
               admin_id: admin.id,
             },
@@ -1470,7 +1525,7 @@ export async function processAllReceivablesPayment(
                 type: "DESPESA",
                 description: `Taxa Cartão - Serviço: ${apptName}`,
                 amount: feeAmount,
-                date: paymentDate,
+                date: effectiveDate,
                 settlement_date: settlementDate,
                 status: "PAGO",
                 organization_id: admin.organizationId,
@@ -1486,7 +1541,7 @@ export async function processAllReceivablesPayment(
 
           if (appt.client_id) {
             const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-            const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+            const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
             const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
             const methodLabel = method?.name || paymentMethod;
             const noteText =
@@ -1499,7 +1554,7 @@ export async function processAllReceivablesPayment(
                 client_id: appt.client_id,
                 organization_id: admin.organizationId,
                 text: noteText,
-                date: paymentDate,
+                date: auditNow,
               },
             });
           }
@@ -1519,7 +1574,11 @@ export async function processAllReceivablesPayment(
         });
 
         for (const mTx of fullPendingTxs) {
-          const originalDueDate = mTx.due_date || mTx.date;
+          const originalDueDate = mTx.due_date || mTx.date || auditNow;
+          const effectiveDate = resolveSettlementBaseDate(
+            originalDueDate,
+            paymentDateMode,
+          );
           const { settlementDate, feeAmount, method } =
             await calculatePaymentSettlementAndFee({
               prismaClient: tx,
@@ -1527,14 +1586,14 @@ export async function processAllReceivablesPayment(
               grossAmount: Number(mTx.amount),
               paymentMethodId: paymentMethodId || null,
               paymentMethodEnum: paymentMethod as PaymentMethod,
-              baseDate: paymentDate,
+              baseDate: effectiveDate,
             });
 
           await tx.transaction.update({
             where: { id: mTx.id },
             data: {
               status: "PAGO",
-              date: paymentDate, // Data do efetivo pagamento no caixa
+              date: effectiveDate, // Mantém competência original por padrão (ou hoje se selecionado)
               due_date: originalDueDate, // Preserva a data de vencimento original da parcela/cobrança!
               settlement_date: settlementDate, // Guarda a data de liquidação bancária D+X
               payment_method_id: method?.id || paymentMethodId || null,
@@ -1549,7 +1608,7 @@ export async function processAllReceivablesPayment(
                 type: "DESPESA",
                 description: `Taxa - ${mTx.description}`,
                 amount: feeAmount,
-                date: paymentDate,
+                date: effectiveDate,
                 settlement_date: settlementDate,
                 status: "PAGO",
                 organization_id: admin.organizationId,
@@ -1564,7 +1623,7 @@ export async function processAllReceivablesPayment(
 
           if (mTx.client_id) {
             const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-            const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+            const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
             const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
             const methodLabel = method?.name || paymentMethod;
             const isInstallment = !!mTx.installment;
@@ -1582,7 +1641,7 @@ export async function processAllReceivablesPayment(
                 client_id: mTx.client_id,
                 organization_id: admin.organizationId,
                 text: noteText,
-                date: paymentDate,
+                date: auditNow,
               },
             });
           }
@@ -1590,10 +1649,12 @@ export async function processAllReceivablesPayment(
       }
     });
 
-    // Sincroniza Zibee em background
-    createdOrUpdatedTxIds.forEach((txId) => {
-      triggerZibeeSyncById(txId, admin.organizationId).catch(console.error);
-    });
+    // Sincroniza Zibee em lote via after()
+    if (createdOrUpdatedTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdOrUpdatedTxIds, admin.organizationId).catch(
+        console.error,
+      );
+    }
 
     revalidatePath("/admin/finance/dashboard");
     revalidatePath("/admin/finance/transactions");
@@ -1618,6 +1679,7 @@ export async function processBatchReceivablesPayment(
   items: Array<{ id: string; sourceType: "APPOINTMENT" | "TRANSACTION" }>,
   paymentMethod: string,
   paymentMethodId?: string,
+  paymentDateMode: string = "ORIGINAL",
 ) {
   try {
     const admin = await requireFinancePermission();
@@ -1665,7 +1727,7 @@ export async function processBatchReceivablesPayment(
         : [];
 
     const createdOrUpdatedTxIds: string[] = [];
-    const paymentDate = new Date();
+    const auditNow = new Date();
 
     await prisma.$transaction(async (tx) => {
       // Baixa nos agendamentos selecionados
@@ -1701,7 +1763,11 @@ export async function processBatchReceivablesPayment(
             : `Serviço Realizado: ${apptName} (${appt.client.name})`;
 
         if (!pendingRevenueTx) {
-          const originalDueDate = appt.date_time || paymentDate;
+          const originalDueDate = appt.date_time || auditNow;
+          const effectiveDate = resolveSettlementBaseDate(
+            originalDueDate,
+            paymentDateMode,
+          );
           const result = await createSettledRevenueWithFee({
             prismaClient: tx,
             organizationId: admin.organizationId,
@@ -1712,7 +1778,7 @@ export async function processBatchReceivablesPayment(
             appointmentId: appt.id,
             clientId: appt.client_id,
             adminId: admin.id,
-            baseDate: paymentDate,
+            baseDate: effectiveDate,
             dueDate: originalDueDate,
             feeDescription: `Taxa Cartão - Serviço: ${apptName}`,
           });
@@ -1723,7 +1789,7 @@ export async function processBatchReceivablesPayment(
 
           if (appt.client_id) {
             const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-            const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+            const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
             const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
             const noteText =
               diffDays > 0
@@ -1735,7 +1801,7 @@ export async function processBatchReceivablesPayment(
                 client_id: appt.client_id,
                 organization_id: admin.organizationId,
                 text: noteText,
-                date: paymentDate,
+                date: auditNow,
               },
             });
           }
@@ -1744,7 +1810,11 @@ export async function processBatchReceivablesPayment(
             pendingRevenueTx.due_date ||
             pendingRevenueTx.date ||
             appt.date_time ||
-            paymentDate;
+            auditNow;
+          const effectiveDate = resolveSettlementBaseDate(
+            originalDueDate,
+            paymentDateMode,
+          );
 
           const { settlementDate, feeAmount, method } =
             await calculatePaymentSettlementAndFee({
@@ -1753,7 +1823,7 @@ export async function processBatchReceivablesPayment(
               grossAmount: remainingAmount,
               paymentMethodId: paymentMethodId || null,
               paymentMethodEnum: paymentMethod as PaymentMethod,
-              baseDate: paymentDate,
+              baseDate: effectiveDate,
             });
 
           await tx.transaction.update({
@@ -1761,7 +1831,7 @@ export async function processBatchReceivablesPayment(
             data: {
               amount: remainingAmount,
               status: "PAGO",
-              date: paymentDate,
+              date: effectiveDate,
               due_date: originalDueDate,
               settlement_date: settlementDate,
               payment_method_id: method?.id || paymentMethodId || null,
@@ -1776,7 +1846,7 @@ export async function processBatchReceivablesPayment(
                 type: "DESPESA",
                 description: `Taxa Cartão - Serviço: ${apptName}`,
                 amount: feeAmount,
-                date: paymentDate,
+                date: effectiveDate,
                 settlement_date: settlementDate,
                 status: "PAGO",
                 organization_id: admin.organizationId,
@@ -1792,7 +1862,7 @@ export async function processBatchReceivablesPayment(
 
           if (appt.client_id) {
             const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-            const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+            const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
             const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
             const methodLabel = method?.name || paymentMethod;
             const noteText =
@@ -1805,7 +1875,7 @@ export async function processBatchReceivablesPayment(
                 client_id: appt.client_id,
                 organization_id: admin.organizationId,
                 text: noteText,
-                date: paymentDate,
+                date: auditNow,
               },
             });
           }
@@ -1814,7 +1884,11 @@ export async function processBatchReceivablesPayment(
 
       // Baixa nas transações selecionadas
       for (const mTx of pendingTransactions) {
-        const originalDueDate = mTx.due_date || mTx.date;
+        const originalDueDate = mTx.due_date || mTx.date || auditNow;
+        const effectiveDate = resolveSettlementBaseDate(
+          originalDueDate,
+          paymentDateMode,
+        );
         const { settlementDate, feeAmount, method } =
           await calculatePaymentSettlementAndFee({
             prismaClient: tx,
@@ -1822,14 +1896,14 @@ export async function processBatchReceivablesPayment(
             grossAmount: Number(mTx.amount),
             paymentMethodId: paymentMethodId || null,
             paymentMethodEnum: paymentMethod as PaymentMethod,
-            baseDate: paymentDate,
+            baseDate: effectiveDate,
           });
 
         await tx.transaction.update({
           where: { id: mTx.id },
           data: {
             status: "PAGO",
-            date: paymentDate,
+            date: effectiveDate,
             due_date: originalDueDate,
             settlement_date: settlementDate,
             payment_method_id: method?.id || paymentMethodId || null,
@@ -1844,7 +1918,7 @@ export async function processBatchReceivablesPayment(
               type: "DESPESA",
               description: `Taxa - ${mTx.description}`,
               amount: feeAmount,
-              date: paymentDate,
+              date: effectiveDate,
               settlement_date: settlementDate,
               status: "PAGO",
               organization_id: admin.organizationId,
@@ -1859,7 +1933,7 @@ export async function processBatchReceivablesPayment(
 
         if (mTx.client_id) {
           const dueTime = new Date(originalDueDate).setHours(0, 0, 0, 0);
-          const payTime = new Date(paymentDate).setHours(0, 0, 0, 0);
+          const payTime = new Date(auditNow).setHours(0, 0, 0, 0);
           const diffDays = Math.floor((payTime - dueTime) / (1000 * 60 * 60 * 24));
           const methodLabel = method?.name || paymentMethod;
           const isInstallment = !!mTx.installment;
@@ -1877,17 +1951,19 @@ export async function processBatchReceivablesPayment(
               client_id: mTx.client_id,
               organization_id: admin.organizationId,
               text: noteText,
-              date: paymentDate,
+              date: auditNow,
             },
           });
         }
       }
     });
 
-    // Sincroniza Zibee em background
-    createdOrUpdatedTxIds.forEach((txId) => {
-      triggerZibeeSyncById(txId, admin.organizationId).catch(console.error);
-    });
+    // Sincroniza Zibee em lote via after()
+    if (createdOrUpdatedTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdOrUpdatedTxIds, admin.organizationId).catch(
+        console.error,
+      );
+    }
 
     revalidatePath("/admin/finance/dashboard");
     revalidatePath("/admin/finance/transactions");

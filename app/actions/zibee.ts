@@ -26,7 +26,10 @@ export async function getZibeeIntegrationStatusAction() {
     }
 
     const orgTotalCount = await prisma.transaction.count({
-      where: { organization_id: admin.organizationId },
+      where: {
+        organization_id: admin.organizationId,
+        status: { not: "CANCELADO" },
+      },
     });
 
     // Consultar quantos lançamentos sincronizados existem no Supabase do Zibee

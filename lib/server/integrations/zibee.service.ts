@@ -1,6 +1,8 @@
 // lib/server/integrations/zibee.service.ts
+import { after } from "next/server";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
+import { getBrasiliaDateParts } from "@/lib/date-utils";
 
 // Configurações do Zibee (Supabase)
 const ZIBEE_SUPABASE_URL =
@@ -34,6 +36,7 @@ export interface ZibeeTransactionInput {
   amount: number | string;
   type: "RECEITA" | "DESPESA";
   date: string | Date;
+  dueDate?: string | Date | null;
   status: "PAGO" | "PENDENTE" | "ATRASADO" | "CANCELADO" | string;
   paymentMethod?: string | null;
   clientName?: string | null;
@@ -91,10 +94,13 @@ function deriveCategory(tx: ZibeeTransactionInput): string {
  * Converte a transação do Totten para o payload do Zibee (tabela lancamentos)
  */
 function formatZibeePayload(tx: ZibeeTransactionInput) {
-  const dateObj = typeof tx.date === "string" ? new Date(tx.date) : tx.date;
-  const dataFormatada = !isNaN(dateObj.getTime())
-    ? dateObj.toISOString().split("T")[0]
-    : new Date().toISOString().split("T")[0];
+  const rawDate =
+    tx.status === "PENDENTE" && tx.dueDate ? tx.dueDate : tx.date;
+  const parsed = typeof rawDate === "string" ? new Date(rawDate) : rawDate;
+  const validDate =
+    parsed instanceof Date && !isNaN(parsed.getTime()) ? parsed : new Date();
+  const br = getBrasiliaDateParts(validDate);
+  const dataFormatada = `${br.year}-${String(br.month).padStart(2, "0")}-${String(br.day).padStart(2, "0")}`;
 
   const observacoesParts = ["[Totten]"];
   if (tx.clientName) {
@@ -151,9 +157,26 @@ export async function syncTransactionToZibee(tx: ZibeeTransactionInput) {
 }
 
 /**
- * Remove uma transação do Zibee caso tenha sido excluída no Totten
+ * Executa a tarefa de sincronização usando next/server `after()` para sobreviver ao término da Server Action em ambiente serverless,
+ * com fallback direto quando executado fora de um request scope (ex: scripts).
  */
-export async function deleteTransactionFromZibee(
+async function scheduleZibeeBackgroundWork(task: () => Promise<unknown>) {
+  try {
+    after(async () => {
+      try {
+        await task();
+      } catch (err) {
+        console.error("[Zibee Sync Background Error]", err);
+      }
+    });
+  } catch {
+    await task().catch((err) => {
+      console.error("[Zibee Sync Fallback Error]", err);
+    });
+  }
+}
+
+async function deleteTransactionFromZibeeNow(
   tottenTxId: string,
   organizationId: string,
 ) {
@@ -179,6 +202,23 @@ export async function deleteTransactionFromZibee(
     console.error("[Zibee Sync] Exceção ao deletar no Zibee:", err);
     return { success: false, error: err?.message };
   }
+}
+
+/**
+ * Remove uma transação do Zibee caso tenha sido excluída no Totten
+ */
+export async function deleteTransactionFromZibee(
+  tottenTxId: string,
+  organizationId: string,
+) {
+  if (organizationId !== ZIBEE_ENABLED_ORG_ID) {
+    return { skipped: true };
+  }
+
+  await scheduleZibeeBackgroundWork(() =>
+    deleteTransactionFromZibeeNow(tottenTxId, organizationId),
+  );
+  return { scheduled: true };
 }
 
 /**
@@ -247,6 +287,7 @@ export async function syncAllHistoricTransactionsToZibee(organizationId: string)
     amount: Number(t.amount),
     type: t.type,
     date: t.date,
+    dueDate: t.due_date,
     status: t.status,
     paymentMethod: t.payment_method?.type || t.payment_method?.name || null,
     clientName: t.client?.name || null,
@@ -262,6 +303,81 @@ export async function syncAllHistoricTransactionsToZibee(organizationId: string)
   };
 }
 
+async function syncTransactionsByIdsNow(
+  transactionIds: string[],
+  organizationId?: string,
+) {
+  if (organizationId && organizationId !== ZIBEE_ENABLED_ORG_ID) {
+    return;
+  }
+
+  const uniqueIds = Array.from(new Set(transactionIds.filter(Boolean)));
+  if (uniqueIds.length === 0) return;
+
+  try {
+    const txs = await prisma.transaction.findMany({
+      where: {
+        id: { in: uniqueIds },
+        organization_id: ZIBEE_ENABLED_ORG_ID,
+      },
+      include: {
+        client: { select: { name: true } },
+        payment_method: { select: { type: true, name: true } },
+      },
+    });
+
+    if (txs.length === 0) return;
+
+    const toDelete = txs.filter((t) => t.status === "CANCELADO");
+    const toUpsert = txs.filter((t) => t.status !== "CANCELADO");
+
+    for (const del of toDelete) {
+      await deleteTransactionFromZibeeNow(del.id, del.organization_id);
+    }
+
+    if (toUpsert.length > 0) {
+      const inputs: ZibeeTransactionInput[] = toUpsert.map((tx) => ({
+        id: tx.id,
+        organizationId: tx.organization_id,
+        description: tx.description,
+        amount: Number(tx.amount),
+        type: tx.type,
+        date: tx.date,
+        dueDate: tx.due_date,
+        status: tx.status,
+        paymentMethod: tx.payment_method?.type || tx.payment_method?.name || null,
+        clientName: tx.client?.name || null,
+        packageId: tx.package_id,
+        stockItemId: tx.stock_item_id,
+      }));
+      await syncTransactionsBatchToZibee(inputs);
+    }
+  } catch (err) {
+    console.error("[Zibee Sync Batch Trigger Error]", err);
+  }
+}
+
+/**
+ * Disparo automático não-bloqueante em lote por IDs de transação usando `after()`.
+ * Possui Tenant Gating antecipado: aborta imediatamente sem consultar o banco caso a clínica não seja a autorizada.
+ */
+export async function triggerZibeeSyncByIds(
+  transactionIds: string[],
+  organizationId?: string,
+) {
+  if (
+    (organizationId && organizationId !== ZIBEE_ENABLED_ORG_ID) ||
+    !transactionIds ||
+    transactionIds.length === 0
+  ) {
+    return;
+  }
+
+  await scheduleZibeeBackgroundWork(() =>
+    syncTransactionsByIdsNow(transactionIds, organizationId),
+  );
+}
+
 /**
  * Disparo automático não-bloqueante por ID da transação
  * Possui Tenant Gating antecipado: se organizationId for fornecido e não for o da clínica autorizada,
@@ -271,41 +387,10 @@ export async function triggerZibeeSyncById(
   transactionId: string,
   organizationId?: string,
 ) {
-  if (organizationId && organizationId !== ZIBEE_ENABLED_ORG_ID) {
+  if (!transactionId || (organizationId && organizationId !== ZIBEE_ENABLED_ORG_ID)) {
     return;
   }
 
-  try {
-    const tx = await prisma.transaction.findUnique({
-      where: { id: transactionId },
-      include: {
-        client: { select: { name: true } },
-        payment_method: { select: { type: true, name: true } },
-      },
-    });
-
-    if (!tx || tx.organization_id !== ZIBEE_ENABLED_ORG_ID) return;
-
-    if (tx.status === "CANCELADO") {
-      await deleteTransactionFromZibee(tx.id, tx.organization_id);
-      return;
-    }
-
-    await syncTransactionToZibee({
-      id: tx.id,
-      organizationId: tx.organization_id,
-      description: tx.description,
-      amount: Number(tx.amount),
-      type: tx.type,
-      date: tx.date,
-      status: tx.status,
-      paymentMethod: tx.payment_method?.type || tx.payment_method?.name || null,
-      clientName: tx.client?.name || null,
-      packageId: tx.package_id,
-      stockItemId: tx.stock_item_id,
-    });
-  } catch (err) {
-    console.error("[Zibee Sync Trigger Error]", err);
-  }
+  await triggerZibeeSyncByIds([transactionId], organizationId);
 }
 

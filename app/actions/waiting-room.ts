@@ -4,7 +4,7 @@ import { prisma as db } from "@/lib/prisma";
 import { requireAuth } from "@/lib/auth";
 import { createAppointment, updateAppointment } from "./appointments";
 import { PackageService } from "@/lib/server/services/packages/package.service";
-import { triggerZibeeSyncById } from "@/lib/server/integrations/zibee.service";
+import { triggerZibeeSyncByIds } from "@/lib/server/integrations/zibee.service";
 import { revalidatePath } from "next/cache";
 
 export async function getWaitingRoomData() {
@@ -62,11 +62,46 @@ export async function completeCheckIn(checkInId: string) {
     });
 
     if (ci?.appointment_id && ci.appointment && ci.appointment.status !== "REALIZADO") {
+      let resolvedPaymentMethod = ci.appointment.payment_method;
+      let resolvedPaymentMethodId: string | null = null;
+      let resolvedHasCharge = false;
+
+      if (!ci.appointment.package_id && !resolvedPaymentMethod) {
+        const orgSettings = await db.settings.findUnique({
+          where: { organization_id: organizationId },
+          select: {
+            auto_settle_on_checkin: true,
+            default_payment_method_id: true,
+          },
+        });
+        const autoSettle = orgSettings?.auto_settle_on_checkin ?? true;
+
+        if (autoSettle) {
+          let defaultMethod = null;
+          if (orgSettings?.default_payment_method_id) {
+            defaultMethod = await db.organizationPaymentMethod.findFirst({
+              where: {
+                id: orgSettings.default_payment_method_id,
+                organization_id: organizationId,
+                isActive: true,
+              },
+              select: { id: true, type: true },
+            });
+          }
+          resolvedPaymentMethod = defaultMethod?.type || ("OUTRO" as any);
+          resolvedPaymentMethodId = defaultMethod?.id || null;
+          resolvedHasCharge = false;
+        } else {
+          resolvedHasCharge = true;
+        }
+      }
+
       return await updateAppointment(ci.appointment_id, {
         status: "realizado",
-        paymentMethod: ci.appointment.payment_method,
+        paymentMethod: resolvedPaymentMethod,
+        paymentMethodId: resolvedPaymentMethodId,
         observations: ci.appointment.observations || "",
-        hasCharge: false,
+        hasCharge: resolvedHasCharge,
       });
     }
 
@@ -104,7 +139,40 @@ export async function createManualCheckIn(data: {
     const admin = await requireAuth();
     const organizationId = admin.organizationId;
 
-    // 1. Criar agendamento instantâneo com data atual
+    // 1. Buscar configurações da organização ANTES de criar agendamento para unificar auto_settle_on_checkin
+    const orgSettings = await db.settings.findUnique({
+      where: { organization_id: organizationId },
+      select: {
+        auto_complete_on_checkin: true,
+        auto_settle_on_checkin: true,
+        default_payment_method_id: true,
+      },
+    });
+    const autoComplete = orgSettings?.auto_complete_on_checkin ?? true;
+    const autoSettle = orgSettings?.auto_settle_on_checkin ?? true;
+
+    let effectiveIsPaid = Boolean(data.isPaid);
+    let effectivePaymentMethod = data.paymentMethod || null;
+    let effectivePaymentMethodId = data.paymentMethodId || null;
+
+    if (!data.packageId && !effectiveIsPaid && autoComplete && autoSettle) {
+      let defaultMethod = null;
+      if (orgSettings?.default_payment_method_id) {
+        defaultMethod = await db.organizationPaymentMethod.findFirst({
+          where: {
+            id: orgSettings.default_payment_method_id,
+            organization_id: organizationId,
+            isActive: true,
+          },
+          select: { id: true, type: true },
+        });
+      }
+      effectiveIsPaid = true;
+      effectivePaymentMethod = defaultMethod?.type || "OUTRO";
+      effectivePaymentMethodId = defaultMethod?.id || null;
+    }
+
+    // 2. Criar agendamento instantâneo com data atual
     const now = new Date();
     
     const year = now.getFullYear();
@@ -120,9 +188,9 @@ export async function createManualCheckIn(data: {
       dateTime: dateTimeString,
       professionalId: data.professionalId,
       packageId: data.packageId,
-      isPaid: data.isPaid,
-      paymentMethod: data.paymentMethod,
-      paymentMethodId: data.paymentMethodId,
+      isPaid: effectiveIsPaid,
+      paymentMethod: effectivePaymentMethod,
+      paymentMethodId: effectivePaymentMethodId,
     });
 
     if (!apptResult.success) {
@@ -135,15 +203,6 @@ export async function createManualCheckIn(data: {
 
     const newAppointment = apptResult.appointments[0];
     const newAppointmentId = newAppointment.id;
-
-    // 2. Buscar configurações da organização para saber se completa automaticamente
-    const orgSettings = await db.settings.findUnique({
-      where: { organization_id: organizationId },
-      select: {
-        auto_complete_on_checkin: true,
-      },
-    });
-    const autoComplete = orgSettings?.auto_complete_on_checkin ?? true;
 
     // 3. Buscar serviço com insumos para estoque
     const service = await db.service.findUnique({
@@ -164,8 +223,8 @@ export async function createManualCheckIn(data: {
         where: { id: newAppointmentId },
         data: {
           status: targetStatus,
-          payment_method: data.paymentMethod ? (data.paymentMethod as any) : null,
-          has_charge: !data.packageId && !data.isPaid,
+          payment_method: effectivePaymentMethod ? (effectivePaymentMethod as any) : null,
+          has_charge: !data.packageId && !effectiveIsPaid,
           package_deducted: autoComplete && Boolean(data.packageId),
           stock_deducted: autoComplete && Boolean(service && (service.track_stock || (service.material_cost && Number(service.material_cost) > 0))),
         },
@@ -350,8 +409,8 @@ export async function createManualCheckIn(data: {
       return ci;
     });
 
-    for (const txId of createdTxIds) {
-      triggerZibeeSyncById(txId, admin.organizationId).catch(console.error);
+    if (createdTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdTxIds, admin.organizationId).catch(console.error);
     }
 
     revalidatePath("/admin/agenda");

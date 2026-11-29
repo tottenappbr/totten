@@ -31,6 +31,8 @@ import {
 } from "@/components/ui/pagination";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { getBrasiliaDateParts } from "@/lib/date-utils";
 import {
   LoaderDots,
   Dollar,
@@ -97,7 +99,29 @@ export default function ReceivablesPage() {
     any | "ALL" | "SELECTED_BATCH" | null
   >(null);
   const [paymentMethodId, setPaymentMethodId] = useState<string>("");
+  const [paymentDateMode, setPaymentDateMode] = useState<
+    "ORIGINAL" | "TODAY" | "CUSTOM"
+  >("ORIGINAL");
+  const [customPaymentDate, setCustomPaymentDate] = useState<string>("");
   const [isProcessing, setIsProcessing] = useState(false);
+
+  const openPaymentModal = (target: any | "ALL" | "SELECTED_BATCH") => {
+    setSelectedItem(target);
+    setPaymentDateMode("ORIGINAL");
+    if (target && target !== "ALL" && target !== "SELECTED_BATCH") {
+      const refDate = target.dueDate || target.date;
+      if (refDate) {
+        const br = getBrasiliaDateParts(refDate);
+        setCustomPaymentDate(
+          `${br.year}-${String(br.month).padStart(2, "0")}-${String(br.day).padStart(2, "0")}`,
+        );
+      } else {
+        setCustomPaymentDate("");
+      }
+    } else {
+      setCustomPaymentDate("");
+    }
+  };
 
   const selectedTotalAmount = receivables
     .filter((r) => selectedIds.has(r.id))
@@ -125,10 +149,10 @@ export default function ReceivablesPage() {
     toast.info(`${clientItems.length} lançamentos de ${clientName} selecionados.`);
   };
 
-  // Baixa Rápida em 1 único clique (assume método padrão da clínica e data de hoje)
+  // Baixa Rápida em 1 único clique (assume método padrão da clínica e preserva a data original do item)
   const handleQuickSinglePayment = async (item: any) => {
     if (!defaultPaymentMethod) {
-      setSelectedItem(item);
+      openPaymentModal(item);
       return;
     }
 
@@ -139,6 +163,7 @@ export default function ReceivablesPage() {
         item.sourceType,
         defaultPaymentMethod.type,
         defaultPaymentMethod.id,
+        "ORIGINAL",
       );
 
       if (res.success) {
@@ -162,11 +187,11 @@ export default function ReceivablesPage() {
     }
   };
 
-  // Baixa Rápida em lote para os selecionados (1 clique)
+  // Baixa Rápida em lote para os selecionados (1 clique, preservando a data original de cada item)
   const handleQuickBatchPayment = async () => {
     if (selectedIds.size === 0) return;
     if (!defaultPaymentMethod) {
-      setSelectedItem("SELECTED_BATCH");
+      openPaymentModal("SELECTED_BATCH");
       return;
     }
 
@@ -177,6 +202,7 @@ export default function ReceivablesPage() {
         selectedItems.map((r) => ({ id: r.id, sourceType: r.sourceType })),
         defaultPaymentMethod.type,
         defaultPaymentMethod.id,
+        "ORIGINAL",
       );
 
       if (res.success) {
@@ -203,6 +229,16 @@ export default function ReceivablesPage() {
       return;
     }
 
+    if (paymentDateMode === "CUSTOM" && !customPaymentDate) {
+      toast.error("Por favor, informe a data do lançamento.");
+      return;
+    }
+
+    const resolvedDateMode =
+      paymentDateMode === "CUSTOM" && customPaymentDate
+        ? customPaymentDate
+        : paymentDateMode;
+
     const selectedMethod = paymentMethods.find(
       (pm) => pm.id === paymentMethodId,
     );
@@ -215,6 +251,7 @@ export default function ReceivablesPage() {
         const res = await processAllReceivablesPayment(
           selectedMethod.type,
           selectedMethod.id,
+          resolvedDateMode,
         );
 
         if (res.success) {
@@ -236,6 +273,7 @@ export default function ReceivablesPage() {
           selectedItems.map((r) => ({ id: r.id, sourceType: r.sourceType })),
           selectedMethod.type,
           selectedMethod.id,
+          resolvedDateMode,
         );
 
         if (res.success) {
@@ -256,6 +294,7 @@ export default function ReceivablesPage() {
           selectedItem.sourceType,
           selectedMethod.type,
           selectedMethod.id,
+          resolvedDateMode,
         );
 
         if (res.success) {
@@ -282,6 +321,8 @@ export default function ReceivablesPage() {
   const handleCloseModal = () => {
     setSelectedItem(null);
     setPaymentMethodId("");
+    setPaymentDateMode("ORIGINAL");
+    setCustomPaymentDate("");
   };
 
   const formatCurrency = (value: number) => {
@@ -392,7 +433,7 @@ export default function ReceivablesPage() {
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setSelectedItem("SELECTED_BATCH")}
+                onClick={() => openPaymentModal("SELECTED_BATCH")}
                 disabled={isProcessing}
                 className="flex-1 sm:flex-initial bg-emerald-700/60 hover:bg-emerald-700 text-white border-white/30 font-bold rounded-xl h-10 px-4 transition-all cursor-pointer"
               >
@@ -435,7 +476,7 @@ export default function ReceivablesPage() {
 
             {/* BOTÃO MASTER: DAR BAIXA EM TODOS (CONCEBE TODAS AS PÁGINAS) */}
             <Button
-              onClick={() => setSelectedItem("ALL")}
+              onClick={() => openPaymentModal("ALL")}
               className="w-full sm:w-auto font-bold bg-emerald-600 hover:bg-emerald-700 text-white shadow-lg shadow-emerald-600/20 rounded-2xl h-12 px-6 transition-all gap-2 relative z-10 active:scale-95"
             >
               <CheckCircle className="h-5 w-5" />
@@ -621,7 +662,7 @@ export default function ReceivablesPage() {
                         Rápida
                       </Button>
                       <Button
-                        onClick={() => setSelectedItem(item)}
+                        onClick={() => openPaymentModal(item)}
                         disabled={isProcessing}
                         variant="outline"
                         size="sm"
@@ -912,6 +953,59 @@ export default function ReceivablesPage() {
                     ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="space-y-2">
+              <label className="text-[10px] font-black uppercase tracking-widest text-muted-foreground ml-1">
+                Data do Lançamento Financeiro
+              </label>
+              <Select
+                value={paymentDateMode}
+                onValueChange={(val) =>
+                  setPaymentDateMode(val as "ORIGINAL" | "TODAY" | "CUSTOM")
+                }
+                disabled={isProcessing}
+              >
+                <SelectTrigger className="h-12 bg-muted/20 border-border/40 hover:bg-muted/30 font-bold focus:ring-primary/30 transition-all shadow-inner">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent className="border-border/50 shadow-xl rounded-2xl">
+                  <SelectItem value="ORIGINAL" className="rounded-full py-2.5 font-bold">
+                    Manter data original (Recomendado)
+                  </SelectItem>
+                  <SelectItem value="TODAY" className="rounded-full py-2.5 font-bold">
+                    Usar data de hoje
+                  </SelectItem>
+                  {selectedItem &&
+                    selectedItem !== "ALL" &&
+                    selectedItem !== "SELECTED_BATCH" && (
+                      <SelectItem value="CUSTOM" className="rounded-full py-2.5 font-bold">
+                        Escolher outra data
+                      </SelectItem>
+                    )}
+                </SelectContent>
+              </Select>
+
+              {paymentDateMode === "CUSTOM" &&
+                selectedItem &&
+                selectedItem !== "ALL" &&
+                selectedItem !== "SELECTED_BATCH" && (
+                  <Input
+                    type="date"
+                    value={customPaymentDate}
+                    onChange={(e) => setCustomPaymentDate(e.target.value)}
+                    disabled={isProcessing}
+                    className="h-11 bg-muted/20 border-border/40 font-semibold rounded-xl"
+                  />
+                )}
+
+              <p className="text-[11px] text-muted-foreground leading-relaxed ml-1">
+                {paymentDateMode === "ORIGINAL"
+                  ? "Preserva cada lançamento no seu mês de competência original (e no mês correto do extrato)."
+                  : paymentDateMode === "TODAY"
+                    ? "Registra o lançamento financeiro com a data de hoje."
+                    : "O lançamento será registrado na data informada acima."}
+              </p>
             </div>
           </div>
 

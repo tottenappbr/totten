@@ -10,7 +10,7 @@ import { revalidatePath } from "next/cache";
 import { generateRecurrentDates } from "@/lib/date-utils";
 import { randomUUID } from "crypto";
 import {
-  triggerZibeeSyncById,
+  triggerZibeeSyncByIds,
   deleteTransactionFromZibee,
 } from "@/lib/server/integrations/zibee.service";
 import {
@@ -302,8 +302,8 @@ export async function createAppointment(
       return created;
     });
 
-    for (const txId of createdTxIds) {
-      triggerZibeeSyncById(txId, admin.organizationId).catch(console.error);
+    if (createdTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdTxIds, admin.organizationId).catch(console.error);
     }
 
     revalidatePath("/admin/agenda");
@@ -524,6 +524,40 @@ export async function updateAppointment(
     const isMarkingAsDone =
       finalStatus === AppointmentStatus.REALIZADO &&
       currentAppt.status !== AppointmentStatus.REALIZADO;
+
+    if (
+      isMarkingAsDone &&
+      !currentAppt.package_id &&
+      finalPaymentMethod === null &&
+      data.hasCharge !== true
+    ) {
+      const orgSettings = await prisma.settings.findUnique({
+        where: { organization_id: admin.organizationId },
+        select: {
+          auto_settle_on_checkin: true,
+          default_payment_method_id: true,
+        },
+      });
+      const autoSettle = orgSettings?.auto_settle_on_checkin ?? true;
+
+      if (autoSettle) {
+        let defaultMethod = null;
+        if (orgSettings?.default_payment_method_id) {
+          defaultMethod = await prisma.organizationPaymentMethod.findFirst({
+            where: {
+              id: orgSettings.default_payment_method_id,
+              organization_id: admin.organizationId,
+              isActive: true,
+            },
+            select: { id: true, type: true },
+          });
+        }
+        finalPaymentMethod =
+          (defaultMethod?.type as PaymentMethod) || PaymentMethod.OUTRO;
+        finalPaymentMethodId = defaultMethod?.id || null;
+        finalHasCharge = false;
+      }
+    }
 
     const isUnmarkingAsDone =
       currentAppt.status === AppointmentStatus.REALIZADO &&
@@ -925,15 +959,15 @@ export async function updateAppointment(
                   Number(usedQty) * Number(stockData.unit_cost);
 
                 if (costOfUsedQty > 0) {
-                  const now = new Date();
+                  const eventDate = currentAppt.date_time || new Date();
                   const expTx = await tx.transaction.create({
                     data: {
                       type: "DESPESA",
                       description: `Custo de Insumo: ${stockData.name}`,
                       amount: costOfUsedQty,
-                      date: now,
-                      due_date: now,
-                      settlement_date: now,
+                      date: eventDate,
+                      due_date: eventDate,
+                      settlement_date: eventDate,
                       status: "PAGO",
                       organization_id: admin.organizationId,
                       appointment_id: currentAppt.id,
@@ -948,15 +982,15 @@ export async function updateAppointment(
             service.material_cost &&
             Number(service.material_cost) > 0
           ) {
-            const now = new Date();
+            const eventDate = currentAppt.date_time || new Date();
             const expTx = await tx.transaction.create({
               data: {
                 type: "DESPESA",
                 description: `Custo de Material: ${service.name}`,
                 amount: service.material_cost,
-                date: now,
-                due_date: now,
-                settlement_date: now,
+                date: eventDate,
+                due_date: eventDate,
+                settlement_date: eventDate,
                 status: "PAGO",
                 organization_id: admin.organizationId,
                 appointment_id: currentAppt.id,
@@ -1306,8 +1340,8 @@ export async function updateAppointment(
       }
     });
 
-    for (const txId of createdTxIds) {
-      triggerZibeeSyncById(txId, admin.organizationId).catch(console.error);
+    if (createdTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdTxIds, admin.organizationId).catch(console.error);
     }
 
     for (const txId of deletedTxIds) {

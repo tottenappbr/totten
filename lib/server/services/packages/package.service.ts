@@ -1,7 +1,7 @@
 // lib/server/services/packages/package.service.ts (Schema atualizado com due_date)
 import { getTenantPrisma } from "@/lib/prisma";
 import { PaymentMethod } from "@prisma/client";
-import { triggerZibeeSyncById, deleteTransactionFromZibee } from "@/lib/server/integrations/zibee.service";
+import { triggerZibeeSyncByIds, deleteTransactionFromZibee } from "@/lib/server/integrations/zibee.service";
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
 import { addBrasiliaMonths } from "@/lib/date-utils";
 
@@ -465,8 +465,8 @@ export class PackageService {
       return novoPacote;
     });
 
-    for (const txId of createdTxIds) {
-      triggerZibeeSyncById(txId).catch(console.error);
+    if (createdTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdTxIds, organizationId).catch(console.error);
     }
 
     return result;
