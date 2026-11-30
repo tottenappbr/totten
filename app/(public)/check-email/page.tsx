@@ -8,8 +8,16 @@ import {
   CardHeader,
   CardTitle,
 } from "@/components/ui/card";
+import { ResendVerificationButton } from "./_components/resend-verification-button";
 
-export default function CheckEmailPage() {
+export default async function CheckEmailPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ email?: string }>;
+}) {
+  const { email } = await searchParams;
+  const cleanEmail = typeof email === "string" ? email.trim() : "";
+
   return (
     <div className="flex min-h-svh items-center justify-center bg-background p-4">
       <Card className="w-full max-w-md border-border shadow-lg">
@@ -19,7 +27,14 @@ export default function CheckEmailPage() {
           </div>
           <CardTitle className="text-2xl">Verifique seu e-mail</CardTitle>
           <CardDescription className="text-base">
-            Enviamos um link de confirmação para o e-mail cadastrado.
+            {cleanEmail ? (
+              <>
+                Enviamos um link de confirmação para{" "}
+                <strong className="text-foreground">{cleanEmail}</strong>.
+              </>
+            ) : (
+              "Enviamos um link de confirmação para o e-mail cadastrado."
+            )}
           </CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
@@ -35,8 +50,10 @@ export default function CheckEmailPage() {
             </p>
           </div>
 
+          {cleanEmail && <ResendVerificationButton email={cleanEmail} />}
+
           <Button asChild className="w-full" variant="outline">
-            <Link href="/login">Voltar para o Login</Link>
+            <Link href="/login">Ir para o Login</Link>
           </Button>
         </CardContent>
       </Card>

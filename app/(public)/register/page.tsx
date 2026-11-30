@@ -1,18 +1,34 @@
 "use client";
 
-import { useState, useActionState, useCallback, useRef, useMemo } from "react";
+import {
+  useState,
+  useActionState,
+  useCallback,
+  useRef,
+  useMemo,
+  useEffect,
+} from "react";
+import { useRouter } from "next/navigation";
 import { registerAdmin, ActionState } from "@/app/actions/auth";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import Link from "next/link";
-import { Repeat, Check, X, Search, LoaderDots, InfoCircle } from "@boxicons/react";
+import {
+  Repeat,
+  Check,
+  X,
+  Search,
+  LoaderDots,
+  InfoCircle,
+  CheckCircle,
+} from "@boxicons/react";
 import { Progress } from "@/components/ui/progress";
 import { BackButton } from "@/components/ui/back-button";
 import { toast } from "sonner";
 import { toTitleCase, formatPhone, formatCep, formatDocument } from "@/lib/utils";
 
-const initialState: ActionState = { error: "" };
+const initialState: ActionState = { error: "", success: false };
 
 interface BrasilApiCnpjResponse {
   razao_social: string;
@@ -43,10 +59,13 @@ function RequiredAsterisk() {
 }
 
 export default function RegisterPage() {
+  const router = useRouter();
   const [state, formAction, isPending] = useActionState(
     registerAdmin,
     initialState,
   );
+  const [isRedirecting, setIsRedirecting] = useState(false);
+  const hasRedirectedRef = useRef(false);
 
   // Estados dos Campos
   const [companyName, setCompanyName] = useState("");
@@ -360,8 +379,27 @@ export default function RegisterPage() {
 
   const isFormValid = pendingRequirements.length === 0;
 
+  const checkEmailUrl = state?.email
+    ? `/check-email?email=${encodeURIComponent(state.email)}`
+    : "/check-email";
+
+  useEffect(() => {
+    if (state?.success && !hasRedirectedRef.current) {
+      hasRedirectedRef.current = true;
+      setIsRedirecting(true);
+      toast.success(
+        "Cadastro realizado! Verifique seu e-mail para ativar sua conta.",
+      );
+      router.replace(checkEmailUrl);
+    }
+  }, [state?.success, checkEmailUrl, router]);
+
   // Validação ao enviar
   const preSubmitCheck = (e: React.FormEvent<HTMLFormElement>) => {
+    if (isPending || isRedirecting || state?.success) {
+      e.preventDefault();
+      return;
+    }
     if (!isFormValid) {
       e.preventDefault();
       setAttemptedSubmit(true);
@@ -370,6 +408,44 @@ export default function RegisterPage() {
     }
     setValidationError("");
   };
+
+  if (state?.success || isRedirecting) {
+    return (
+      <div className="relative flex min-h-svh flex-col items-center justify-center bg-background px-4 py-12 sm:px-6">
+        <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-lg space-y-5">
+          <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-green-500/10">
+            <CheckCircle className="h-8 w-8 text-green-500" />
+          </div>
+          <div className="space-y-2">
+            <h1 className="text-2xl font-semibold text-foreground">
+              Cadastro realizado!
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Enviamos um link de confirmação para{" "}
+              {state?.email ? (
+                <strong className="text-foreground">{state.email}</strong>
+              ) : (
+                "o seu e-mail"
+              )}
+              . Redirecionando...
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2 text-xs text-muted-foreground">
+            <LoaderDots className="h-4 w-4 animate-spin text-primary" />
+            <span>Abrindo página de confirmação...</span>
+          </div>
+          <div className="flex flex-col gap-2 pt-2">
+            <Button asChild className="w-full">
+              <Link href={checkEmailUrl}>Continuar para verificação</Link>
+            </Button>
+            <Button asChild variant="outline" className="w-full">
+              <Link href="/login">Ir para o Login</Link>
+            </Button>
+          </div>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="relative flex min-h-svh flex-col items-center justify-center bg-background px-4 py-12 sm:px-6">
@@ -803,9 +879,9 @@ export default function RegisterPage() {
           </div>
 
           {/* Erros Gerais / Alertas */}
-          {(state.error || validationError) && (
+          {(state?.error || validationError) && (
             <div className="p-4 rounded-2xl bg-destructive/10 text-destructive text-sm font-medium text-center border border-destructive/20 animate-in fade-in duration-200">
-              {validationError || state.error}
+              {validationError || state?.error}
             </div>
           )}
 
@@ -839,7 +915,7 @@ export default function RegisterPage() {
                 ? "hover:scale-[1.01] bg-primary text-primary-foreground cursor-pointer"
                 : "opacity-80"
                 }`}
-              disabled={isPending}
+              disabled={isPending || isRedirecting || Boolean(state?.success)}
             >
               {isPending ? (
                 <span className="flex items-center gap-2">

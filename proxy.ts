@@ -17,6 +17,7 @@ export async function proxy(request: NextRequest) {
     "/totem/success",
     "/totem/error",
     "/login",
+    "/register",
     "/admin/register",
     "/forgot-password",
     "/check-email",

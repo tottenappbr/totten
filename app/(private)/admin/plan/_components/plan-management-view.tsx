@@ -14,6 +14,7 @@ import {
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
+import { InteractiveHoverButton } from "@/components/ui/interactive-hover-button";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -1025,27 +1026,21 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                               Plano atual
                             </Button>
                           ) : (
-                            <Button
+                            <InteractiveHoverButton
                               type="button"
-                              size="sm"
-                              variant={cta.isPrimaryAction ? "default" : "outline"}
                               disabled={Boolean(loadingPlanId)}
                               onClick={() => handleSelectPlan(plan)}
                               className={cn(
-                                "w-full rounded-xl h-9 text-xs font-semibold cursor-pointer",
-                                cta.isPrimaryAction &&
-                                "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
+                                "h-9 w-full rounded-xl border px-4 py-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400 focus-visible:ring-offset-2 disabled:opacity-60 disabled:pointer-events-none",
+                                cta.isPrimaryAction
+                                  ? "border-zinc-800 bg-zinc-900 text-white dark:border-zinc-700 dark:bg-zinc-900"
+                                  : "border-zinc-300 bg-white text-zinc-900 dark:border-border dark:bg-transparent dark:text-foreground",
                               )}
+                              fillClassName="bg-lime-300"
+                              fillTextClassName="text-zinc-950"
                             >
-                              {isLoading ? (
-                                <>
-                                  <Loader2 className="mr-1.5 size-3.5 animate-spin" />
-                                  Conectando...
-                                </>
-                              ) : (
-                                cta.label
-                              )}
-                            </Button>
+                              {isLoading ? "Conectando..." : cta.label}
+                            </InteractiveHoverButton>
                           )}
                         </div>
                       </th>
@@ -1120,20 +1115,21 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                             Plano atual
                           </Button>
                         ) : (
-                          <Button
+                          <InteractiveHoverButton
                             type="button"
-                            size="sm"
-                            variant={cta.isPrimaryAction ? "default" : "outline"}
                             disabled={Boolean(loadingPlanId)}
                             onClick={() => handleSelectPlan(plan)}
                             className={cn(
-                              "w-full rounded-xl h-8 text-xs font-semibold cursor-pointer",
-                              cta.isPrimaryAction &&
-                              "bg-lime-300 text-zinc-950 hover:bg-lime-400 border border-lime-400/50"
+                              "h-9 w-full rounded-xl border px-4 py-2 text-xs font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400 focus-visible:ring-offset-2 disabled:opacity-60 disabled:pointer-events-none",
+                              cta.isPrimaryAction
+                                ? "border-zinc-800 bg-zinc-900 text-white dark:border-zinc-700 dark:bg-zinc-900"
+                                : "border-zinc-300 bg-white text-zinc-900 dark:border-border dark:bg-transparent dark:text-foreground",
                             )}
+                            fillClassName="bg-lime-300"
+                            fillTextClassName="text-zinc-950"
                           >
                             {isLoading ? "Aguarde..." : cta.label}
-                          </Button>
+                          </InteractiveHoverButton>
                         )}
                       </td>
                     );
@@ -1271,26 +1267,21 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                     Plano atual
                   </Button>
                 ) : (
-                  <Button
+                  <InteractiveHoverButton
                     type="button"
                     disabled={Boolean(loadingPlanId)}
                     onClick={() => handleSelectPlan(activeMobilePlan)}
                     className={cn(
-                      "w-full rounded-xl h-11 text-sm font-semibold cursor-pointer",
+                      "min-h-11 w-full rounded-xl border px-6 py-3 text-sm font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-400 focus-visible:ring-offset-2 disabled:opacity-60 disabled:pointer-events-none",
                       cta.isPrimaryAction
-                        ? "bg-lime-300 text-zinc-950 hover:bg-lime-400"
-                        : "bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-white dark:text-zinc-950"
+                        ? "border-zinc-800 bg-zinc-900 text-white dark:border-zinc-700 dark:bg-zinc-900"
+                        : "border-zinc-300 bg-white text-zinc-900 dark:border-border dark:bg-transparent dark:text-foreground",
                     )}
+                    fillClassName="bg-lime-300"
+                    fillTextClassName="text-zinc-950"
                   >
-                    {isLoading ? (
-                      <>
-                        <Loader2 className="mr-2 size-4 animate-spin" />
-                        Conectando ao Mercado Pago...
-                      </>
-                    ) : (
-                      cta.label
-                    )}
-                  </Button>
+                    {isLoading ? "Conectando..." : cta.label}
+                  </InteractiveHoverButton>
                 )}
               </div>
             );

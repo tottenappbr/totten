@@ -3,7 +3,6 @@
 
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
-import { redirect } from "next/navigation";
 import { sendVerificationEmail } from "@/lib/email";
 import { randomBytes } from "crypto";
 import { requireAuth } from "@/lib/auth";
@@ -12,6 +11,9 @@ import { toTitleCase } from "@/lib/utils";
 
 export type ActionState = {
   error: string;
+  success?: boolean;
+  email?: string;
+  emailSent?: boolean;
 };
 
 async function withDbRetry<T>(fn: () => Promise<T>, retries = 2, delayMs = 1200): Promise<T> {
@@ -104,6 +106,8 @@ export async function registerAdmin(
     return { error: "A senha deve ter no mínimo 6 caracteres." };
   }
 
+  let emailSent = true;
+
   try {
     const existingAdmin = await withDbRetry(() =>
       prisma.admin.findFirst({
@@ -189,7 +193,8 @@ export async function registerAdmin(
     );
 
     // ENVIA E-MAIL DE CONFIRMAÇÃO
-    await sendVerificationEmail(email, verificationToken);
+    const emailResult = await sendVerificationEmail(email, verificationToken);
+    emailSent = Boolean(emailResult?.success);
   } catch (error: any) {
     console.error("[registerAdmin] Erro no registro:", error);
 
@@ -266,8 +271,12 @@ export async function registerAdmin(
     };
   }
 
-// REDIRECIONA PARA PÁGINA DE AVISO
-redirect("/check-email");
+  return {
+    error: "",
+    success: true,
+    email,
+    emailSent,
+  };
 }
 
 export async function resendVerificationEmail(email: string) {
