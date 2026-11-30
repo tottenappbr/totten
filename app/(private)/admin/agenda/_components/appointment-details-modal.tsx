@@ -2,6 +2,7 @@
 "use client";
 
 import React, { useState, useEffect, useRef, memo, useMemo } from "react";
+import useSWR from "swr";
 import { useReactToPrint } from "react-to-print";
 import {
   DialogFooter,
@@ -41,6 +42,7 @@ import {
   Lock,
   Undo,
   CheckCircle,
+  Whatsapp,
 } from "@boxicons/react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
@@ -57,6 +59,19 @@ import { OrganizationPaymentMethod } from "@/types/finance";
 import { apiClient } from "@/lib/api-client";
 import { validateVoucherForAppointment } from "@/app/actions/loyalty";
 import { Ticket, X as CloseIcon } from "@boxicons/react";
+import { WhatsAppDirectButton } from "@/app/(private)/admin/_components/whatsapp/whatsapp-direct-button";
+import {
+  DEFAULT_MESSAGE_TEMPLATES,
+  STANDALONE_CHECK_IN_TEMPLATE,
+  appendPackageProgressIfMissing,
+  buildClientPortalUrl,
+} from "@/lib/whatsapp-utils";
+
+interface MessageSettingsResponse {
+  orgSlug?: string;
+  msgUpdate?: string;
+  msgManualConfirmation?: string;
+}
 
 interface PublicSettings {
   companyName: string;
@@ -110,6 +125,12 @@ export const AppointmentDetailsModal = memo(
     } | null>(null);
 
     const componentRef = useRef<HTMLDivElement>(null);
+
+    const { data: messageSettings } = useSWR<MessageSettingsResponse>(
+      open ? "settings/messages" : null,
+      apiClient,
+      { revalidateOnFocus: false },
+    );
 
     const serviceName = useMemo(() => {
       if (!appointment) return "";
@@ -1008,21 +1029,94 @@ export const AppointmentDetailsModal = memo(
             />
           </div>
 
-          {/* AÇÕES ADICIONAIS: RECIBO APENAS PARA ATENDIMENTOS REALIZADOS */}
-          {status === "realizado" && (
-            <div className="pt-2 flex justify-end">
-              <Button
-                variant="secondary"
-                className="bg-primary/10 text-primary hover:bg-primary/20 font-black h-12 px-6 rounded-2xl w-full sm:w-auto transition-all"
-                onClick={() => {
-                  handlePrint();
-                  toast.success("Gerando recibo...");
-                }}
-              >
-                <Printer className="mr-2 h-5 w-5" /> Imprimir Recibo
-              </Button>
-            </div>
-          )}
+          {/* AÇÕES ADICIONAIS: WHATSAPP DE CONFIRMAÇÃO / PROGRESSO E RECIBO */}
+          {!isLocked &&
+            status !== "cancelado" &&
+            status !== "nao_compareceu" &&
+            status !== "nao_compareceu_abonado" && (() => {
+              const rawUsed = appointment.package?.used_sessions ?? 0;
+              const totalSessions = appointment.package?.total_sessions ?? 0;
+              const isOriginallyRealizado =
+                appointment.status?.toUpperCase() === "REALIZADO";
+              const effectiveUsedSessions =
+                totalSessions > 0 && status === "realizado" && !isOriginallyRealizado
+                  ? Math.min(totalSessions, rawUsed + 1)
+                  : rawUsed;
+              const remainingSessions = Math.max(
+                0,
+                totalSessions - effectiveUsedSessions,
+              );
+              const clientPortalUrl = buildClientPortalUrl(
+                messageSettings?.orgSlug,
+              );
+              const firstName =
+                appointment.clientName?.trim().split(" ")[0] ||
+                appointment.clientName ||
+                "";
+
+              const templateToUse =
+                status === "realizado"
+                  ? totalSessions > 0
+                    ? messageSettings?.msgUpdate?.trim() ||
+                      DEFAULT_MESSAGE_TEMPLATES.CHECK_IN
+                    : STANDALONE_CHECK_IN_TEMPLATE
+                  : appendPackageProgressIfMissing(
+                      messageSettings?.msgManualConfirmation?.trim() ||
+                        DEFAULT_MESSAGE_TEMPLATES.MANUAL_CONFIRMATION,
+                      totalSessions > 0
+                        ? {
+                            name: appointment.package?.name,
+                            usedSessions: rawUsed,
+                            totalSessions,
+                          }
+                        : null,
+                    );
+
+              const whatsappLabel =
+                status === "realizado"
+                  ? totalSessions > 0
+                    ? `Enviar Confirmação (${effectiveUsedSessions}/${totalSessions})`
+                    : "Enviar Comprovante (WhatsApp)"
+                  : "Enviar Confirmação (WhatsApp)";
+
+              return (
+                <div className="pt-2 flex flex-col sm:flex-row justify-end gap-2">
+                  <WhatsAppDirectButton
+                    type="button"
+                    variant="outline"
+                    phone={appointment.phone}
+                    template={templateToUse}
+                    variables={{
+                      nome: firstName,
+                      horario: appointment.time,
+                      servico: serviceName,
+                      pacote: appointment.package?.name || serviceName,
+                      usadas: effectiveUsedSessions,
+                      total: totalSessions,
+                      restantes: remainingSessions,
+                      link: clientPortalUrl,
+                    }}
+                    className="border-[#25D366]/30 bg-[#25D366]/10 text-[#25D366] hover:bg-[#25D366]/20 hover:text-[#25D366] font-bold h-12 px-5 rounded-2xl w-full sm:w-auto transition-all"
+                  >
+                    <Whatsapp removePadding className="mr-2 h-5 w-5" />
+                    {whatsappLabel}
+                  </WhatsAppDirectButton>
+
+                  {status === "realizado" && (
+                    <Button
+                      variant="secondary"
+                      className="bg-primary/10 text-primary hover:bg-primary/20 font-black h-12 px-6 rounded-2xl w-full sm:w-auto transition-all"
+                      onClick={() => {
+                        handlePrint();
+                        toast.success("Gerando recibo...");
+                      }}
+                    >
+                      <Printer className="mr-2 h-5 w-5" /> Imprimir Recibo
+                    </Button>
+                  )}
+                </div>
+              );
+            })()}
         </div>
 
         {!isLocked && (

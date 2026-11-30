@@ -17,6 +17,8 @@ import { toast } from "sonner";
 import { apiClient } from "@/lib/api-client";
 import {
   DEFAULT_MESSAGE_TEMPLATES,
+  STANDALONE_CHECK_IN_TEMPLATE,
+  buildClientPortalUrl,
   interpolateTemplate,
   openWhatsAppChat,
 } from "@/lib/whatsapp-utils";
@@ -26,6 +28,7 @@ interface WhatsAppQuickDropdownProps {
   clientPhone: string | null | undefined;
   usedSessions?: number;
   totalSessions?: number;
+  packageName?: string | null;
   time?: string;
   serviceName?: string;
   triggerClassName?: string;
@@ -40,6 +43,7 @@ interface WhatsAppQuickDropdownProps {
 }
 
 interface SettingsMessagesResponse {
+  orgSlug?: string;
   msgUpdate?: string;
   msgWelcome?: string;
   msgRenewal?: string;
@@ -52,7 +56,8 @@ export function WhatsAppQuickDropdown({
   clientName,
   clientPhone,
   usedSessions = 0,
-  totalSessions = 10,
+  totalSessions = 0,
+  packageName,
   time = "09:00",
   serviceName = "Atendimento",
   triggerClassName,
@@ -82,18 +87,38 @@ export function WhatsAppQuickDropdown({
     return clientName.trim().split(" ")[0];
   }, [clientName]);
 
-  const handleSend = (templateText: string) => {
+  const clientPortalUrl = useMemo(
+    () => buildClientPortalUrl(settings?.orgSlug),
+    [settings?.orgSlug],
+  );
+
+  const hasPackage = totalSessions > 0;
+  const remainingSessions = Math.max(0, totalSessions - usedSessions);
+
+  const handleSend = (templateText: string, mode?: "update") => {
     if (!clientPhone) {
       toast.error("Este cliente não possui WhatsApp cadastrado.");
       return;
     }
 
-    const message = interpolateTemplate(templateText, {
+    let effectiveTemplate = templateText;
+    if (
+      mode === "update" &&
+      !hasPackage &&
+      (templateText.includes("{usadas}") || templateText.includes("{total}"))
+    ) {
+      effectiveTemplate = STANDALONE_CHECK_IN_TEMPLATE;
+    }
+
+    const message = interpolateTemplate(effectiveTemplate, {
       nome: firstName,
       usadas: usedSessions,
       total: totalSessions,
+      restantes: remainingSessions,
+      pacote: packageName?.trim() || serviceName,
       horario: time,
       servico: serviceName,
+      link: clientPortalUrl,
     });
 
     const result = openWhatsAppChat(clientPhone, message);
@@ -121,10 +146,15 @@ export function WhatsAppQuickDropdown({
         </DropdownMenuLabel>
         <DropdownMenuSeparator />
         <DropdownMenuItem
-          onClick={() => handleSend(templates.update)}
-          className="cursor-pointer py-2.5"
+          onClick={() => handleSend(templates.update, "update")}
+          className="cursor-pointer py-2.5 flex items-center justify-between gap-2"
         >
           <span className="font-medium text-sm">Atualização (Check-in)</span>
+          {hasPackage && (
+            <span className="text-[11px] font-semibold text-muted-foreground tabular-nums">
+              {usedSessions}/{totalSessions} sessões
+            </span>
+          )}
         </DropdownMenuItem>
         <DropdownMenuItem
           onClick={() => handleSend(templates.welcome)}

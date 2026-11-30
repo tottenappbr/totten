@@ -8,13 +8,18 @@ export class MessagesService {
   static async getTemplates(organizationId: string) {
     const prisma = getTenantPrisma(organizationId);
 
-    const settings = await prisma.settings.findUnique({
-      where: { organization_id: organizationId },
-    });
-
-    const templates = await prisma.messageTemplate.findMany({
-      where: { organization_id: organizationId },
-    });
+    const [settings, templates, organization] = await Promise.all([
+      prisma.settings.findUnique({
+        where: { organization_id: organizationId },
+      }),
+      prisma.messageTemplate.findMany({
+        where: { organization_id: organizationId },
+      }),
+      prisma.organization.findUnique({
+        where: { id: organizationId },
+        select: { slug: true },
+      }),
+    ]);
 
     const templatesMap: Record<string, string> = {};
     templates.forEach((t) => {
@@ -23,6 +28,7 @@ export class MessagesService {
 
     return {
       phone: settings?.phone_whatsapp || "",
+      orgSlug: organization?.slug || "",
       msgUpdate: templatesMap["CHECK_IN"] || "",
       msgWelcome: templatesMap["WELCOME"] || "",
       msgRenewal: templatesMap["RENEWAL"] || "",

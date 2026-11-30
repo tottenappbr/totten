@@ -31,6 +31,7 @@ export interface Appointment {
   session_number?: number | null;
   recurrence_id?: string | null;
   package?: {
+    name?: string;
     total_sessions: number;
     used_sessions: number;
     active?: boolean;

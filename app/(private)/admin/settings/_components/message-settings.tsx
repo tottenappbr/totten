@@ -265,16 +265,20 @@ export function MessageSettings() {
                 />
                 <div className="bg-muted/40 p-3 rounded-xl text-xs space-y-1 text-muted-foreground">
                   <p>
-                    <b className="text-foreground">Onde é utilizada:</b> Na <b>Ficha do Cliente</b> (Menu Clientes &gt; Ver Cliente), dentro do botão <i>Enviar Mensagem</i> &gt; opção <b>Atualização (Check-in)</b>.
+                    <b className="text-foreground">Onde é utilizada:</b> Na <b>Ficha do Cliente</b> (Menu Clientes &gt; Ver Cliente &gt; <i>Enviar Mensagem</i> &gt; <b>Atualização (Check-in)</b>) e na <b>Agenda</b> (ao abrir um atendimento concluído).
                   </p>
                   <p>
-                    <b className="text-foreground">Objetivo:</b> Avisar ao cliente quantas sessões do pacote ele já utilizou e quantas ainda restam.
+                    <b className="text-foreground">Objetivo:</b> Avisar ao cliente quantas sessões do pacote ele já utilizou, quantas restam e enviar o link de acompanhamento.
                   </p>
                   <p className="pt-1">
                     <b className="text-foreground">Variáveis disponíveis:</b>{" "}
                     <code className="text-primary font-mono font-medium">{"{nome}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{servico}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{pacote}"}</code>,{" "}
                     <code className="text-primary font-mono font-medium">{"{usadas}"}</code>,{" "}
-                    <code className="text-primary font-mono font-medium">{"{total}"}</code>
+                    <code className="text-primary font-mono font-medium">{"{total}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{restantes}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{link}"}</code>
                   </p>
                 </div>
               </AccordionContent>
@@ -312,7 +316,9 @@ export function MessageSettings() {
                   <p className="pt-1">
                     <b className="text-foreground">Variáveis disponíveis:</b>{" "}
                     <code className="text-primary font-mono font-medium">{"{nome}"}</code>,{" "}
-                    <code className="text-primary font-mono font-medium">{"{total}"}</code>
+                    <code className="text-primary font-mono font-medium">{"{pacote}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{total}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{link}"}</code>
                   </p>
                 </div>
               </AccordionContent>
@@ -349,7 +355,9 @@ export function MessageSettings() {
                   </p>
                   <p className="pt-1">
                     <b className="text-foreground">Variáveis disponíveis:</b>{" "}
-                    <code className="text-primary font-mono font-medium">{"{nome}"}</code>
+                    <code className="text-primary font-mono font-medium">{"{nome}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{pacote}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{link}"}</code>
                   </p>
                 </div>
               </AccordionContent>
@@ -387,7 +395,12 @@ export function MessageSettings() {
                   <p className="pt-1">
                     <b className="text-foreground">Variáveis disponíveis:</b>{" "}
                     <code className="text-primary font-mono font-medium">{"{nome}"}</code>,{" "}
-                    <code className="text-primary font-mono font-medium">{"{horario}"}</code>
+                    <code className="text-primary font-mono font-medium">{"{horario}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{servico}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{pacote}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{usadas}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{total}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{link}"}</code>
                   </p>
                 </div>
               </AccordionContent>
@@ -417,16 +430,21 @@ export function MessageSettings() {
                 />
                 <div className="bg-muted/40 p-3 rounded-xl text-xs space-y-1 text-muted-foreground">
                   <p>
-                    <b className="text-foreground">Onde é utilizada:</b> Na tela de <b>Confirmações e Lembretes</b> (Menu Lembretes / Agenda de Amanhã), no botão verde de WhatsApp ao lado de cada agendamento.
+                    <b className="text-foreground">Onde é utilizada:</b> Na tela de <b>Confirmações e Lembretes</b> (Menu Lembretes / Agenda de Amanhã) e no botão de confirmação na <b>Agenda</b>.
                   </p>
                   <p>
-                    <b className="text-foreground">Objetivo:</b> Confirmar com 1 clique a presença dos pacientes/clientes agendados para o dia seguinte, reduzindo faltas.
+                    <b className="text-foreground">Objetivo:</b> Confirmar com 1 clique a presença dos pacientes/clientes agendados, enviando também o progresso do pacote (quando houver) e o link da Área do Cliente.
                   </p>
                   <p className="pt-1">
                     <b className="text-foreground">Variáveis disponíveis:</b>{" "}
                     <code className="text-primary font-mono font-medium">{"{nome}"}</code>,{" "}
                     <code className="text-primary font-mono font-medium">{"{horario}"}</code>,{" "}
-                    <code className="text-primary font-mono font-medium">{"{servico}"}</code>
+                    <code className="text-primary font-mono font-medium">{"{servico}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{pacote}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{usadas}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{total}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{restantes}"}</code>,{" "}
+                    <code className="text-primary font-mono font-medium">{"{link}"}</code>
                   </p>
                 </div>
               </AccordionContent>

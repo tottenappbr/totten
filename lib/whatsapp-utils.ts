@@ -5,20 +5,62 @@
  */
 export const DEFAULT_MESSAGE_TEMPLATES = {
   CHECK_IN:
-    "Olá, {nome}! Tudo bem? 💆‍♀️✨\n\nPassando para avisar que seu check-in foi registrado. Você já realizou {usadas} de {total} sessões do seu pacote.",
+    "Olá, {nome}! Tudo bem? 💆‍♀️✨\n\nPassando para avisar que seu check-in foi registrado. Você já realizou {usadas} de {total} sessões do seu pacote.\n\nAcompanhe seu pacote e horários por aqui:\n{link}",
   WELCOME:
-    "Olá, {nome}! Que alegria ter você aqui na nossa empresa. 🥰\n\nSeu pacote de {total} sessões já está ativo no nosso sistema. Qualquer dúvida, é só chamar!",
+    "Olá, {nome}! Que alegria ter você aqui na nossa empresa. 🥰\n\nSeu pacote de {total} sessões já está ativo no nosso sistema. Acompanhe suas sessões e horários por aqui:\n{link}",
   RENEWAL:
     "Parabéns, {nome}! 🎉 Você concluiu hoje a última sessão do seu pacote.\n\nComo o seu bem-estar é nossa prioridade, que tal já deixarmos o seu próximo pacote garantido? Responda SIM para vermos os horários!",
   REMINDER:
-    "Oi, {nome}! Passando para lembrar do nosso horário agendado para amanhã às {horario}. \n\nPodemos confirmar sua presença? 👍",
+    "Oi, {nome}! Passando para lembrar do nosso horário agendado para amanhã às {horario}.\n\nPodemos confirmar sua presença? 👍\n\nAcompanhe seus horários e pacotes:\n{link}",
   MANUAL_CONFIRMATION:
-    "Olá {nome}! Passando para confirmar o seu horário amanhã às *{horario}* para o serviço de {servico}. Podemos confirmar? 🥰",
+    "Olá {nome}! Passando para confirmar o seu horário amanhã às *{horario}* para o serviço de {servico}. Podemos confirmar? 🥰\n\nAcompanhe seus horários e pacotes:\n{link}",
   BIRTHDAY:
     "Olá {nome}! 🎉 Passando para te desejar um Feliz Aniversário! Que seu novo ciclo seja repleto de alegrias e muito bem-estar. Um abraço com carinho de toda a nossa equipe! 🥰",
 } as const;
 
+export const STANDALONE_CHECK_IN_TEMPLATE =
+  "Olá, {nome}! Tudo bem? 💆‍♀️✨\n\nPassando para avisar que sua sessão de {servico} foi registrada com sucesso.\n\nAcompanhe seus horários por aqui:\n{link}";
+
 export type MessageTemplateKey = keyof typeof DEFAULT_MESSAGE_TEMPLATES;
+
+/**
+ * Monta a URL pública da Área do Cliente para o estabelecimento.
+ */
+export function buildClientPortalUrl(orgSlug?: string | null): string {
+  const cleanSlug = orgSlug?.trim();
+  if (!cleanSlug) return "";
+
+  if (typeof window !== "undefined" && window.location.origin.includes("localhost")) {
+    return `${window.location.origin}/${cleanSlug}/cliente`;
+  }
+
+  return `https://www.totten.com.br/${cleanSlug}/cliente`;
+}
+
+/**
+ * Garante que templates de confirmação/lembrete exibam o progresso do pacote
+ * quando o agendamento pertence a um pacote e o texto não usa {usadas}/{total}.
+ */
+export function appendPackageProgressIfMissing(
+  messageTemplate: string,
+  pkg?: { name?: string | null; usedSessions: number; totalSessions: number } | null,
+): string {
+  if (!pkg || pkg.totalSessions <= 0) return messageTemplate;
+  if (messageTemplate.includes("{usadas}") || messageTemplate.includes("{total}")) {
+    return messageTemplate;
+  }
+
+  const packageLabel = pkg.name?.trim()
+    ? `do pacote *${pkg.name.trim()}*`
+    : "do seu pacote";
+  const progressLine = `📦 Progresso ${packageLabel}: *${pkg.usedSessions} de ${pkg.totalSessions}* sessões concluídas.`;
+
+  if (messageTemplate.includes("{link}")) {
+    return messageTemplate.replace("{link}", `${progressLine}\n\n{link}`);
+  }
+
+  return `${messageTemplate.trim()}\n\n${progressLine}`;
+}
 
 /**
  * Limpa e padroniza o número de telefone para o padrão internacional do WhatsApp.
@@ -62,7 +104,7 @@ export function interpolateTemplate(
     result = result.replace(regex, valStr);
   }
 
-  return result;
+  return result.replace(/\n{3,}/g, "\n\n").trim();
 }
 
 /**

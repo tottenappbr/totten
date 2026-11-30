@@ -15,7 +15,11 @@ import {
 } from "@boxicons/react";
 import { cn } from "@/lib/utils";
 
-import { DEFAULT_MESSAGE_TEMPLATES } from "@/lib/whatsapp-utils";
+import {
+  DEFAULT_MESSAGE_TEMPLATES,
+  appendPackageProgressIfMissing,
+  buildClientPortalUrl,
+} from "@/lib/whatsapp-utils";
 import { WhatsAppDirectButton } from "@/app/(private)/admin/_components/whatsapp/whatsapp-direct-button";
 
 interface Reminder {
@@ -25,9 +29,15 @@ interface Reminder {
   phone: string;
   serviceName: string;
   status: string;
+  package?: {
+    name: string;
+    usedSessions: number;
+    totalSessions: number;
+  } | null;
 }
 
 type SettingsMessagesResponse = {
+  orgSlug?: string;
   msgManualConfirmation?: string;
 };
 
@@ -65,6 +75,11 @@ export default function RemindersPage() {
   const manualTemplate =
     settingsMsgs?.msgManualConfirmation?.trim() ||
     DEFAULT_MESSAGE_TEMPLATES.MANUAL_CONFIRMATION;
+
+  const clientPortalUrl = useMemo(
+    () => buildClientPortalUrl(settingsMsgs?.orgSlug),
+    [settingsMsgs?.orgSlug],
+  );
 
   const [messagedIds, setMessagedIds] = useState<Set<string>>(new Set());
 
@@ -164,13 +179,22 @@ export default function RemindersPage() {
                         <span className="text-xs md:text-sm text-muted-foreground font-medium mt-0.5">
                           {appt.serviceName}
                         </span>
+                        {appt.package && (
+                          <span className="inline-flex w-fit items-center gap-1.5 text-[11px] font-bold text-primary bg-primary/10 px-2.5 py-0.5 rounded-full mt-1">
+                            Pacote: {appt.package.name} • {appt.package.usedSessions}/
+                            {appt.package.totalSessions} concluídas
+                          </span>
+                        )}
                       </div>
                     </div>
 
                     <div className="flex justify-end w-full md:w-auto border-t md:border-none border-border/40 pt-4 md:pt-0">
                       <WhatsAppDirectButton
                         phone={appt.phone}
-                        template={manualTemplate}
+                        template={appendPackageProgressIfMissing(
+                          manualTemplate,
+                          appt.package,
+                        )}
                         variables={{
                           nome:
                             appt.clientName?.split(" ")[0] ||
@@ -178,6 +202,17 @@ export default function RemindersPage() {
                             "",
                           horario: appt.time,
                           servico: appt.serviceName,
+                          pacote: appt.package?.name || appt.serviceName,
+                          usadas: appt.package?.usedSessions ?? 0,
+                          total: appt.package?.totalSessions ?? 0,
+                          restantes: appt.package
+                            ? Math.max(
+                                0,
+                                appt.package.totalSessions -
+                                  appt.package.usedSessions,
+                              )
+                            : 0,
+                          link: clientPortalUrl,
                         }}
                         onSent={() =>
                           setMessagedIds((prev) => new Set(prev).add(appt.id))

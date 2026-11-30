@@ -49,6 +49,7 @@ export class ReminderService {
         status: true,
         client: { select: { name: true, phone_whatsapp: true } },
         service: { select: { name: true } },
+        package: { select: { name: true, used_sessions: true, total_sessions: true } },
       },
       orderBy: {
         date_time: "asc",
@@ -69,6 +70,13 @@ export class ReminderService {
       phone: appt.client.phone_whatsapp,
       serviceName: appt.service.name,
       status: appt.status,
+      package: appt.package
+        ? {
+            name: appt.package.name,
+            usedSessions: appt.package.used_sessions,
+            totalSessions: appt.package.total_sessions,
+          }
+        : null,
     }));
   }
 }

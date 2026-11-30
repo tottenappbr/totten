@@ -2,7 +2,9 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import { mutate } from "swr";
+import useSWR, { mutate } from "swr";
+import { apiClient } from "@/lib/api-client";
+import type { PackageType } from "./client-package";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -93,6 +95,19 @@ export function ClientContact({ client }: ClientContactProps) {
   const [editCity, setEditCity] = useState(client.city || "");
   const [editStreet, setEditStreet] = useState(client.street || "");
   const [editNumber, setEditNumber] = useState(client.number || "");
+
+  const { data: clientPackages } = useSWR<PackageType[]>(
+    `clients/${client.id}/packages`,
+    apiClient,
+    { revalidateOnFocus: false },
+  );
+
+  const primaryPackage =
+    clientPackages?.find(
+      (pkg) => pkg.active && !pkg.isExpired && pkg.used_sessions < pkg.total_sessions,
+    ) ||
+    clientPackages?.find((pkg) => pkg.active) ||
+    clientPackages?.[0];
 
   const formattedName = formatName(client.name);
   const initial = formattedName ? formattedName.charAt(0).toUpperCase() : "?";
@@ -410,6 +425,9 @@ export function ClientContact({ client }: ClientContactProps) {
                   <WhatsAppQuickDropdown
                     clientName={formattedName}
                     clientPhone={client.phone_whatsapp}
+                    usedSessions={primaryPackage?.used_sessions}
+                    totalSessions={primaryPackage?.total_sessions}
+                    packageName={primaryPackage?.name}
                   />
                 </div>
               </div>

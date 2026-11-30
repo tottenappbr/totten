@@ -275,6 +275,7 @@ export class AgendaService {
         snapshot_service_price: snapshotPrice,
         package: appt.package
           ? {
+              name: appt.package.name,
               total_sessions: appt.package.total_sessions,
               used_sessions: appt.package.used_sessions,
               active: appt.package.active,
