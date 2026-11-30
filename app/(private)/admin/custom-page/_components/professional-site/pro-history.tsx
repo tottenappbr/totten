@@ -7,7 +7,7 @@ import { compressImage } from "@/lib/image-utils";
 
 import { LoaderLines, Link, BookOpen, ArrowInUpSquareHalf } from "@boxicons/react"
 import { useState } from "react";
-import { uploadImageAction } from "@/app/actions/upload-image";
+import { isPendingDataUrl, normalizeFullUrlInput } from "@/lib/custom-page-utils";
 import { toast } from "sonner";
 
 export function ProHistory({ data, onChange, profile }: { data: any, onChange: (data: any) => void, profile?: any }) {
@@ -15,22 +15,18 @@ export function ProHistory({ data, onChange, profile }: { data: any, onChange: (
 
   const handleHistoryImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setIsUploading(true);
-      try {
-        const compressedBase64 = await compressImage(file, 1200);
-        const res = await uploadImageAction(compressedBase64, "history");
-        if (res.success && res.url) {
-          onChange({ ...data, historyImage: res.url });
-        } else {
-          toast.error(res.error || "Erro ao fazer upload da imagem");
-        }
-      } catch (error) {
-        console.error("Erro ao processar imagem da história:", error);
-        toast.error("Erro inesperado ao processar imagem");
-      } finally {
-        setIsUploading(false);
-      }
+    e.target.value = "";
+    if (!file) return;
+
+    setIsUploading(true);
+    try {
+      const compressedBase64 = await compressImage(file, 1200);
+      onChange({ ...data, historyImage: compressedBase64 });
+    } catch (error) {
+      console.error("Erro ao processar imagem da história:", error);
+      toast.error("Erro inesperado ao processar imagem");
+    } finally {
+      setIsUploading(false);
     }
   };
 
@@ -159,16 +155,21 @@ export function ProHistory({ data, onChange, profile }: { data: any, onChange: (
                     />
                   </label>
                   {data?.historyImage && (
-                    <button onClick={() => onChange({ ...data, historyImage: "" })} className="text-[11px] font-semibold text-destructive hover:underline w-fit">
+                    <button type="button" onClick={() => onChange({ ...data, historyImage: "" })} className="text-[11px] font-semibold text-destructive hover:underline w-fit">
                       Remover
                     </button>
                   )}
+                  {isPendingDataUrl(data?.historyImage) && (
+                    <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                      Será enviada ao salvar
+                    </span>
+                  )}
                 </div>
                 <Input
-                  value={data?.historyImage || ""}
-                  onChange={(e) => onChange({ ...data, historyImage: e.target.value })}
+                  value={isPendingDataUrl(data?.historyImage) ? "" : (data?.historyImage || "")}
+                  onChange={(e) => onChange({ ...data, historyImage: normalizeFullUrlInput(e.target.value) })}
                   className="bg-background h-8 text-xs focus-visible:ring-1"
-                  placeholder="Ou cole a URL da imagem aqui..."
+                  placeholder={isPendingDataUrl(data?.historyImage) ? "Imagem selecionada (será enviada ao salvar)" : "Ou cole a URL da imagem aqui..."}
                 />
               </div>
             </div>

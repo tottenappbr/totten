@@ -1,110 +1,158 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
-import { format, addMinutes, parse, isBefore, isEqual, isAfter, startOfDay, endOfDay } from "date-fns";
+import { addMinutes, isBefore, isEqual, isAfter } from "date-fns";
 import { getBrasiliaDayRange } from "@/lib/date-utils";
+import { expirePendingPixAppointments } from "@/lib/server/services/appointments/appointment-lifecycle.service";
+
+function parseTimeOnBrasiliaDate(dateStr: string, hhmm: string): Date {
+  const cleanTime = hhmm.trim().slice(0, 5);
+  return new Date(`${dateStr}T${cleanTime}:00-03:00`);
+}
+
+function formatHHmmBrasilia(d: Date): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: "America/Sao_Paulo",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  }).format(d);
+}
 
 export async function getAvailableTimesAndProfessionals(
   organizationSlug: string,
-  serviceId: string,
-  dateStr: string // "YYYY-MM-DD"
+  serviceIdOrIds: string | string[],
+  dateStr: string, // "YYYY-MM-DD"
+  excludeAppointmentId?: string,
 ) {
   try {
     const org = await prisma.organization.findUnique({
       where: { slug: organizationSlug },
-      include: { settings: true }
+      include: { settings: true },
     });
 
     if (!org) return { success: false, error: "Organização não encontrada" };
 
-    const service = await prisma.service.findUnique({
-      where: { id: serviceId }
+    // Garante que PIX expirado já devolva o horário antes do cálculo
+    await expirePendingPixAppointments(org.id).catch(() => {});
+
+    const requestedIds = (
+      Array.isArray(serviceIdOrIds) ? serviceIdOrIds : [serviceIdOrIds]
+    )
+      .map((id) => id?.trim())
+      .filter(Boolean);
+
+    if (requestedIds.length === 0) {
+      return { success: false, error: "Serviço não informado" };
+    }
+
+    const uniqueServiceIds = Array.from(new Set(requestedIds));
+    const services = await prisma.service.findMany({
+      where: {
+        id: { in: uniqueServiceIds },
+        organization_id: org.id,
+        active: true,
+      },
     });
 
-    if (!service) return { success: false, error: "Serviço não encontrado" };
+    if (services.length !== uniqueServiceIds.length) {
+      return { success: false, error: "Serviço não encontrado" };
+    }
 
-    const serviceDuration = service.duration || 60; // default 60 min
+    const totalDuration = services.reduce(
+      (sum, srv) => sum + (Number(srv.duration) || 60),
+      0,
+    );
+
     const { startOfDay: dayStart, endOfDay: dayEnd } = getBrasiliaDayRange(dateStr);
-    const date = new Date(dateStr + "T12:00:00-03:00"); // fix timezone issues by forcing midday Brasilia
-    const dayOfWeek = date.getDay(); // 0 = Sunday, 1 = Monday...
+    const dateMid = new Date(`${dateStr}T12:00:00-03:00`);
+    const dayOfWeek = dateMid.getUTCDay();
 
-    // Busca profissionais ativos que realizam este serviço e têm uma schedule_rule
-    const professionals = await prisma.admin.findMany({
+    // Busca profissionais ativos que têm uma schedule_rule
+    const candidateProfessionals = await prisma.admin.findMany({
       where: {
         organizations: { some: { id: org.id } },
         active: true,
-        OR: [
-          { services: { some: { id: serviceId } } },
-          { role: "OWNER", services: { none: {} } }
-        ],
-        schedule_rule_id: { not: null }
+        schedule_rule_id: { not: null },
       },
       include: {
+        services: { select: { id: true } },
         schedule_rule: {
           include: {
             working_hours: {
-              where: { day_of_week: dayOfWeek }
+              where: { day_of_week: dayOfWeek },
             },
             schedule_exceptions: {
-              where: { date: dateStr }
-            }
-          }
+              where: { date: dateStr },
+            },
+          },
         },
         appointments: {
           where: {
+            ...(excludeAppointmentId ? { id: { not: excludeAppointmentId } } : {}),
             date_time: {
               gte: dayStart,
-              lte: dayEnd
+              lte: dayEnd,
             },
-            status: { notIn: ["CANCELADO"] }
-          }
-        }
-      }
+            status: { notIn: ["CANCELADO"] },
+          },
+        },
+      },
     });
 
-    // Map time to available professionals
-    // e.g. "09:00" -> [{id, name, image_url}]
+    // Filtra profissionais habilitados para TODOS os serviços selecionados
+    const professionals = candidateProfessionals.filter((pro) => {
+      if (pro.role === "OWNER" && pro.services.length === 0) return true;
+      const proServiceIds = new Set(pro.services.map((s) => s.id));
+      return uniqueServiceIds.every((id) => proServiceIds.has(id));
+    });
+
     const availableSlots: Record<string, any[]> = {};
 
     const baseOpening = org.settings?.opening_time || "08:00";
     const baseClosing = org.settings?.closing_time || "19:00";
     const allowOverLimit = org.settings?.allow_over_limit_appointments ?? false;
+    const minAdvanceMinutes =
+      (org.settings as any)?.min_advance_booking_minutes ?? 30;
+    const allowNoPreference =
+      (org.settings as any)?.allow_no_preference_professional ?? true;
     const genType = org.settings?.schedule_generation_type || "fixed_30";
-    
+
     let interval = 30;
     if (genType === "automatic") {
-      interval = serviceDuration;
+      interval = totalDuration;
     } else if (genType.startsWith("fixed_")) {
       interval = parseInt(genType.replace("fixed_", ""), 10) || 30;
     }
 
-    // Generate intervals for the day
-    // We check each slot for each professional
-    const generateSlots = (start: string, end: string, interval: number) => {
-        const slots = [];
-        let current = parse(start, 'HH:mm', new Date());
-        const endTime = parse(end, 'HH:mm', new Date());
-        
-        while (isBefore(current, endTime)) {
-            slots.push(format(current, 'HH:mm'));
-            current = addMinutes(current, interval);
-        }
-        return slots;
-    };
+    const slots: string[] = [];
+    let cursor = parseTimeOnBrasiliaDate(dateStr, baseOpening);
+    const globalEnd = parseTimeOnBrasiliaDate(dateStr, baseClosing);
+    while (isBefore(cursor, globalEnd)) {
+      slots.push(formatHHmmBrasilia(cursor));
+      cursor = addMinutes(cursor, interval);
+    }
 
-    const allDaySlots = generateSlots(baseOpening, baseClosing, interval);
+    const minAllowedInstant = new Date(Date.now() + minAdvanceMinutes * 60000);
 
-    for (const timeStr of allDaySlots) {
-      const slotStart = parse(timeStr, 'HH:mm', date);
-      const slotEnd = addMinutes(slotStart, serviceDuration);
+    for (const timeStr of slots) {
+      const slotStart = parseTimeOnBrasiliaDate(dateStr, timeStr);
+      const slotEnd = addMinutes(slotStart, totalDuration);
 
-      const slotTimeStr = format(slotStart, 'HH:mm');
-      availableSlots[slotTimeStr] = [];
+      // Antecedência mínima para agendar
+      if (minAdvanceMinutes > 0 && isBefore(slotStart, minAllowedInstant)) {
+        continue;
+      }
+      // Nunca mostrar horários no passado
+      if (isBefore(slotStart, new Date())) {
+        continue;
+      }
+
+      availableSlots[timeStr] = [];
 
       for (const pro of professionals) {
         if (!pro.schedule_rule) continue;
 
-        // Check Exception first
         const exception = pro.schedule_rule.schedule_exceptions[0];
         let isOpen = false;
         let openTime = "";
@@ -131,30 +179,27 @@ export async function getAvailableTimesAndProfessionals(
 
         if (!isOpen || !openTime || !closeTime) continue;
 
-        const proStart = parse(openTime, 'HH:mm', date);
-        const proEnd = parse(closeTime, 'HH:mm', date);
+        const proStart = parseTimeOnBrasiliaDate(dateStr, openTime);
+        const proEnd = parseTimeOnBrasiliaDate(dateStr, closeTime);
 
-        // Se o slot estiver fora do expediente do profissional
         if (isBefore(slotStart, proStart)) continue;
 
         if (allowOverLimit) {
-          // Se permite ultrapassar, o início do serviço só precisa ser antes do fechamento
           if (isAfter(slotStart, proEnd) || isEqual(slotStart, proEnd)) continue;
         } else {
-          // Se não permite, o serviço deve terminar antes ou exatamente no horário de fechamento
           if (isAfter(slotEnd, proEnd)) continue;
         }
 
         // Verifica conflito com intervalo (break)
         let conflictWithBreak = false;
         if (breakStart && breakEnd) {
-          const bStart = parse(breakStart, 'HH:mm', date);
-          const bEnd = parse(breakEnd, 'HH:mm', date);
-          // O serviço não pode se sobrepor ao intervalo
+          const bStart = parseTimeOnBrasiliaDate(dateStr, breakStart);
+          const bEnd = parseTimeOnBrasiliaDate(dateStr, breakEnd);
           if (
             (isBefore(slotStart, bEnd) || isEqual(slotStart, bEnd)) &&
             (isAfter(slotEnd, bStart) || isEqual(slotEnd, bStart)) &&
-            !(isEqual(slotEnd, bStart)) && !(isEqual(slotStart, bEnd)) // touches are fine
+            !isEqual(slotEnd, bStart) &&
+            !isEqual(slotStart, bEnd)
           ) {
             conflictWithBreak = true;
           }
@@ -165,15 +210,14 @@ export async function getAvailableTimesAndProfessionals(
         let conflictWithAppointment = false;
         for (const appt of pro.appointments) {
           const apptStart = appt.date_time;
-          // Assume service duration is what we booked, but how to know exact?
-          // We can use snapshot_service_duration if available, or fallback to 60.
           const apptDuration = appt.snapshot_service_duration || 60;
           const apptEnd = addMinutes(apptStart, apptDuration);
 
           if (
             (isBefore(slotStart, apptEnd) || isEqual(slotStart, apptEnd)) &&
             (isAfter(slotEnd, apptStart) || isEqual(slotEnd, apptStart)) &&
-            !(isEqual(slotEnd, apptStart)) && !(isEqual(slotStart, apptEnd))
+            !isEqual(slotEnd, apptStart) &&
+            !isEqual(slotStart, apptEnd)
           ) {
             conflictWithAppointment = true;
             break;
@@ -181,25 +225,24 @@ export async function getAvailableTimesAndProfessionals(
         }
         if (conflictWithAppointment) continue;
 
-        // Profissional está disponível!
-        availableSlots[slotTimeStr].push({
+        availableSlots[timeStr].push({
           id: pro.id,
           name: pro.display_name || "Profissional",
-          image_url: pro.profile_image_url
+          image_url: pro.profile_image_url,
         });
       }
 
-      // Se nenhum profissional ficou disponível, remove o horário
-      if (availableSlots[slotTimeStr].length === 0) {
-        delete availableSlots[slotTimeStr];
+      if (availableSlots[timeStr].length === 0) {
+        delete availableSlots[timeStr];
       }
     }
 
     return {
       success: true,
-      availableSlots
+      availableSlots,
+      allowNoPreference,
+      totalDuration,
     };
-
   } catch (error) {
     console.error("Error in getAvailableTimesAndProfessionals:", error);
     return { success: false, error: "Erro ao calcular disponibilidade" };

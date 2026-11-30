@@ -598,3 +598,147 @@ export async function cancelMySubscriptionAction() {
     };
   }
 }
+
+export interface SubscriptionInvoiceItem {
+  id: string;
+  mpPaymentId: string | null;
+  mpSubscriptionId: string | null;
+  plan: string;
+  billingCycle: string;
+  amount: number;
+  status: string;
+  paidAt: string | null;
+  periodStart: string | null;
+  periodEnd: string | null;
+  receiptUrl: string | null;
+  createdAt: string;
+}
+
+/**
+ * Lista e sincroniza (quando aplicável) as faturas da assinatura da organização logada.
+ */
+export async function getMySubscriptionInvoicesAction(): Promise<{
+  success: boolean;
+  invoices: SubscriptionInvoiceItem[];
+  error?: string;
+}> {
+  try {
+    const admin = await getCurrentAdmin();
+    if (!admin || !admin.organizationId) {
+      return { success: false, invoices: [], error: "Não autenticado." };
+    }
+
+    const org = await prisma.organization.findUnique({
+      where: { id: admin.organizationId },
+      select: {
+        id: true,
+        plan: true,
+        billing_cycle: true,
+        mp_subscription_id: true,
+        current_period_end: true,
+      },
+    });
+
+    if (!org) {
+      return { success: false, invoices: [], error: "Organização não encontrada." };
+    }
+
+    // Sincronização não-bloqueante de pagamentos autorizados no Mercado Pago
+    const token = process.env.MP_PLATFORM_ACCESS_TOKEN;
+    if (
+      token &&
+      org.mp_subscription_id &&
+      org.mp_subscription_id !== "MASTER_EXEMPT_LIFETIME"
+    ) {
+      try {
+        const res = await fetch(
+          `https://api.mercadopago.com/authorized_payments/search?preapproval_id=${encodeURIComponent(org.mp_subscription_id)}`,
+          {
+            headers: { Authorization: `Bearer ${token}` },
+            cache: "no-store",
+          },
+        );
+        if (res.ok) {
+          const data = await res.json();
+          const results: any[] = Array.isArray(data?.results) ? data.results : [];
+          for (const item of results) {
+            const mpPaymentId = item?.payment?.id
+              ? String(item.payment.id)
+              : item?.id
+                ? String(item.id)
+                : null;
+            const amount = Number(item?.transaction_amount ?? 0);
+            if (!mpPaymentId || amount <= 0) continue;
+
+            const rawStatus = String(item?.payment?.status || item?.status || "").toLowerCase();
+            const status =
+              rawStatus === "approved" || rawStatus === "processed"
+                ? "PAID"
+                : rawStatus === "rejected" || rawStatus === "cancelled"
+                  ? "FAILED"
+                  : rawStatus === "refunded"
+                    ? "REFUNDED"
+                    : "PENDING";
+
+            const paidDate = item?.debit_date || item?.date_created
+              ? new Date(item.debit_date || item.date_created)
+              : null;
+
+            await prisma.subscriptionInvoice.upsert({
+              where: { mp_payment_id: mpPaymentId },
+              create: {
+                organization_id: org.id,
+                mp_payment_id: mpPaymentId,
+                mp_subscription_id: org.mp_subscription_id,
+                plan: org.plan || "BASIC",
+                billing_cycle: org.billing_cycle || "monthly",
+                amount,
+                status,
+                paid_at: status === "PAID" ? paidDate || new Date() : null,
+                period_start: paidDate || new Date(),
+                period_end: org.current_period_end,
+              },
+              update: {
+                status,
+                paid_at: status === "PAID" ? paidDate || new Date() : undefined,
+              },
+            });
+          }
+        }
+      } catch (syncErr) {
+        console.warn("[GET_INVOICES_MP_SYNC]", syncErr);
+      }
+    }
+
+    const rows = await prisma.subscriptionInvoice.findMany({
+      where: { organization_id: org.id },
+      orderBy: [{ paid_at: "desc" }, { created_at: "desc" }],
+      take: 50,
+    });
+
+    return {
+      success: true,
+      invoices: rows.map((row) => ({
+        id: row.id,
+        mpPaymentId: row.mp_payment_id,
+        mpSubscriptionId: row.mp_subscription_id,
+        plan: row.plan,
+        billingCycle: row.billing_cycle,
+        amount: Number(row.amount),
+        status: row.status,
+        paidAt: row.paid_at ? row.paid_at.toISOString() : null,
+        periodStart: row.period_start ? row.period_start.toISOString() : null,
+        periodEnd: row.period_end ? row.period_end.toISOString() : null,
+        receiptUrl: row.receipt_url,
+        createdAt: row.created_at.toISOString(),
+      })),
+    };
+  } catch (error: any) {
+    console.error("[GET_MY_SUBSCRIPTION_INVOICES_ERROR]", error);
+    return {
+      success: false,
+      invoices: [],
+      error: "Erro ao carregar histórico de faturas.",
+    };
+  }
+}

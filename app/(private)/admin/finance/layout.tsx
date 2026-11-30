@@ -120,7 +120,7 @@ export default function FinanceLayout({
     return null; // Retorna nulo enquanto o useEffect faz o redirecionamento
   }
 
-  // Trava de segurança por plano (Módulo Financeiro disponível a partir do Plano Padrão)
+  // Trava de segurança por plano (Módulo Financeiro disponível a partir do Plano Básico)
   if (entitlements && !entitlements.hasFinance) {
     return (
       <>

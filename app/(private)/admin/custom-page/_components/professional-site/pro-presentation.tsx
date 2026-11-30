@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { compressImage } from "@/lib/image-utils";
 import { User, Link, ArrowInUpSquareHalf, X } from "@boxicons/react"
 import { useState, useEffect } from "react";
-import { uploadImageAction } from "@/app/actions/upload-image";
+import { isPendingDataUrl, normalizeExternalUrl } from "@/lib/custom-page-utils";
 import { toast } from "sonner";
 
 export function ProPresentation({ data, onChange, hasServices }: { data: any, onChange: (val: any) => void, hasServices?: boolean }) {
@@ -26,43 +26,41 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
 
   const handleProHeroImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      if (heroImages.length >= 5) {
-        toast.error("Você pode adicionar no máximo 5 imagens.");
-        return;
-      }
-      setIsUploading(true);
-      try {
-        const compressedBase64 = await compressImage(file, 1200);
-        const res = await uploadImageAction(compressedBase64, "professional");
-        if (res.success && res.url) {
-          onChange({
-            ...data,
-            proHeroImages: [...heroImages, res.url],
-            proHeroImage: heroImages.length === 0 ? res.url : data.proHeroImage
-          });
-        } else {
-          toast.error(res.error || "Erro ao fazer upload da imagem");
-        }
-      } catch (error) {
-        console.error("Erro ao processar imagem:", error);
-        toast.error("Erro inesperado ao processar imagem");
-      } finally {
-        setIsUploading(false);
-      }
+    e.target.value = "";
+    if (!file) return;
+
+    if (heroImages.length >= 5) {
+      toast.error("Você pode adicionar no máximo 5 imagens.");
+      return;
+    }
+
+    setIsUploading(true);
+    try {
+      const compressedBase64 = await compressImage(file, 1200);
+      onChange({
+        ...data,
+        proHeroImages: [...heroImages, compressedBase64],
+        proHeroImage: heroImages.length === 0 ? compressedBase64 : data.proHeroImage,
+      });
+    } catch (error) {
+      console.error("Erro ao processar imagem:", error);
+      toast.error("Erro inesperado ao processar imagem");
+    } finally {
+      setIsUploading(false);
     }
   };
 
   const handleAddUrl = () => {
-    if (!newUrl.trim()) return;
+    const normalized = normalizeExternalUrl(newUrl);
+    if (!normalized) return;
     if (heroImages.length >= 5) {
       toast.error("Você pode adicionar no máximo 5 imagens.");
       return;
     }
     onChange({
       ...data,
-      proHeroImages: [...heroImages, newUrl.trim()],
-      proHeroImage: heroImages.length === 0 ? newUrl.trim() : data.proHeroImage
+      proHeroImages: [...heroImages, normalized],
+      proHeroImage: heroImages.length === 0 ? normalized : data.proHeroImage
     });
     setNewUrl("");
   };
@@ -116,7 +114,13 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
                 {heroImages.map((img, idx) => (
                   <div key={idx} className="relative h-24 w-24 rounded-lg border border-border/50 overflow-hidden group">
                     <img src={img} alt={`Slide ${idx + 1}`} className="w-full h-full object-cover" />
+                    {isPendingDataUrl(img) && (
+                      <span className="absolute bottom-1 left-1 right-1 rounded bg-black/75 px-1 py-0.5 text-center text-[9px] font-medium text-amber-300">
+                        Ao salvar
+                      </span>
+                    )}
                     <button
+                      type="button"
                       onClick={() => handleRemoveImage(idx)}
                       className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity"
                       title="Remover imagem"

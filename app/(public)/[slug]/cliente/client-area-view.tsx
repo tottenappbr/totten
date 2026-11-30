@@ -7,11 +7,22 @@ import { cn } from "@/lib/utils";
 import { ArrowLeft, ArrowOutRightSquareHalf, Calendar, History, User, CheckCircle, Store, FileDetail, Plus, Trophy, ShoppingBag, ChevronDown, ChevronUp } from "@boxicons/react";
 import { Whatsapp } from "@boxicons/react";
 import { logoutClientSession } from "@/app/actions/client-auth";
-import { cancelPendingAppointment } from "@/app/actions/public-client";
+import { cancelPendingAppointment, rescheduleClientAppointment } from "@/app/actions/public-client";
+import { getAvailableTimesAndProfessionals } from "@/app/actions/availability";
 import { toast } from "sonner";
 import { DEFAULT_TERMS_OF_USE, DEFAULT_CLINIC_TERMS } from "@/lib/constants";
 import { Progress } from "@/components/ui/progress";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Calendar as DatePickerCalendar } from "@/components/ui/calendar";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ClientLoyalty } from "./_components/client-loyalty";
 import { ClientVoucherCard } from "./_components/client-voucher-card";
@@ -47,6 +58,15 @@ export function ClientAreaView({
   const [visiblePurchasesCount, setVisiblePurchasesCount] = useState(5);
   const [historySubTab, setHistorySubTab] = useState<"avulsas" | "pacotes" | "vouchers">("avulsas");
   const [isCancelling, setIsCancelling] = useState<string | null>(null);
+  const [cancelTarget, setCancelTarget] = useState<any | null>(null);
+  const [rescheduleTarget, setRescheduleTarget] = useState<any | null>(null);
+  const [rescheduleDate, setRescheduleDate] = useState<Date | undefined>(undefined);
+  const [rescheduleSlots, setRescheduleSlots] = useState<
+    Record<string, Array<{ id: string; name: string; image_url: string | null }>>
+  >({});
+  const [loadingRescheduleSlots, setLoadingRescheduleSlots] = useState(false);
+  const [selectedRescheduleTime, setSelectedRescheduleTime] = useState("");
+  const [isRescheduling, setIsRescheduling] = useState(false);
   const [historyPage, setHistoryPage] = useState(1);
   const [finishedPackagesPage, setFinishedPackagesPage] = useState(1);
   const historyItemsPerPage = 5;
@@ -76,6 +96,12 @@ export function ClientAreaView({
   const historyStandalone = data.historyStandalone || [];
   const historyVouchers = data.historyVouchers || [];
   const clinicPhone = data.clinicPhone;
+  const bookingRules = data.bookingRules || {
+    clientCancelRescheduleHours: 2,
+    allowClientReschedule: true,
+    cancellationPolicy: "",
+    futureBookingLimitDays: 30,
+  };
   const termsText = org?.settings?.clinic_terms_of_use || org?.settings?.terms_of_use || DEFAULT_CLINIC_TERMS;
   const isLoyaltyActive = !!(data.loyaltyInfo && data.loyaltyInfo.success && data.loyaltyInfo.active && data.loyaltyInfo.enrolled);
 
@@ -113,40 +139,153 @@ export function ClientAreaView({
     whatsappLink = `https://wa.me/${whatsappNumber}`;
   }
 
-  const handleCancel = async (appointment: any) => {
-    if (appointment.status === "PENDENTE") {
-      // API call
-      setIsCancelling(appointment.id);
-      try {
-        const res = await cancelPendingAppointment(org.slug, client.id, appointment.id);
-        if (res.success) {
-          toast.success("Agendamento cancelado com sucesso!");
-          router.refresh();
-        } else {
-          toast.error(res.error || "Não foi possível cancelar.");
-        }
-      } catch (err) {
-        toast.error("Erro de conexão ao cancelar.");
-      } finally {
-        setIsCancelling(null);
+  const formatDateYmd = (date: Date) => {
+    const y = date.getFullYear();
+    const m = String(date.getMonth() + 1).padStart(2, "0");
+    const d = String(date.getDate()).padStart(2, "0");
+    return `${y}-${m}-${d}`;
+  };
+
+  const getAppointmentActionPolicy = (appt: any) => {
+    const canOnlineByStatus = ["PENDENTE", "SOLICITADO", "CONFIRMADO"].includes(appt.status);
+    const limitHours = Number(bookingRules.clientCancelRescheduleHours ?? 2);
+    const hoursUntil = (new Date(appt.date_time).getTime() - Date.now()) / 3600000;
+    const withinDeadline = limitHours === 0 || (limitHours > 0 && hoursUntil >= limitHours);
+    const canCancelOnline = canOnlineByStatus && limitHours >= 0 && withinDeadline;
+    const canRescheduleOnline =
+      canOnlineByStatus &&
+      bookingRules.allowClientReschedule !== false &&
+      limitHours >= 0 &&
+      withinDeadline;
+
+    return { limitHours, withinDeadline, canCancelOnline, canRescheduleOnline };
+  };
+
+  const loadSlotsForReschedule = async (appt: any, dateObj: Date) => {
+    setLoadingRescheduleSlots(true);
+    setSelectedRescheduleTime("");
+    try {
+      const additionalIds = Array.isArray(appt.additional_services)
+        ? appt.additional_services.map((s: any) => s?.id).filter(Boolean)
+        : [];
+      const serviceIds = [appt.service_id, ...additionalIds].filter(Boolean);
+      const res = await getAvailableTimesAndProfessionals(
+        org.slug,
+        serviceIds,
+        formatDateYmd(dateObj),
+        appt.id
+      );
+      if (res.success && res.availableSlots) {
+        setRescheduleSlots(res.availableSlots);
+      } else {
+        setRescheduleSlots({});
+        if (res.error) toast.error(res.error);
       }
-    } else {
-      // Redirect to whatsapp
-      if (whatsappLink) {
-        window.open(`${whatsappLink}?text=Olá! Gostaria de cancelar meu agendamento do dia ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(appointment.date_time))}.`, "_blank");
+    } catch {
+      setRescheduleSlots({});
+      toast.error("Erro ao buscar horários disponíveis.");
+    } finally {
+      setLoadingRescheduleSlots(false);
+    }
+  };
+
+  const handleConfirmCancel = async () => {
+    if (!cancelTarget) return;
+    setIsCancelling(cancelTarget.id);
+    try {
+      const res = await cancelPendingAppointment(org.slug, client.id, cancelTarget.id);
+      if (res.success) {
+        toast.success("Agendamento cancelado com sucesso!");
+        setCancelTarget(null);
+        router.refresh();
+      } else {
+        toast.error(res.error || "Não foi possível cancelar.");
       }
+    } catch {
+      toast.error("Erro de conexão ao cancelar.");
+    } finally {
+      setIsCancelling(null);
+    }
+  };
+
+  const handleCancel = (appointment: any) => {
+    const policy = getAppointmentActionPolicy(appointment);
+    if (policy.canCancelOnline) {
+      setCancelTarget(appointment);
+      return;
+    }
+
+    const reason =
+      policy.limitHours < 0
+        ? "O cancelamento online está desabilitado."
+        : !policy.withinDeadline && policy.limitHours > 0
+          ? `Cancelamentos online exigem ${policy.limitHours}h de antecedência.`
+          : "Entre em contato pelo WhatsApp para cancelar.";
+    toast.info(reason);
+
+    if (whatsappLink) {
+      window.open(
+        `${whatsappLink}?text=Olá! Gostaria de cancelar meu agendamento do dia ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(appointment.date_time))}.`,
+        "_blank"
+      );
     }
   };
 
   const handleReschedule = (appointment: any) => {
-    if (appointment.status === "PENDENTE") {
-      // Cancele e direcione pra agendar
-      toast.info("Por favor, cancele o agendamento atual e realize um novo.");
-    } else {
-      // Redirect to whatsapp
-      if (whatsappLink) {
-        window.open(`${whatsappLink}?text=Olá! Gostaria de remarcar meu agendamento do dia ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(appointment.date_time))}.`, "_blank");
+    const policy = getAppointmentActionPolicy(appointment);
+    if (policy.canRescheduleOnline) {
+      const todayMidnight = new Date();
+      todayMidnight.setHours(0, 0, 0, 0);
+      const apptDate = new Date(appointment.date_time);
+      apptDate.setHours(0, 0, 0, 0);
+      const initialDate = apptDate >= todayMidnight ? apptDate : todayMidnight;
+
+      setRescheduleTarget(appointment);
+      setRescheduleDate(initialDate);
+      setRescheduleSlots({});
+      setSelectedRescheduleTime("");
+      loadSlotsForReschedule(appointment, initialDate);
+      return;
+    }
+
+    const reason =
+      bookingRules.allowClientReschedule === false || policy.limitHours < 0
+        ? "A remarcação online está desabilitada."
+        : !policy.withinDeadline && policy.limitHours > 0
+          ? `Remarcações online exigem ${policy.limitHours}h de antecedência.`
+          : "Entre em contato pelo WhatsApp para remarcar.";
+    toast.info(reason);
+
+    if (whatsappLink) {
+      window.open(
+        `${whatsappLink}?text=Olá! Gostaria de remarcar meu agendamento do dia ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(appointment.date_time))}.`,
+        "_blank"
+      );
+    }
+  };
+
+  const handleConfirmReschedule = async () => {
+    if (!rescheduleTarget || !rescheduleDate || !selectedRescheduleTime) return;
+    setIsRescheduling(true);
+    try {
+      const res = await rescheduleClientAppointment(
+        org.slug,
+        client.id,
+        rescheduleTarget.id,
+        formatDateYmd(rescheduleDate),
+        selectedRescheduleTime
+      );
+      if (res.success) {
+        toast.success("Agendamento remarcado com sucesso!");
+        setRescheduleTarget(null);
+        router.refresh();
+      } else {
+        toast.error(res.error || "Não foi possível remarcar.");
       }
+    } catch {
+      toast.error("Erro de conexão ao remarcar.");
+    } finally {
+      setIsRescheduling(false);
     }
   };
 
@@ -351,6 +490,16 @@ export function ClientAreaView({
                       const month = new Intl.DateTimeFormat("pt-BR", { month: "short" }).format(dateObj).toUpperCase();
                       const weekday = new Intl.DateTimeFormat("pt-BR", { weekday: "long" }).format(dateObj).split('-')[0];
                       const time = new Intl.DateTimeFormat("pt-BR", { hour: "2-digit", minute: "2-digit" }).format(dateObj);
+                      const policy = getAppointmentActionPolicy(appt);
+                      const additionalCount = Array.isArray(appt.additional_services) ? appt.additional_services.length : 0;
+                      const statusMeta =
+                        appt.status === "PENDENTE"
+                          ? { label: "Pendente", className: "bg-amber-100 text-amber-700" }
+                          : appt.status === "SOLICITADO"
+                            ? { label: "Aguardando Pagamento", className: "bg-orange-100 text-orange-700" }
+                            : appt.status === "CONFIRMADO"
+                              ? { label: "Confirmado", className: "bg-emerald-100 text-emerald-700" }
+                              : { label: "Agendado", className: "bg-blue-100 text-blue-700" };
 
                       return (
                         <div key={appt.id} className="flex flex-col sm:flex-row overflow-hidden rounded-3xl bg-white border shadow-sm transition-all hover:shadow-md">
@@ -367,13 +516,23 @@ export function ClientAreaView({
                               <div>
                                 <span className={cn(
                                   "inline-block px-2 py-1 rounded-md text-[10px] font-bold uppercase mb-2",
-                                  appt.status === "PENDENTE" ? "bg-amber-100 text-amber-700" : "bg-blue-100 text-blue-700"
+                                  statusMeta.className
                                 )}>
-                                  {appt.status === "PENDENTE" ? "Pendente" : "Agendado"}
+                                  {statusMeta.label}
                                 </span>
                                 <h4 className="font-black text-lg leading-tight text-slate-800">
-                                  {appt.service?.name}
+                                  {appt.snapshot_service_name || appt.service?.name}
                                 </h4>
+                                {additionalCount > 0 && (
+                                  <p className="text-[11px] font-medium text-muted-foreground mt-0.5">
+                                    Inclui +{additionalCount} serviço{additionalCount > 1 ? "s" : ""} adicional{additionalCount > 1 ? "is" : ""}
+                                  </p>
+                                )}
+                                {!policy.withinDeadline && policy.limitHours > 0 && (
+                                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200/70 rounded-md px-2 py-1 mt-2">
+                                    Prazo online encerrado ({policy.limitHours}h antes) — altere pelo WhatsApp
+                                  </p>
+                                )}
                                 {appt.package && (
                                   <p className="text-xs font-semibold text-blue-600 mt-1">
                                     Pacote: {appt.package.name}
@@ -1027,6 +1186,17 @@ export function ClientAreaView({
                   <FileDetail className="h-5 w-5 opacity-70" /> Termos de Uso e Políticas
                 </h3>
 
+                {bookingRules.cancellationPolicy?.trim() && (
+                  <div className="bg-white border rounded-2xl p-6 shadow-sm space-y-2">
+                    <h4 className="font-bold text-sm text-slate-900">
+                      Política de Cancelamento e Reagendamento
+                    </h4>
+                    <p className="text-sm text-muted-foreground whitespace-pre-line leading-relaxed">
+                      {bookingRules.cancellationPolicy}
+                    </p>
+                  </div>
+                )}
+
                 <div className="bg-white border rounded-2xl p-6 shadow-sm">
                   <TermsOfUseBox text={termsText} requirePrepayment={false} className="border-none p-0 bg-transparent text-sm text-muted-foreground max-h-none overflow-visible" />
                 </div>
@@ -1035,6 +1205,141 @@ export function ClientAreaView({
           </div>
         </Tabs>
       </div>
+
+      {/* Modal de Confirmação de Cancelamento */}
+      <Dialog open={!!cancelTarget} onOpenChange={(open) => !open && setCancelTarget(null)}>
+        <DialogContent className="sm:max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle>Cancelar Agendamento</DialogTitle>
+            <DialogDescription>
+              Tem certeza que deseja cancelar o atendimento de{" "}
+              <strong className="text-foreground">
+                {cancelTarget?.snapshot_service_name || cancelTarget?.service?.name}
+              </strong>
+              {cancelTarget?.date_time
+                ? ` marcado para ${new Intl.DateTimeFormat("pt-BR", { dateStyle: "short", timeStyle: "short" }).format(new Date(cancelTarget.date_time))}`
+                : ""}
+              ? O horário será liberado na agenda.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setCancelTarget(null)}
+              disabled={!!isCancelling}
+            >
+              Manter Horário
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              onClick={handleConfirmCancel}
+              disabled={!!isCancelling}
+            >
+              {isCancelling ? "Cancelando..." : "Confirmar Cancelamento"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      {/* Modal de Remarcação */}
+      <Dialog
+        open={!!rescheduleTarget}
+        onOpenChange={(open) => {
+          if (!open) {
+            setRescheduleTarget(null);
+            setSelectedRescheduleTime("");
+          }
+        }}
+      >
+        <DialogContent className="sm:max-w-lg rounded-2xl max-h-[90vh] overflow-y-auto">
+          <DialogHeader>
+            <DialogTitle>Remarcar Agendamento</DialogTitle>
+            <DialogDescription>
+              Escolha uma nova data e horário para{" "}
+              <strong className="text-foreground">
+                {rescheduleTarget?.snapshot_service_name || rescheduleTarget?.service?.name}
+              </strong>
+              .
+            </DialogDescription>
+          </DialogHeader>
+
+          <div className="space-y-4 py-2">
+            <div className="flex justify-center border rounded-xl p-2 bg-muted/20">
+              <DatePickerCalendar
+                mode="single"
+                selected={rescheduleDate}
+                onSelect={(date) => {
+                  if (date && rescheduleTarget) {
+                    setRescheduleDate(date);
+                    loadSlotsForReschedule(rescheduleTarget, date);
+                  }
+                }}
+                disabled={(date) => {
+                  const today = new Date();
+                  today.setHours(0, 0, 0, 0);
+                  const maxDate = new Date(today);
+                  maxDate.setDate(maxDate.getDate() + Number(bookingRules.futureBookingLimitDays ?? 30));
+                  return date < today || date > maxDate;
+                }}
+              />
+            </div>
+
+            <div className="space-y-2">
+              <p className="text-xs font-semibold uppercase tracking-wider text-muted-foreground">
+                Horários disponíveis
+              </p>
+              {loadingRescheduleSlots ? (
+                <div className="grid grid-cols-4 gap-2">
+                  {Array.from({ length: 8 }).map((_, idx) => (
+                    <Skeleton key={idx} className="h-9 w-full rounded-lg" />
+                  ))}
+                </div>
+              ) : Object.keys(rescheduleSlots).length === 0 ? (
+                <p className="text-sm text-muted-foreground py-3 text-center border border-dashed rounded-xl">
+                  Nenhum horário disponível nesta data. Tente outro dia.
+                </p>
+              ) : (
+                <div className="grid grid-cols-4 gap-2 max-h-44 overflow-y-auto pr-1">
+                  {Object.keys(rescheduleSlots)
+                    .sort()
+                    .map((slot) => (
+                      <Button
+                        key={slot}
+                        type="button"
+                        size="sm"
+                        variant={selectedRescheduleTime === slot ? "default" : "outline"}
+                        onClick={() => setSelectedRescheduleTime(slot)}
+                        className="rounded-lg font-semibold"
+                      >
+                        {slot}
+                      </Button>
+                    ))}
+                </div>
+              )}
+            </div>
+          </div>
+
+          <DialogFooter className="gap-2 sm:gap-0">
+            <Button
+              type="button"
+              variant="outline"
+              onClick={() => setRescheduleTarget(null)}
+              disabled={isRescheduling}
+            >
+              Fechar
+            </Button>
+            <Button
+              type="button"
+              onClick={handleConfirmReschedule}
+              disabled={!selectedRescheduleTime || isRescheduling || loadingRescheduleSlots}
+            >
+              {isRescheduling ? "Remarcando..." : "Confirmar Novo Horário"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       {/* Bottom Navigation Mobile */}
       <div className="md:hidden fixed bottom-6 left-4 right-4 z-50">

@@ -36,10 +36,11 @@ model Organization {
   loyalty_transactions LoyaltyTransaction[]
   client_vouchers     ClientVoucher[]
 
-  working_hours       WorkingHour[]
-  schedule_exceptions ScheduleException[]
-  schedule_rules      ScheduleRule[]
-  schedule_blocks     ScheduleBlock[]
+  working_hours         WorkingHour[]
+  schedule_exceptions   ScheduleException[]
+  schedule_rules        ScheduleRule[]
+  schedule_blocks       ScheduleBlock[]
+  subscription_invoices SubscriptionInvoice[]
 
   // Assinatura Totten (SaaS)
   plan                 String?                     @default("TRIAL") // TRIAL, BASIC, MEDIUM, ADVANCED
@@ -137,6 +138,24 @@ model Settings {
   show_team             Boolean @default(true)
   show_team_likes       Boolean @default(true)
   package_validity_mode String  @default("ACQUISITION")
+
+  // Regras avançadas de agendamento online, exibição e automação
+  min_advance_booking_minutes       Int     @default(30)
+  max_concurrent_client_appointments Int    @default(3)
+  client_cancel_reschedule_hours    Int     @default(2)
+  allow_client_reschedule           Boolean @default(true)
+  auto_complete_after_end           Boolean @default(false)
+  allow_no_preference_professional  Boolean @default(true)
+  allow_multiple_services           Boolean @default(false)
+  show_birth_date_on_booking        Boolean @default(false)
+  require_birth_date_on_booking     Boolean @default(false)
+  show_whatsapp_after_booking       Boolean @default(true)
+  show_whatsapp_pix_receipt         Boolean @default(true)
+  pix_expiration_minutes            Int     @default(20)
+  post_booking_message              String? @db.Text
+  cancellation_policy               String? @db.Text
+  custom_booking_fields             Json?
+  whatsapp_automation_config        Json?
 
   // Integração Mercado Pago (OAuth)
   mp_access_token       String? @db.Text
@@ -418,6 +437,11 @@ model Appointment {
   // Mercado Pago PIX Payment Info
   mp_payment_id             String?
   mp_payment_status         String?
+  pix_expires_at            DateTime?
+
+  // Múltiplos serviços e campos personalizados do agendamento
+  additional_services       Json?
+  custom_fields_answers     Json?
 
   client       Client       @relation(fields: [client_id], references: [id], onDelete: Cascade)
   organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
@@ -429,6 +453,7 @@ model Appointment {
   vouchers     ClientVoucher[]
 
   @@index([organization_id, date_time])
+  @@index([organization_id, status, pix_expires_at])
   @@index([client_id, date_time])
   @@index([recurrence_id])
   @@index([mp_payment_id])
@@ -815,4 +840,25 @@ model LoyaltyTransaction {
   @@index([client_id, created_at])
   @@index([organization_id, created_at])
   @@map("loyalty_transactions")
+}
+
+model SubscriptionInvoice {
+  id                 String       @id @default(cuid())
+  organization_id    String
+  mp_payment_id      String?      @unique
+  mp_subscription_id String?
+  plan               String
+  billing_cycle      String       @default("monthly")
+  amount             Decimal      @db.Decimal(10, 2)
+  status             String       @default("PAID") // PAID, PENDING, FAILED, REFUNDED
+  paid_at            DateTime?
+  period_start       DateTime?
+  period_end         DateTime?
+  receipt_url        String?
+  created_at         DateTime     @default(now())
+
+  organization       Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+
+  @@index([organization_id, created_at])
+  @@map("subscription_invoices")
 }

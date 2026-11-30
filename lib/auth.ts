@@ -88,7 +88,7 @@ export async function requireAuth(): Promise<AuthenticatedAdmin> {
 
 /**
  * 🔒 Garante que há um admin logado COM permissão financeira (OWNER ou permissão FINANCE)
- * e que o plano da organização contempla o módulo Financeiro (Plano Padrão+).
+ * e que o plano da organização contempla o módulo Financeiro (Plano Básico+).
  * Lança AuthError (401) se não autenticado ou ForbiddenError (403) se não autorizado.
  */
 export async function requireFinancePermission(): Promise<AuthenticatedAdmin> {

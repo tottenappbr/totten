@@ -2005,12 +2005,34 @@ export type CreateClientAppointmentInput = {
   phone: string;
   cpf?: string;
   email?: string;
+  birthDate?: string;
   serviceId?: string;
-  date: string; // ISO date or yyyy-MM-dd
+  additionalServiceIds?: string[];
+  date: string; // yyyy-MM-dd
   time: string; // HH:mm
   professionalId: string;
   notes?: string;
+  customFieldsAnswers?: { fieldId: string; label: string; value: string }[];
 };
+
+function parseOptionalBirthDate(raw?: string): Date | null {
+  if (!raw || typeof raw !== "string") return null;
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+
+  // Aceita YYYY-MM-DD ou DD/MM/YYYY
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const parsed = new Date(`${trimmed}T12:00:00.000Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  const brMatch = trimmed.match(/^(\d{2})\/(\d{2})\/(\d{4})$/);
+  if (brMatch) {
+    const [, dd, mm, yyyy] = brMatch;
+    const parsed = new Date(`${yyyy}-${mm}-${dd}T12:00:00.000Z`);
+    return Number.isNaN(parsed.getTime()) ? null : parsed;
+  }
+  return null;
+}
 
 export async function createClientAppointmentAction(input: CreateClientAppointmentInput) {
   try {
@@ -2018,7 +2040,7 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
       where: { slug: input.slug },
       include: {
         settings: true,
-      }
+      },
     });
 
     if (!org) {
@@ -2042,7 +2064,56 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
       };
     }
 
+    // Expira PIX vencido antes de validar limites/horários
+    const { expirePendingPixAppointments } = await import(
+      "@/lib/server/services/appointments/appointment-lifecycle.service"
+    );
+    await expirePendingPixAppointments(org.id).catch(() => {});
+
     const tenantPrisma = getTenantPrisma(org.id);
+    const orgSettings: any = org.settings || {};
+
+    // Valida Data de Nascimento se obrigatória
+    const parsedBirthDate = parseOptionalBirthDate(input.birthDate);
+    if (
+      orgSettings.show_birth_date_on_booking &&
+      orgSettings.require_birth_date_on_booking &&
+      !parsedBirthDate
+    ) {
+      return {
+        success: false,
+        error: "Informe uma data de nascimento válida.",
+      };
+    }
+
+    // Valida Campos Personalizados obrigatórios
+    const {
+      MAX_CUSTOM_ANSWER_LENGTH,
+      MAX_MULTIPLE_SERVICES,
+      normalizeCustomBookingFields,
+    } = await import("@/lib/booking-fields");
+    const configuredFields = normalizeCustomBookingFields(
+      orgSettings.custom_booking_fields,
+    );
+    const incomingAnswers = Array.isArray(input.customFieldsAnswers)
+      ? input.customFieldsAnswers
+      : [];
+    const sanitizedAnswers = configuredFields
+      .map((field) => {
+        const match = incomingAnswers.find((a) => a?.fieldId === field.id);
+        const val = typeof match?.value === "string"
+          ? match.value.trim().slice(0, MAX_CUSTOM_ANSWER_LENGTH)
+          : "";
+        return { fieldId: field.id, label: field.label, value: val, required: field.required };
+      });
+
+    const missingField = sanitizedAnswers.find((a) => a.required && !a.value);
+    if (missingField) {
+      return {
+        success: false,
+        error: `Preencha o campo obrigatório: "${missingField.label}".`,
+      };
+    }
 
     // Encontrar ou criar cliente buscando por WhatsApp ou CPF (se fornecido)
     const clientSearchOr: any[] = [{ phone_whatsapp: input.phone }];
@@ -2068,16 +2139,20 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
           phone_whatsapp: input.phone,
           cpf: input.cpf && input.cpf.trim() !== "" ? input.cpf : null,
           email: input.email || null,
+          birth_date: parsedBirthDate,
           organization_id: org.id,
-          source: "SELF_SERVICE"
+          source: "SELF_SERVICE",
         },
       });
     } else {
-      // Se o cliente já existia e preencheu CPF novo, atualiza apenas se ele não tinha CPF
-      if (input.cpf && !client.cpf) {
+      const clientUpdates: any = {};
+      if (input.cpf && !client.cpf) clientUpdates.cpf = input.cpf;
+      if (parsedBirthDate && !client.birth_date) clientUpdates.birth_date = parsedBirthDate;
+      if (input.email && !client.email) clientUpdates.email = input.email;
+      if (Object.keys(clientUpdates).length > 0) {
         await tenantPrisma.client.update({
           where: { id: client.id },
-          data: { cpf: input.cpf },
+          data: clientUpdates,
         });
       }
     }
@@ -2086,54 +2161,132 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
       return { success: false, error: "Serviço não informado." };
     }
 
-    const service = await tenantPrisma.service.findUnique({
-      where: { id: input.serviceId },
+    const service = await tenantPrisma.service.findFirst({
+      where: { id: input.serviceId, organization_id: org.id, active: true },
     });
 
     if (!service) {
       return { success: false, error: "Serviço não encontrado." };
     }
 
-    // Date/Time parsing
-    const [year, month, day] = input.date.split("-").map(Number);
-    const [hours, minutes] = input.time.split(":").map(Number);
-    const appointmentDateTime = new Date(year, month - 1, day, hours, minutes);
+    // Múltiplos serviços (se habilitado pela clínica)
+    let extraServices: any[] = [];
+    if (
+      orgSettings.allow_multiple_services &&
+      Array.isArray(input.additionalServiceIds) &&
+      input.additionalServiceIds.length > 0
+    ) {
+      const uniqueExtraIds = Array.from(
+        new Set(input.additionalServiceIds.filter((id) => id && id !== service.id)),
+      ).slice(0, MAX_MULTIPLE_SERVICES - 1);
 
-    // Se professionalId for "ANY", seleciona de forma inteligente:
-    // 1. Apenas profissionais habilitados para o serviço
-    // 2. Que realmente estejam livres no horário solicitado
-    // 3. Balanceando a carga (prioriza quem tem menos agendamentos no dia)
+      if (uniqueExtraIds.length > 0) {
+        extraServices = await tenantPrisma.service.findMany({
+          where: {
+            id: { in: uniqueExtraIds },
+            organization_id: org.id,
+            active: true,
+          },
+        });
+      }
+    }
+
+    const allSelectedServices = [service, ...extraServices];
+    const allServiceIds = allSelectedServices.map((s) => s.id);
+    const totalDuration = allSelectedServices.reduce(
+      (sum, s) => sum + (Number(s.duration) || 60),
+      0,
+    );
+    const totalPrice = allSelectedServices.reduce(
+      (sum, s) => sum + Number(s.price || 0),
+      0,
+    );
+    const combinedServiceName = allSelectedServices.map((s) => s.name).join(" + ");
+    const additionalServicesSnapshot = extraServices.map((s) => ({
+      id: s.id,
+      name: s.name,
+      price: Number(s.price),
+      duration: Number(s.duration),
+    }));
+
+    // Date/Time parsing consistente com fuso América/São_Paulo
+    const appointmentDateTime = new Date(`${input.date}T${input.time}:00-03:00`);
+    if (Number.isNaN(appointmentDateTime.getTime())) {
+      return { success: false, error: "Data ou horário inválido." };
+    }
+
+    // Valida antecedência mínima para agendar
+    const minAdvanceMinutes = orgSettings.min_advance_booking_minutes ?? 30;
+    if (
+      minAdvanceMinutes > 0 &&
+      appointmentDateTime.getTime() < Date.now() + minAdvanceMinutes * 60000
+    ) {
+      return {
+        success: false,
+        error: `Este estabelecimento exige antecedência mínima de ${minAdvanceMinutes} minutos para agendamento online.`,
+      };
+    }
+
+    // Valida limite de agendamentos simultâneos futuros por cliente
+    const maxConcurrent = orgSettings.max_concurrent_client_appointments ?? 3;
+    if (maxConcurrent > 0) {
+      const futureActiveCount = await tenantPrisma.appointment.count({
+        where: {
+          organization_id: org.id,
+          client_id: client.id,
+          date_time: { gte: new Date() },
+          status: {
+            in: [
+              AppointmentStatus.PENDENTE,
+              AppointmentStatus.SOLICITADO,
+              AppointmentStatus.CONFIRMADO,
+            ],
+          },
+        },
+      });
+
+      if (futureActiveCount >= maxConcurrent) {
+        return {
+          success: false,
+          error: `Você atingiu o limite máximo de ${maxConcurrent} agendamento(s) futuro(s) simultâneo(s).`,
+        };
+      }
+    }
+
+    // Seleção automática inteligente caso professionalId === "ANY"
     let finalProfessionalId = input.professionalId;
-    if (finalProfessionalId === "ANY") {
-      const startOfDayDate = new Date(year, month - 1, day, 0, 0, 0);
-      const endOfDayDate = new Date(year, month - 1, day, 23, 59, 59);
-      const apptEnd = new Date(appointmentDateTime.getTime() + (service.duration || 60) * 60000);
+    if (!finalProfessionalId || finalProfessionalId === "ANY") {
+      const { getBrasiliaDayRange } = await import("@/lib/date-utils");
+      const { startOfDay: startOfDayDate, endOfDay: endOfDayDate } = getBrasiliaDayRange(input.date);
+      const apptEnd = new Date(appointmentDateTime.getTime() + totalDuration * 60000);
 
       const candidatePros = await tenantPrisma.admin.findMany({
         where: {
           organizations: { some: { id: org.id } },
           active: true,
-          OR: [
-            { role: "OWNER" },
-            { services: { some: { id: service.id } } }
-          ]
         },
         include: {
+          services: { select: { id: true } },
           appointments: {
             where: {
               date_time: {
                 gte: startOfDayDate,
                 lte: endOfDayDate,
               },
-              status: { notIn: [AppointmentStatus.CANCELADO] }
-            }
-          }
-        }
+              status: { notIn: [AppointmentStatus.CANCELADO] },
+            },
+          },
+        },
       });
 
-      // Filtra os que não têm sobreposição de horário no momento
-      const freePros = candidatePros.filter(pro => {
-        const hasConflict = pro.appointments.some(appt => {
+      const eligiblePros = candidatePros.filter((pro) => {
+        if (pro.role === "OWNER" && pro.services.length === 0) return true;
+        const proServiceIds = new Set(pro.services.map((s) => s.id));
+        return allServiceIds.every((id) => proServiceIds.has(id));
+      });
+
+      const freePros = eligiblePros.filter((pro) => {
+        const hasConflict = pro.appointments.some((appt) => {
           const aStart = new Date(appt.date_time);
           const aDuration = appt.snapshot_service_duration || 60;
           const aEnd = new Date(aStart.getTime() + aDuration * 60000);
@@ -2142,20 +2295,28 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
         return !hasConflict;
       });
 
-      const pool = freePros.length > 0 ? freePros : candidatePros;
+      const pool = freePros.length > 0 ? freePros : eligiblePros;
       if (pool.length > 0) {
-        // Ordena por menor quantidade de agendamentos no dia (balanceamento de carga)
         pool.sort((a, b) => a.appointments.length - b.appointments.length);
         finalProfessionalId = pool[0].id;
       }
     }
 
-    const autoConfirm = org.settings?.auto_confirm_appointments ?? true;
-    const isMpPix = org.settings?.pix_payment_type === "MERCADO_PAGO" && !!org.settings?.mp_access_token;
-    // Se exigir pré-pagamento com Mercado Pago, o status inicial fica PENDENTE_PAGAMENTO (ou SOLICITADO) até que o webhook aprove
+    const autoConfirm = orgSettings.auto_confirm_appointments ?? true;
+    const isMpPix =
+      orgSettings.require_prepayment !== false &&
+      orgSettings.pix_payment_type === "MERCADO_PAGO" &&
+      !!orgSettings.mp_access_token;
+
     const initialStatus = isMpPix
       ? AppointmentStatus.SOLICITADO
-      : (autoConfirm ? AppointmentStatus.CONFIRMADO : AppointmentStatus.SOLICITADO);
+      : autoConfirm
+        ? AppointmentStatus.CONFIRMADO
+        : AppointmentStatus.SOLICITADO;
+
+    const storedAnswers = sanitizedAnswers
+      .filter((a) => a.value.length > 0)
+      .map(({ fieldId, label, value }) => ({ fieldId, label, value }));
 
     const appointment = await tenantPrisma.appointment.create({
       data: {
@@ -2167,9 +2328,15 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
         package_id: null,
         organization_id: org.id,
         professional_id: finalProfessionalId,
-        snapshot_service_name: service.name,
-        snapshot_service_price: service.price,
-        snapshot_service_duration: service.duration,
+        snapshot_service_name: combinedServiceName,
+        snapshot_service_price: totalPrice,
+        snapshot_service_duration: totalDuration,
+        additional_services:
+          additionalServicesSnapshot.length > 0
+            ? (additionalServicesSnapshot as any)
+            : undefined,
+        custom_fields_answers:
+          storedAnswers.length > 0 ? (storedAnswers as any) : undefined,
       },
     });
 
@@ -2181,17 +2348,17 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
       expiresAt?: string;
     } | null = null;
 
-    // Se a organização usar Mercado Pago para o sinal, gera a cobrança PIX imediata
     if (isMpPix) {
       try {
         const { MercadoPagoService } = await import("@/lib/server/services/payments/mercadopago.service");
-        const depositAmount = Number(service.price) / 2;
+        const depositAmount = totalPrice / 2;
 
         pixPaymentData = await MercadoPagoService.createPixPayment({
           organizationId: org.id,
           appointmentId: appointment.id,
           amount: depositAmount,
-          description: `Sinal: ${service.name} - ${org.name || "Totten"}`,
+          description: `Sinal: ${combinedServiceName} - ${org.name || "Totten"}`,
+          expirationMinutes: orgSettings.pix_expiration_minutes ?? 20,
           payer: {
             email: input.email || client.email || "cliente@totten.com.br",
             firstName: input.firstName || client.name,
@@ -2200,8 +2367,6 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
         });
       } catch (mpError: any) {
         console.error("[MERCADO_PAGO] Erro ao gerar PIX:", mpError);
-        // Mesmo se houver erro ao gerar o PIX no MP, não quebramos a criação do agendamento,
-        // apenas retornamos sem os dados dinâmicos do PIX
       }
     }
 
@@ -2231,8 +2396,10 @@ export async function checkClientAppointmentPaymentStatusAction(appointmentId: s
       where: { id: appointmentId },
       select: {
         id: true,
+        organization_id: true,
         status: true,
         mp_payment_status: true,
+        pix_expires_at: true,
         has_charge: true,
       },
     });
@@ -2241,13 +2408,35 @@ export async function checkClientAppointmentPaymentStatusAction(appointmentId: s
       return { success: false, error: "Agendamento não encontrado." };
     }
 
-    const isPaid = appointment.status === AppointmentStatus.CONFIRMADO ||
+    const isPaid =
+      appointment.status === AppointmentStatus.CONFIRMADO ||
       appointment.mp_payment_status === "approved" ||
       appointment.has_charge;
+
+    if (
+      !isPaid &&
+      appointment.status === AppointmentStatus.SOLICITADO &&
+      appointment.pix_expires_at &&
+      new Date(appointment.pix_expires_at) <= new Date()
+    ) {
+      const { expirePendingPixAppointments } = await import(
+        "@/lib/server/services/appointments/appointment-lifecycle.service"
+      );
+      await expirePendingPixAppointments(appointment.organization_id);
+
+      return {
+        success: true,
+        isPaid: false,
+        expired: true,
+        status: AppointmentStatus.CANCELADO,
+        mpStatus: "expired",
+      };
+    }
 
     return {
       success: true,
       isPaid,
+      expired: appointment.status === AppointmentStatus.CANCELADO && appointment.mp_payment_status === "expired",
       status: appointment.status,
       mpStatus: appointment.mp_payment_status,
     };

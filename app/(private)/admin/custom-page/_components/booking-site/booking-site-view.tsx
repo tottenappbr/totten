@@ -53,11 +53,18 @@ export function BookingSiteView({
   slug,
   hasSlugChanged,
   onSlugSaved,
+  onSavedSettings,
 }: {
   profile?: any;
   slug?: string;
   hasSlugChanged?: boolean;
   onSlugSaved?: (newSlug: string) => void;
+  onSavedSettings?: (summary: {
+    showPackages: boolean;
+    requirePrepayment: boolean;
+    pixPaymentType: string;
+    hasPixKey: boolean;
+  }) => void;
 }) {
   const isMobile = useIsMobile();
   const [isLoadingSettings, setIsLoadingSettings] = useState(true);
@@ -106,6 +113,7 @@ export function BookingSiteView({
             termsText: res.data.termsOfUse || DEFAULT_TERMS_OF_USE,
             pixKey: res.data.pixKey || "",
             paymentInstructions: res.data.paymentInstructions || "Agendamento confirmado com sucesso!\n\nRecebi seu pagamento e seu horário está oficialmente reservado.\n\nPeço, por gentileza, que chegue no horário agendado. Para manter a organização da agenda e não prejudicar os atendimentos seguintes, não tolero atrasos.\n\nEm caso de atraso, o atendimento poderá ser reduzido, remarcado ou cancelado, conforme a disponibilidade do dia.\n\nAgradeço pela compreensão e estou ansiosa para atender você!",
+            showWhatsappPixReceipt: res.data.showWhatsappPixReceipt ?? true,
           });
 
           setFeatures({
@@ -127,6 +135,7 @@ export function BookingSiteView({
     pixKey: "",
     paymentInstructions:
       "Agendamento confirmado com sucesso!\n\nRecebi seu pagamento e seu horário está oficialmente reservado.\n\nPeço, por gentileza, que chegue no horário agendado. Para manter a organização da agenda e não prejudicar os atendimentos seguintes, não tolero atrasos.\n\nEm caso de atraso, o atendimento poderá ser reduzido, remarcado ou cancelado, conforme a disponibilidade do dia.\n\nAgradeço pela compreensão e estou ansiosa para atender você!",
+    showWhatsappPixReceipt: true,
   });
 
   const [features, setFeatures] = useState({
@@ -164,6 +173,7 @@ export function BookingSiteView({
         termsOfUse: general.termsText,
         pixKey: general.pixKey,
         paymentInstructions: general.paymentInstructions,
+        showWhatsappPixReceipt: general.showWhatsappPixReceipt,
         showPackages: features.showPackages,
         showMostBooked: features.showMostBooked,
         showTeam: features.showTeam,
@@ -171,6 +181,12 @@ export function BookingSiteView({
       });
 
       if (response.success) {
+        onSavedSettings?.({
+          showPackages: features.showPackages,
+          requirePrepayment: general.requirePrepayment,
+          pixPaymentType: pixMode,
+          hasPixKey: Boolean(general.pixKey.trim()),
+        });
         toast.success("Configurações da agenda salvas com sucesso!");
       } else {
         toast.error("Erro ao salvar", {
@@ -182,7 +198,7 @@ export function BookingSiteView({
     } finally {
       setIsSaving(false);
     }
-  }, [general, bookingTheme, bookingPrimaryColor, pixMode, features, hasSlugChanged, slug, onSlugSaved]);
+  }, [general, bookingTheme, bookingPrimaryColor, pixMode, features, hasSlugChanged, slug, onSlugSaved, onSavedSettings]);
 
   if (isLoadingSettings) {
     return (
@@ -643,6 +659,24 @@ export function BookingSiteView({
                       onChange={(e) => setGeneral({ ...general, paymentInstructions: e.target.value })}
                       className="resize-none h-36 text-xs bg-white dark:bg-black/20"
                       placeholder="Instruções para o cliente com envio do comprovante..."
+                      disabled={!general.requirePrepayment}
+                    />
+                  </div>
+
+                  <div className="flex items-center justify-between gap-4 rounded-xl border border-border/60 bg-background/80 p-3.5">
+                    <div className="space-y-0.5">
+                      <Label className="text-xs font-semibold text-foreground">
+                        Mostrar botão &quot;Enviar comprovante para o WhatsApp&quot;
+                      </Label>
+                      <p className="text-[11px] text-muted-foreground">
+                        Exibe o botão direto para o cliente enviar o comprovante do PIX no WhatsApp após agendar.
+                      </p>
+                    </div>
+                    <Switch
+                      checked={general.showWhatsappPixReceipt}
+                      onCheckedChange={(val) =>
+                        setGeneral((g) => ({ ...g, showWhatsappPixReceipt: val }))
+                      }
                       disabled={!general.requirePrepayment}
                     />
                   </div>

@@ -5,6 +5,13 @@ import { CustomPageService } from "@/lib/server/services/custom-page/custom-page
 import { organizationHasFeature } from "@/lib/server/services/subscription/entitlements";
 import { revalidatePath } from "next/cache";
 import { sanitizeUrl } from "@/lib/utils";
+import {
+  isPendingDataUrl,
+  normalizeExternalUrl,
+  normalizeFontFamily,
+  normalizeFullUrlInput,
+  stripHttpProtocol,
+} from "@/lib/custom-page-utils";
 
 const CUSTOM_PAGE_PLAN_ERROR =
   "A Página Personalizada está disponível no Plano Avançado.";
@@ -57,18 +64,64 @@ export async function updateCustomPageAction(data: {
       data.name = trimmedName; // Salva sem espaços extras
     }
 
-    // Sanitização de links contra XSS
-    if (data.socialLinks && data.socialLinks.links) {
-      data.socialLinks.links = data.socialLinks.links.map((link: any) => ({
-        ...link,
-        url: sanitizeUrl(link.url) || "",
-      }));
+    // Impede que imagens locais em base64 (prévia não enviada) sejam gravadas no banco
+    const candidateImageValues: Array<string | undefined | null> = [
+      data.profileImageUrl,
+      data.logoUrl,
+      data.themeConfig?.backgroundImage,
+      data.profileConfig?.bannerImage,
+      data.professionalSiteConfig?.presentation?.proHeroImage,
+      data.professionalSiteConfig?.presentation?.heroImage,
+      ...(Array.isArray(data.professionalSiteConfig?.presentation?.proHeroImages)
+        ? data.professionalSiteConfig.presentation.proHeroImages
+        : []),
+      data.professionalSiteConfig?.history?.historyImage,
+    ];
+
+    if (candidateImageValues.some((val) => isPendingDataUrl(val))) {
+      return {
+        success: false,
+        error: "Existem imagens aguardando envio para a nuvem. Clique em Salvar novamente.",
+      };
     }
-    if (data.profileConfig && data.profileConfig.contact && data.profileConfig.contact.mapUrl) {
-      data.profileConfig.contact.mapUrl = sanitizeUrl(data.profileConfig.contact.mapUrl) || "";
+
+    if (data.fontFamily !== undefined) {
+      data.fontFamily = normalizeFontFamily(data.fontFamily);
     }
-    if (data.professionalSiteConfig && data.professionalSiteConfig.contact && data.professionalSiteConfig.contact.mapUrl) {
-      data.professionalSiteConfig.contact.mapUrl = sanitizeUrl(data.professionalSiteConfig.contact.mapUrl) || "";
+    if (data.themeConfig && data.themeConfig.fontFamily !== undefined) {
+      data.themeConfig.fontFamily = normalizeFontFamily(data.themeConfig.fontFamily);
+    }
+
+    // Sanitização de links contra XSS e duplicidade de protocolo
+    if (data.socialLinks && Array.isArray(data.socialLinks.links)) {
+      data.socialLinks.links = data.socialLinks.links.map((link: any) => {
+        const isSystem =
+          link?.type === "system-site" ||
+          link?.type === "system-booking" ||
+          link?.id === "system-site" ||
+          link?.id === "system-booking";
+        if (isSystem) {
+          return { ...link, url: "" };
+        }
+        const normalized = normalizeExternalUrl(String(link?.url || ""));
+        return {
+          ...link,
+          url: normalized ? sanitizeUrl(normalized) || "" : "",
+        };
+      });
+    }
+    if (data.socialLinks?.values?.website) {
+      data.socialLinks.values.website = stripHttpProtocol(
+        String(data.socialLinks.values.website)
+      );
+    }
+    if (data.profileConfig?.contact?.mapUrl) {
+      data.profileConfig.contact.mapUrl =
+        sanitizeUrl(normalizeFullUrlInput(data.profileConfig.contact.mapUrl)) || "";
+    }
+    if (data.professionalSiteConfig?.contact?.mapUrl) {
+      data.professionalSiteConfig.contact.mapUrl =
+        sanitizeUrl(normalizeFullUrlInput(data.professionalSiteConfig.contact.mapUrl)) || "";
     }
     const admin = await requireAuth();
     const allowed = await organizationHasFeature(

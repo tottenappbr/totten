@@ -132,13 +132,47 @@ export async function POST(request: NextRequest) {
             },
           });
 
+          if (mpStatus === "authorized" && subData?.auto_recurring?.transaction_amount) {
+            const invoiceMonthKey = new Date().toISOString().slice(0, 7);
+            const syntheticPaymentId = `sub_${resourceId}_${invoiceMonthKey}`;
+            const paidDate = subData.date_created ? new Date(subData.date_created) : new Date();
+            await prisma.subscriptionInvoice
+              .upsert({
+                where: { mp_payment_id: syntheticPaymentId },
+                create: {
+                  organization_id: organizationId,
+                  mp_payment_id: syntheticPaymentId,
+                  mp_subscription_id: String(resourceId),
+                  plan: matchedPlan?.plan || "BASIC",
+                  billing_cycle: matchedPlan?.cycle || "monthly",
+                  amount: Number(subData.auto_recurring.transaction_amount),
+                  status: "PAID",
+                  paid_at: paidDate,
+                  period_start: paidDate,
+                  period_end: nextPaymentDate,
+                },
+                update: {
+                  status: "PAID",
+                  period_end: nextPaymentDate,
+                },
+              })
+              .catch((invErr) =>
+                console.warn("[WEBHOOK_SUBSCRIPTION] Erro ao registrar fatura de preapproval:", invErr),
+              );
+          }
+
           return NextResponse.json({ success: true, organizationId, systemStatus });
         }
       }
     }
 
     // Se for notificação de pagamento (cobrança recorrente autorizada / falhada)
-    if (type === "payment" || type === "payment.created" || type === "payment.updated") {
+    if (
+      type === "payment" ||
+      type === "payment.created" ||
+      type === "payment.updated" ||
+      type === "subscription_authorized_payment"
+    ) {
       const payRes = await fetch(`https://api.mercadopago.com/v1/payments/${resourceId}`, {
         headers: {
           Authorization: `Bearer ${token}`,
@@ -147,28 +181,68 @@ export async function POST(request: NextRequest) {
 
       if (payRes.ok) {
         const payData = await payRes.json();
-        const organizationId = payData.external_reference;
+        const parsedRef = parseSubscriptionExternalReference(payData.external_reference);
+        const organizationId = parsedRef?.organizationId || payData.external_reference;
         const paymentStatus = payData.status;
 
         if (organizationId) {
-          if (paymentStatus === "approved") {
-            await prisma.organization.update({
-              where: { id: organizationId },
-              data: {
-                subscription_status: "ACTIVE",
-              },
-            });
-          } else if (
-            paymentStatus === "rejected" ||
-            paymentStatus === "cancelled" ||
-            paymentStatus === "refunded"
-          ) {
-            await prisma.organization.update({
-              where: { id: organizationId },
-              data: {
-                subscription_status: "PAST_DUE",
-              },
-            });
+          const orgExists = await prisma.organization.findUnique({
+            where: { id: organizationId },
+            select: { id: true, plan: true, billing_cycle: true, mp_subscription_id: true, current_period_end: true },
+          });
+
+          if (orgExists) {
+            let invoiceStatus = "PENDING";
+            if (paymentStatus === "approved") {
+              invoiceStatus = "PAID";
+              await prisma.organization.update({
+                where: { id: organizationId },
+                data: {
+                  subscription_status: "ACTIVE",
+                },
+              });
+            } else if (
+              paymentStatus === "rejected" ||
+              paymentStatus === "cancelled"
+            ) {
+              invoiceStatus = "FAILED";
+              await prisma.organization.update({
+                where: { id: organizationId },
+                data: {
+                  subscription_status: "PAST_DUE",
+                },
+              });
+            } else if (paymentStatus === "refunded") {
+              invoiceStatus = "REFUNDED";
+            }
+
+            if (payData.transaction_amount) {
+              const paidAt = payData.date_approved ? new Date(payData.date_approved) : null;
+              await prisma.subscriptionInvoice
+                .upsert({
+                  where: { mp_payment_id: String(payData.id || resourceId) },
+                  create: {
+                    organization_id: organizationId,
+                    mp_payment_id: String(payData.id || resourceId),
+                    mp_subscription_id: orgExists.mp_subscription_id,
+                    plan: parsedRef?.plan || orgExists.plan || "BASIC",
+                    billing_cycle: parsedRef?.cycle || orgExists.billing_cycle || "monthly",
+                    amount: Number(payData.transaction_amount),
+                    status: invoiceStatus,
+                    paid_at: paidAt,
+                    period_start: paidAt || new Date(),
+                    period_end: orgExists.current_period_end,
+                    receipt_url: payData.point_of_interaction?.transaction_data?.ticket_url || null,
+                  },
+                  update: {
+                    status: invoiceStatus,
+                    paid_at: paidAt,
+                  },
+                })
+                .catch((invErr) =>
+                  console.warn("[WEBHOOK_SUBSCRIPTION] Erro ao registrar fatura de pagamento:", invErr),
+                );
+            }
           }
         }
       }

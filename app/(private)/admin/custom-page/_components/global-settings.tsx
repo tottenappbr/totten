@@ -16,6 +16,13 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { getSelfServiceSettingsAction } from "@/app/actions/settings";
 import { GlobalImagesBlock } from "./global-images-block";
+import {
+  CUSTOM_PAGE_FONTS,
+  normalizeFontFamily,
+  normalizeFullUrlInput,
+  stripHttpProtocol,
+  stripSocialHandle,
+} from "@/lib/custom-page-utils";
 
 const StepBadge = ({ step, required }: { step: number; required?: boolean }) => (
   <div className="flex items-center gap-2 mb-2">
@@ -141,16 +148,7 @@ function RulesSummaryPreview({ data, onChange }: any) {
 }
 
 
-const FONTS = [
-  { id: "font-sans", name: "Inter (Padrão)", value: "Inter, sans-serif" },
-  { id: "philosopher", name: "Philosopher", value: "Philosopher, serif" },
-  { id: "sora", name: "Sora", value: "Sora, sans-serif" },
-  { id: "notosans", name: "Noto Sans", value: "'Noto Sans', sans-serif" },
-  { id: "epilogue", name: "Epilogue", value: "Epilogue, sans-serif" },
-  { id: "oxanium", name: "Oxanium", value: "Oxanium, cursive" },
-  { id: "roboto", name: "Roboto", value: "Roboto, sans-serif" },
-  { id: "lora", name: "Lora", value: "Lora, serif" },
-];
+const FONTS = CUSTOM_PAGE_FONTS;
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 
@@ -170,11 +168,18 @@ export function GlobalSettings({
 }: any) {
   const handleValueChange = (id: string, text: string) => {
     if (setSocials && socials) {
+      const cleaned =
+        id === "instagram" || id === "facebook" || id === "youtube" || id === "website"
+          ? stripSocialHandle(id, text)
+          : text;
       const isNew = !socials.activePlatforms?.includes(id);
       setSocials({
         ...socials,
-        values: { ...socials.values, [id]: text },
-        activePlatforms: isNew && text.trim() !== "" ? [...(socials.activePlatforms || []), id] : socials.activePlatforms
+        values: { ...socials.values, [id]: cleaned },
+        activePlatforms:
+          isNew && cleaned.trim() !== ""
+            ? [...(socials.activePlatforms || []), id]
+            : socials.activePlatforms,
       });
     }
   };
@@ -254,7 +259,7 @@ export function GlobalSettings({
                   <Capitalize className="h-4 w-4" /> Fonte do Texto Principal
                 </Label>
                 <Select
-                  value={theme.fontFamily || "Inter, sans-serif"}
+                  value={normalizeFontFamily(theme.fontFamily)}
                   onValueChange={(val) => setTheme({ ...theme, fontFamily: val })}
                 >
                   <SelectTrigger className="h-11 bg-background">
@@ -288,7 +293,7 @@ export function GlobalSettings({
                   <Input
                     id="mapUrl"
                     value={globalLocation.mapUrl || ""}
-                    onChange={(e) => setGlobalLocation({ ...globalLocation, mapUrl: e.target.value })}
+                    onChange={(e) => setGlobalLocation({ ...globalLocation, mapUrl: normalizeFullUrlInput(e.target.value) })}
                     className="bg-background border-border/50 h-11 focus-visible:ring-1"
                     placeholder="Ex: https://goo.gl/maps/..."
                   />
@@ -440,8 +445,8 @@ export function GlobalSettings({
                       https://
                     </span>
                     <Input
-                      value={socials.values.website || ""}
-                      onChange={(e) => handleValueChange("website", e.target.value)}
+                      value={stripHttpProtocol(socials.values.website || "")}
+                      onChange={(e) => handleValueChange("website", stripHttpProtocol(e.target.value))}
                       className="border-0 rounded-none bg-background h-11 focus-visible:ring-0 shadow-none"
                       placeholder="www.seusite.com.br"
                     />

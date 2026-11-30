@@ -6,6 +6,7 @@ export interface CreatePixPaymentParams {
   appointmentId: string;
   amount: number;
   description: string;
+  expirationMinutes?: number;
   payer: {
     email: string;
     firstName: string;
@@ -44,13 +45,15 @@ export class MercadoPagoService {
     appointmentId,
     amount,
     description,
+    expirationMinutes = 20,
     payer,
   }: CreatePixPaymentParams) {
     const { client } = await this.getClient(organizationId);
     const payment = new Payment(client);
 
-    // Validade de 15 minutos (ISO 8601)
-    const expirationDate = new Date(Date.now() + 15 * 60 * 1000).toISOString();
+    // Validade padrão de 20 minutos (ISO 8601)
+    const safeMinutes = Math.max(5, Math.min(120, Number(expirationMinutes) || 20));
+    const expirationDate = new Date(Date.now() + safeMinutes * 60 * 1000).toISOString();
 
     const body: any = {
       transaction_amount: Number(amount.toFixed(2)),
@@ -80,12 +83,13 @@ export class MercadoPagoService {
     const pointOfInteraction = res.point_of_interaction;
     const qrCodeData = pointOfInteraction?.transaction_data;
 
-    // Atualiza o agendamento com o ID da transação no Mercado Pago
+    // Atualiza o agendamento com o ID da transação no Mercado Pago e prazo de expiração
     await prisma.appointment.update({
       where: { id: appointmentId },
       data: {
         mp_payment_id: String(res.id),
         mp_payment_status: res.status || "pending",
+        pix_expires_at: new Date(expirationDate),
       },
     });
 

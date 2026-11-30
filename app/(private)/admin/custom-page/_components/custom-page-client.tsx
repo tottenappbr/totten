@@ -1,12 +1,19 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
+import NextLink from "next/link";
 import { AdminHeader } from "@/app/(private)/admin/_components/admin-header";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  AlertTriangle,
+  CheckCircle2,
+  CircleDashed,
+  Info,
+} from "lucide-react";
 import {
   X,
   Copy,
@@ -33,6 +40,17 @@ import { BookingSiteView } from "./booking-site/booking-site-view";
 import { PhoneMockup } from "./phone-mockup";
 import { GlobalSettings } from "./global-settings";
 import { getCustomPageAction, updateCustomPageAction } from "@/app/actions/custom-page";
+import { uploadImageAction } from "@/app/actions/upload-image";
+import {
+  DEFAULT_FONT_FAMILY,
+  hasValidBioLinks,
+  hasValidProSite,
+  isPendingDataUrl,
+  normalizeExternalUrl,
+  normalizeFontFamily,
+  stripHttpProtocol,
+  type CustomPagePrerequisites,
+} from "@/lib/custom-page-utils";
 import { toast } from "sonner";
 
 export function CustomPageClient() {
@@ -42,6 +60,45 @@ export function CustomPageClient() {
   const [copied, setCopied] = useState(false);
   const [savedSlug, setSavedSlug] = useState("");
   const [isSavingSlug, setIsSavingSlug] = useState(false);
+  const [activeBioStep, setActiveBioStep] = useState("profile");
+  const linkBioScrollRef = useRef<HTMLDivElement | null>(null);
+  const [savedGlobalValid, setSavedGlobalValid] = useState(false);
+  const [savedBannerImage, setSavedBannerImage] = useState("");
+  const [savedLinks, setSavedLinks] = useState<any[]>([]);
+  const [savedProSiteConfig, setSavedProSiteConfig] = useState<any>(null);
+  const [prerequisites, setPrerequisites] = useState<CustomPagePrerequisites>({
+    activeServicesCount: 0,
+    onlineServicesCount: 0,
+    onlinePackagesCount: 0,
+    activeProfessionalsCount: 0,
+    hasOpenSchedule: false,
+    bookingSettings: {
+      showPackages: true,
+      requirePrepayment: true,
+      pixPaymentType: "MANUAL",
+      hasPixKey: false,
+      hasMercadoPago: false,
+    },
+  });
+
+  const scrollToBioStep = (stepId: string) => {
+    setActiveBioStep(stepId);
+    const target = document.getElementById(`step-${stepId}`);
+    if (!target) return;
+
+    const container = linkBioScrollRef.current;
+    if (container && container.scrollHeight > container.clientHeight) {
+      const top =
+        target.getBoundingClientRect().top -
+        container.getBoundingClientRect().top +
+        container.scrollTop -
+        8;
+      container.scrollTo({ top: Math.max(0, top), behavior: "smooth" });
+      return;
+    }
+
+    target.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
 
   const handleSaveSlugOnly = async () => {
     if (!profile.slug || profile.slug.trim().length < 3) {
@@ -67,35 +124,189 @@ export function CustomPageClient() {
     }
   };
 
+  const renderPrerequisiteNotice = (
+    title: string,
+    description: string,
+    items: Array<{
+      label: string;
+      ok: boolean;
+      href?: string;
+      cta?: string;
+      helper?: string;
+    }>,
+  ) => (
+    <div className="mb-6 w-full max-w-400 mx-auto rounded-2xl border border-amber-500/30 bg-amber-500/5 p-5 space-y-3">
+      <div className="flex items-start gap-3">
+        <AlertTriangle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+        <div className="space-y-1">
+          <h4 className="text-sm font-semibold text-foreground">{title}</h4>
+          <p className="text-xs text-muted-foreground leading-relaxed">{description}</p>
+        </div>
+      </div>
+
+      <div className="grid gap-2 sm:grid-cols-2 pt-1">
+        {items.map((item) => (
+          <div
+            key={item.label}
+            className="flex items-center justify-between gap-3 rounded-xl border border-border/60 bg-background/80 px-3.5 py-2.5"
+          >
+            <div className="flex items-start gap-2.5 min-w-0">
+              {item.ok ? (
+                <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+              ) : (
+                <CircleDashed className="h-4 w-4 text-amber-500 shrink-0 mt-0.5" />
+              )}
+              <div className="min-w-0">
+                <p className="text-xs font-medium text-foreground">{item.label}</p>
+                {item.helper && (
+                  <p className="text-[11px] text-muted-foreground leading-snug mt-0.5">
+                    {item.helper}
+                  </p>
+                )}
+              </div>
+            </div>
+            {!item.ok && item.href && item.cta && (
+              <NextLink
+                href={item.href}
+                className="text-xs font-semibold text-primary hover:underline shrink-0"
+              >
+                {item.cta}
+              </NextLink>
+            )}
+          </div>
+        ))}
+      </div>
+    </div>
+  );
+
   const renderCopyLinkBox = (tab: "link-bio" | "professional-site" | "booking-site") => {
     let suffix = "";
     let title = "Seu Link Exclusivo";
     if (tab === "professional-site") { suffix = "/site"; title = "Link do seu Site Profissional"; }
     if (tab === "booking-site") { suffix = "/agendar"; title = "Link da sua Página de Agendamento"; }
 
-    let isLocked = false;
-
     if (tab === "link-bio") {
-      const hasValidLink = links && links.some((l: any) =>
-        (l.type === 'system-site' || l.type === 'system-booking') ? !!l.title?.trim() : (l.title?.trim() && l.url?.trim())
-      );
-      if (!hasValidLink) {
-        isLocked = true;
-      }
-    } else if (tab === "professional-site") {
-      const hasHeadline = proSiteConfig?.presentation?.headline?.trim();
-      const hasImage =
-        (proSiteConfig?.presentation?.proHeroImages?.length > 0) ||
-        !!proSiteConfig?.presentation?.proHeroImage?.trim() ||
-        !!proSiteConfig?.presentation?.heroImage?.trim() ||
-        !!profile.bannerImage?.trim();
-      if (!hasHeadline || !hasImage) {
-        isLocked = true;
+      const bioSavedReady = hasValidBioLinks(savedLinks);
+      const bioDraftReady = hasValidBioLinks(links);
+      if (!bioSavedReady) {
+        return (
+          <div className="mb-6 w-full max-w-400 mx-auto rounded-2xl border border-border/60 bg-muted/30 p-4 flex items-start gap-3">
+            <Info className="h-5 w-5 text-primary shrink-0 mt-0.5" />
+            <div className="space-y-0.5">
+              <p className="text-sm font-semibold text-foreground">
+                {bioDraftReady
+                  ? "Falta salvar para liberar seu Link Exclusivo"
+                  : "Seu Link na Bio ainda não está liberado"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                {bioDraftReady
+                  ? "Você já adicionou botões no rascunho. Clique em \"Salvar\" abaixo para gravar no sistema e ativar o link público."
+                  : "Adicione pelo menos um botão válido na etapa 3 (Links Adicionais) e clique em \"Salvar\" para liberar o link exclusivo."}
+              </p>
+            </div>
+          </div>
+        );
       }
     }
 
-    if (isLocked) {
-      return null;
+    if (tab === "booking-site") {
+      const hasServices = prerequisites.activeServicesCount > 0;
+      const hasOnlineServices = prerequisites.onlineServicesCount > 0;
+      const needsPackages =
+        prerequisites.bookingSettings.showPackages &&
+        prerequisites.onlinePackagesCount === 0;
+      const hasProfessionals = prerequisites.activeProfessionalsCount > 0;
+      const hasOpenSchedule = prerequisites.hasOpenSchedule;
+      const isBookingReady =
+        hasServices && hasOnlineServices && !needsPackages && hasProfessionals;
+
+      if (!isBookingReady) {
+        return renderPrerequisiteNotice(
+          "Conclua os pré-requisitos para liberar sua Página de Agendamento",
+          "Para que seus clientes consigam concluir um autoagendamento sem encontrar uma página vazia, cadastre primeiro os itens obrigatórios abaixo:",
+          [
+            {
+              label: hasServices && hasOnlineServices
+                ? `Serviços online (${prerequisites.onlineServicesCount} ativo${prerequisites.onlineServicesCount > 1 ? "s" : ""})`
+                : !hasServices
+                  ? "Cadastrar pelo menos 1 serviço"
+                  : "Liberar pelo menos 1 serviço para agendamento online",
+              ok: hasServices && hasOnlineServices,
+              href: "/admin/services/new",
+              cta: "Criar serviço",
+            },
+            {
+              label: !prerequisites.bookingSettings.showPackages
+                ? "Pacotes desativados na página"
+                : prerequisites.onlinePackagesCount > 0
+                  ? `Pacotes online (${prerequisites.onlinePackagesCount} ativo${prerequisites.onlinePackagesCount > 1 ? "s" : ""})`
+                  : "Cadastrar pelo menos 1 pacote online",
+              ok: !needsPackages,
+              href: "/admin/packages/new",
+              cta: "Criar pacote",
+              helper: needsPackages
+                ? "Ou desative a opção \"Mostrar Pacotes\" abaixo e salve."
+                : undefined,
+            },
+            {
+              label: hasProfessionals
+                ? `Profissionais ativos (${prerequisites.activeProfessionalsCount})`
+                : "Pelo menos 1 profissional ativo",
+              ok: hasProfessionals,
+              href: "/admin/team",
+              cta: "Ver equipe",
+            },
+            {
+              label: hasOpenSchedule
+                ? "Horários de funcionamento configurados"
+                : "Definir horários de atendimento",
+              ok: hasOpenSchedule,
+              href: "/admin/self-service",
+              cta: "Configurar",
+            },
+          ],
+        );
+      }
+    }
+
+    if (tab === "professional-site") {
+      const siteSavedReady = hasValidProSite(savedProSiteConfig, savedBannerImage);
+      const siteDraftReady = hasValidProSite(proSiteConfig, profile.bannerImage);
+      const siteShowsServices = savedProSiteConfig?.services?.showServices !== false;
+      const hasOnlineServices = prerequisites.onlineServicesCount > 0;
+      const missingSiteServices = siteShowsServices && !hasOnlineServices;
+
+      if (!siteSavedReady || missingSiteServices) {
+        return renderPrerequisiteNotice(
+          siteDraftReady && !siteSavedReady
+            ? "Clique em Salvar no Site Profissional para liberar o link"
+            : "Configure os itens obrigatórios para liberar seu Site Profissional",
+          "O link público do site só é liberado após salvar a Apresentação (título e capa) e garantir que as seções ativas tenham conteúdo.",
+          [
+            {
+              label: siteSavedReady
+                ? "Apresentação (título e imagem de capa salvos)"
+                : siteDraftReady
+                  ? "Apresentação preenchida — falta clicar em Salvar"
+                  : "Preencher título principal e imagem de capa em Apresentação",
+              ok: siteSavedReady,
+            },
+            {
+              label: !siteShowsServices
+                ? "Seção de serviços ocultada no site"
+                : hasOnlineServices
+                  ? `Serviços online (${prerequisites.onlineServicesCount} ativo${prerequisites.onlineServicesCount > 1 ? "s" : ""})`
+                  : "Cadastrar pelo menos 1 serviço ativo/online",
+              ok: !missingSiteServices,
+              href: "/admin/services/new",
+              cta: "Criar serviço",
+              helper: missingSiteServices
+                ? "Ou oculte \"Serviços Avulsos\" na etapa Serviços do site e salve."
+                : undefined,
+            },
+          ],
+        );
+      }
     }
 
     const hasUnsavedSlug = profile.slug !== savedSlug && profile.slug.trim().length >= 3;
@@ -103,6 +314,19 @@ export function CustomPageClient() {
 
     return (
       <div className="flex flex-col gap-2 mb-6 w-full max-w-400 mx-auto">
+        {tab === "booking-site" && !prerequisites.hasOpenSchedule && (
+          <div className="mb-2 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2">
+            <span className="text-xs text-amber-700 dark:text-amber-300 font-medium">
+              Atenção: seus horários de atendimento ainda estão fechados/não configurados. Os clientes não verão horários livres até configurar.
+            </span>
+            <NextLink
+              href="/admin/self-service"
+              className="text-xs font-semibold text-primary hover:underline shrink-0"
+            >
+              Configurar Regras e Horários
+            </NextLink>
+          </div>
+        )}
         <span className="text-sm font-medium text-foreground">{title}</span>
         <div className="flex flex-wrap items-center gap-y-2">
           <div className="flex items-center">
@@ -113,7 +337,6 @@ export function CustomPageClient() {
               value={profile.slug}
               onChange={(e) => handleSlugChange(e.target.value)}
               maxLength={30}
-              disabled={isLocked}
               className={cn("rounded-none bg-background border-border/50 h-11 focus-visible:ring-1 max-w-[140px]",
                 tab !== "link-bio" ? "border-r-0" : ""
               )}
@@ -195,7 +418,7 @@ export function CustomPageClient() {
     id: "solid",
     color: "#FAF9F6",
     css: "",
-    fontFamily: "Inter, sans-serif",
+    fontFamily: DEFAULT_FONT_FAMILY,
     textColor: "#0f172a",
     buttonBg: "#ffffff",
     buttonText: "#0f172a",
@@ -224,9 +447,7 @@ export function CustomPageClient() {
     style: "circle",
     size: "medium",
   });
-  const [links, setLinks] = useState([
-    { id: "1", title: "Agendar Horário", url: "" },
-  ]);
+  const [links, setLinks] = useState<any[]>([]);
   const [globalContact, setGlobalContact] = useState({ whatsapp: "", phone: "" });
   const [globalLocation, setGlobalLocation] = useState<any>({ address: "", mapUrl: "", businessHours: "", showBusinessHoursSite: false, showBusinessHoursBooking: false });
 
@@ -246,6 +467,21 @@ export function CustomPageClient() {
 
           if (data.organization_slug) {
             setSavedSlug(data.organization_slug);
+          }
+
+          const pc = (data.profile_config as any) || {};
+          const loadedName = data.organization_name || "";
+          const loadedImage = data.profile_image_url || "";
+          const loadedLogo = data.logo_url || "";
+          const loadedBanner = pc.bannerImage || "";
+
+          setSavedBannerImage(loadedBanner);
+          setSavedGlobalValid(
+            Boolean(loadedName.trim().length >= 3 && (loadedImage.trim() || loadedLogo.trim()))
+          );
+
+          if (data.prerequisites) {
+            setPrerequisites(data.prerequisites);
           }
 
           if (data.organization_name !== undefined || data.profile_image_url !== undefined) {
@@ -273,7 +509,6 @@ export function CustomPageClient() {
           }
 
           if (data.profile_config) {
-            const pc = data.profile_config as any;
             setProfile(prev => ({
               ...prev,
               role: pc.role || prev.role,
@@ -305,7 +540,7 @@ export function CustomPageClient() {
               id: tc.id || prev.id,
               color: tc.color || data.theme_color_light || prev.color,
               css: tc.css || prev.css,
-              fontFamily: tc.fontFamily || data.font_family || prev.fontFamily,
+              fontFamily: normalizeFontFamily(tc.fontFamily || data.font_family || prev.fontFamily),
               textColor: tc.textColor || prev.textColor,
               buttonBg: tc.buttonBg || prev.buttonBg,
               buttonText: tc.buttonText || prev.buttonText,
@@ -320,34 +555,46 @@ export function CustomPageClient() {
               bgNoise: tc.bgNoise ?? prev.bgNoise,
               bgBlur: tc.bgBlur || prev.bgBlur
             }));
-          } else if (data.theme_color_light || data.theme_color_dark) {
+          } else {
             setTheme(prev => ({
               ...prev,
               color: data.theme_color_light || prev.color,
               bgGradientColor2: data.theme_color_dark || prev.bgGradientColor2,
-              fontFamily: data.font_family || prev.fontFamily
+              fontFamily: normalizeFontFamily(data.font_family || prev.fontFamily)
             }));
           }
 
           if (data.social_links) {
             const sl = data.social_links as any;
+            const rawLinks = Array.isArray(sl.links) ? sl.links : [];
+            const normalizedLinks = rawLinks.map((l: any) => ({
+              ...l,
+              url:
+                l?.type === "system-site" || l?.type === "system-booking" || l?.id === "system-site" || l?.id === "system-booking"
+                  ? ""
+                  : stripHttpProtocol(String(l?.url || "")),
+            }));
+
             setSocials(prev => ({
               ...prev,
               activePlatforms: sl.activePlatforms || prev.activePlatforms,
-              values: sl.values || prev.values,
+              values: {
+                ...(sl.values || prev.values),
+                website: stripHttpProtocol(String(sl.values?.website || "")),
+              },
               visibility: sl.visibility || prev.visibility,
               position: sl.position || prev.position,
               style: sl.style || prev.style,
               size: sl.size || prev.size
             }));
 
-            if (sl.links) {
-              setLinks(sl.links);
-            }
+            setLinks(normalizedLinks);
+            setSavedLinks(normalizedLinks);
           }
 
           if (data.professional_site_config) {
             setProSiteConfig(data.professional_site_config);
+            setSavedProSiteConfig(data.professional_site_config);
           }
         }
       } catch (error) {
@@ -373,39 +620,84 @@ export function CustomPageClient() {
 
     setIsSaving(true);
     try {
+      // Upload adiado: envia imagens locais pendentes para o Cloudflare R2 somente ao salvar
+      const resolvePendingUpload = async (val: string, folder: string) => {
+        if (!isPendingDataUrl(val)) return val;
+        const uploadRes = await uploadImageAction(val, folder);
+        if (!uploadRes.success || !uploadRes.url) {
+          throw new Error(uploadRes.error || "Falha ao enviar imagem para a nuvem.");
+        }
+        return uploadRes.url;
+      };
+
+      const [finalImage, finalBanner, finalLogo, finalWallpaper] = await Promise.all([
+        resolvePendingUpload(profile.image, "avatar"),
+        resolvePendingUpload(profile.bannerImage, "banner"),
+        resolvePendingUpload(profile.logo, "logo"),
+        resolvePendingUpload(theme.backgroundImage, "wallpaper"),
+      ]);
+
+      const nextProfile = {
+        ...profile,
+        image: finalImage,
+        bannerImage: finalBanner,
+        logo: finalLogo,
+      };
+      const normalizedFont = normalizeFontFamily(theme.fontFamily);
+      const nextTheme = {
+        ...theme,
+        fontFamily: normalizedFont,
+        backgroundImage: finalWallpaper,
+      };
+
+      setProfile(nextProfile);
+      setTheme(nextTheme);
+
+      const linksToPersist = links.map((l: any) => {
+        const isSystem =
+          l?.type === "system-site" ||
+          l?.type === "system-booking" ||
+          l?.id === "system-site" ||
+          l?.id === "system-booking";
+        return {
+          ...l,
+          url: isSystem ? "" : normalizeExternalUrl(String(l?.url || "")),
+        };
+      });
+
       const response = await updateCustomPageAction({
         is_active: true,
-        slug: profile.slug,
-        name: profile.name,
-        profileImageUrl: profile.image,
-        logoUrl: profile.logo,
-        bioText: profile.bio,
-        themeColorLight: theme.color,
-        themeColorDark: theme.bgGradientColor2,
-        fontFamily: theme.fontFamily,
+        slug: nextProfile.slug,
+        name: nextProfile.name,
+        profileImageUrl: nextProfile.image,
+        logoUrl: nextProfile.logo,
+        bioText: nextProfile.bio,
+        themeColorLight: nextTheme.color,
+        themeColorDark: nextTheme.bgGradientColor2,
+        fontFamily: normalizedFont,
         themeConfig: {
-          id: theme.id,
-          color: theme.color,
-          css: theme.css,
-          fontFamily: theme.fontFamily,
-          textColor: theme.textColor,
-          buttonBg: theme.buttonBg,
-          buttonText: theme.buttonText,
-          backgroundImage: theme.backgroundImage,
-          buttonStyle: theme.buttonStyle,
-          buttonRounding: theme.buttonRounding,
-          buttonShadow: theme.buttonShadow,
-          buttonShadowColor: theme.buttonShadowColor,
-          bgStyle: theme.bgStyle,
-          bgGradientDirection: theme.bgGradientDirection,
-          bgGradientColor2: theme.bgGradientColor2,
-          bgNoise: theme.bgNoise,
-          bgBlur: theme.bgBlur
+          id: nextTheme.id,
+          color: nextTheme.color,
+          css: nextTheme.css,
+          fontFamily: normalizedFont,
+          textColor: nextTheme.textColor,
+          buttonBg: nextTheme.buttonBg,
+          buttonText: nextTheme.buttonText,
+          backgroundImage: nextTheme.backgroundImage,
+          buttonStyle: nextTheme.buttonStyle,
+          buttonRounding: nextTheme.buttonRounding,
+          buttonShadow: nextTheme.buttonShadow,
+          buttonShadowColor: nextTheme.buttonShadowColor,
+          bgStyle: nextTheme.bgStyle,
+          bgGradientDirection: nextTheme.bgGradientDirection,
+          bgGradientColor2: nextTheme.bgGradientColor2,
+          bgNoise: nextTheme.bgNoise,
+          bgBlur: nextTheme.bgBlur
         },
         profileConfig: {
-          role: profile.role,
-          layout: profile.layout,
-          bannerImage: profile.bannerImage,
+          role: nextProfile.role,
+          layout: nextProfile.layout,
+          bannerImage: nextProfile.bannerImage,
           contact: globalLocation
         },
         socialLinks: {
@@ -414,7 +706,7 @@ export function CustomPageClient() {
           position: socials.position,
           style: socials.style,
           size: socials.size,
-          links: links,
+          links: linksToPersist,
           visibility: socials.visibility
         },
         globalContactWhatsapp: globalContact.whatsapp,
@@ -422,10 +714,23 @@ export function CustomPageClient() {
       });
 
       if (response.success) {
+        const cleanedSavedLinks = linksToPersist.map((l: any) => ({
+          ...l,
+          url: l.url ? stripHttpProtocol(l.url) : "",
+        }));
         if (response.slug) {
           setSavedSlug(response.slug);
           setProfile((prev) => ({ ...prev, slug: response.slug || prev.slug }));
         }
+        setSavedBannerImage(nextProfile.bannerImage || "");
+        setSavedLinks(cleanedSavedLinks);
+        setLinks(cleanedSavedLinks);
+        setSavedGlobalValid(
+          Boolean(
+            nextProfile.name?.trim().length >= 3 &&
+              (nextProfile.image?.trim() || nextProfile.logo?.trim())
+          )
+        );
         toast.success(
           activeTab === "global"
             ? "Configurações Globais salvas com sucesso!"
@@ -435,8 +740,8 @@ export function CustomPageClient() {
       } else {
         toast.error(response.error || "Erro ao salvar.");
       }
-    } catch (error) {
-      toast.error("Ocorreu um erro ao salvar as configurações.");
+    } catch (error: any) {
+      toast.error(error?.message || "Ocorreu um erro ao salvar as configurações.");
     } finally {
       setIsSaving(false);
     }
@@ -485,7 +790,7 @@ export function CustomPageClient() {
           </div>
         ) : (
           <Tabs value={activeTab} onValueChange={(val: any) => setActiveTab(val)} className="w-full">
-            <TabsList className="hidden md:grid w-full lg:w-[750px] grid-cols-4 h-auto gap-1 bg-muted p-1 rounded-2xl mb-8">
+            <TabsList className="hidden md:grid w-full lg:w-[750px] grid-cols-4 h-auto gap-1 bg-muted p-1 rounded-2xl mb-4">
               <TabsTrigger
                 value="global"
                 className="flex items-center gap-2 py-2 rounded-lg"
@@ -494,26 +799,34 @@ export function CustomPageClient() {
               </TabsTrigger>
               <TabsTrigger
                 value="booking-site"
-                disabled={!globalValid}
+                disabled={!savedGlobalValid}
                 className="flex items-center gap-2 py-2 rounded-lg disabled:opacity-50"
               >
                 <Calendar size="sm" /> Agendamento
               </TabsTrigger>
               <TabsTrigger
                 value="link-bio"
-                disabled={!globalValid}
+                disabled={!savedGlobalValid}
                 className="flex items-center gap-2 py-2 rounded-lg disabled:opacity-50"
               >
                 <Link size="sm" /> Link na Bio
               </TabsTrigger>
               <TabsTrigger
                 value="professional-site"
-                disabled={!globalValid}
+                disabled={!savedGlobalValid}
                 className="flex items-center gap-2 py-2 rounded-lg disabled:opacity-50"
               >
                 <GlobeAmericas size="sm" /> Site
               </TabsTrigger>
             </TabsList>
+
+            {!savedGlobalValid && (
+              <div className="mb-6 rounded-xl border border-amber-500/30 bg-amber-500/5 px-4 py-2.5 text-xs text-amber-700 dark:text-amber-300 font-medium">
+                {globalValid
+                  ? "Você preencheu as Configurações Globais. Clique em \"Salvar\" para liberar as abas de Agendamento, Link na Bio e Site."
+                  : "Preencha e salve as Configurações Globais obrigatórias (Nome e Avatar ou Logomarca) para liberar as demais abas."}
+              </div>
+            )}
 
             <TabsContent value="global" className="mt-0">
               <GlobalSettings
@@ -535,6 +848,15 @@ export function CustomPageClient() {
                 slug={profile.slug}
                 hasSlugChanged={profile.slug !== savedSlug}
                 onSlugSaved={(newSlug) => setSavedSlug(newSlug)}
+                onSavedSettings={(summary) =>
+                  setPrerequisites((prev) => ({
+                    ...prev,
+                    bookingSettings: {
+                      ...prev.bookingSettings,
+                      ...summary,
+                    },
+                  }))
+                }
               />
             </TabsContent>
 
@@ -566,18 +888,51 @@ export function CustomPageClient() {
                     </div>
                   </div>
 
-                  <div className="flex flex-col gap-10 mt-2 lg:h-[calc(100vh-360px)] lg:overflow-y-auto custom-scrollbar lg:pr-4 pb-20">
+                  {/* Barra de Atalhos Rápidos por Seção */}
+                  <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 -mx-1 px-1 custom-scrollbar">
+                    {STEPS.map((step, index) => {
+                      const isActiveStep = activeBioStep === step.id;
+                      return (
+                        <button
+                          key={step.id}
+                          type="button"
+                          onClick={() => scrollToBioStep(step.id)}
+                          className={cn(
+                            "inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold transition-all shrink-0 cursor-pointer shadow-xs",
+                            isActiveStep
+                              ? "border-primary/40 bg-primary/10 text-primary"
+                              : "border-border/60 bg-muted/40 hover:bg-muted text-foreground hover:border-border"
+                          )}
+                        >
+                          <span
+                            className={cn(
+                              "w-5 h-5 rounded-full text-[11px] font-bold flex items-center justify-center",
+                              isActiveStep
+                                ? "bg-primary text-primary-foreground"
+                                : "bg-primary/10 text-primary"
+                            )}
+                          >
+                            {index + 1}
+                          </span>
+                          <span>{step.title}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+
+                  <div
+                    ref={linkBioScrollRef}
+                    className="flex flex-col gap-10 mt-1 lg:h-[calc(100vh-400px)] lg:overflow-y-auto custom-scrollbar lg:pr-4 pb-20"
+                  >
                     {STEPS.map((step, index) => (
                       <div key={step.id} id={`step-${step.id}`} className="flex flex-col gap-2 scroll-m-20 p-5 border border-border/50 rounded-2xl bg-card shadow-sm">
                         <div className="flex items-center gap-2 mb-2">
                           <span className="flex items-center justify-center w-6 h-6 rounded-2xl bg-primary text-primary-foreground text-xs font-bold shadow-sm">
                             {index + 1}
                           </span>
-                          {step.id === 'profile' || step.id === 'theme' ? (
-                            <span className="text-[10px] uppercase font-bold text-destructive bg-destructive/10 px-2 py-0.5 rounded-2xl">Obrigatório</span>
-                          ) : (
-                            <span className="text-[10px] uppercase font-bold text-muted-foreground bg-muted px-2 py-0.5 rounded-2xl">Opcional</span>
-                          )}
+                          <span className="text-[10px] uppercase font-bold text-destructive bg-destructive/10 px-2 py-0.5 rounded-2xl">
+                            Obrigatório
+                          </span>
                         </div>
                         {step.component}
                       </div>
@@ -612,6 +967,7 @@ export function CustomPageClient() {
                 onSlugSaved={(newSlug) => setSavedSlug(newSlug)}
                 onSaved={(updatedProSite) => {
                   setProSiteConfig(updatedProSite);
+                  setSavedProSiteConfig(updatedProSite);
                   setPreviewKey((k) => k + 1);
                 }}
               />
@@ -631,8 +987,8 @@ export function CustomPageClient() {
           ]}
           activeId={activeTab}
           onChange={(id) => {
-            if (id !== "global" && !globalValid) {
-              toast.error("Preencha as configurações globais obrigatórias (Nome e Imagens) primeiro.");
+            if (id !== "global" && !savedGlobalValid) {
+              toast.error("Preencha e salve as Configurações Globais obrigatórias (Nome e Imagens) primeiro.");
               return;
             }
             setActiveTab(id as any);

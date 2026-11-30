@@ -93,11 +93,25 @@ export function RequestsClientView({ initialRequests }: { initialRequests: any[]
                   </div>
 
                   {req.observations && (
-                    <div className="mt-3 bg-muted/50 p-3 rounded-full border border-border text-xs text-muted-foreground">
+                    <div className="mt-3 bg-muted/50 p-3 rounded-xl border border-border text-xs text-muted-foreground">
                       <span className="font-semibold block mb-1 text-foreground">Observações do Cliente:</span>
                       <p className="italic line-clamp-3">{req.observations}</p>
                     </div>
                   )}
+
+                  {Array.isArray(req.custom_fields_answers) &&
+                    req.custom_fields_answers.length > 0 && (
+                      <div className="mt-2 bg-muted/40 p-3 rounded-xl border border-border text-xs space-y-1">
+                        <span className="font-semibold block text-foreground">
+                          Campos personalizados:
+                        </span>
+                        {req.custom_fields_answers.map((ans: any, i: number) => (
+                          <p key={ans.fieldId || i} className="text-muted-foreground">
+                            <strong className="text-foreground">{ans.label}:</strong> {ans.value}
+                          </p>
+                        ))}
+                      </div>
+                    )}
                 </div>
 
                 <div className="grid grid-cols-2 gap-3 mt-auto">

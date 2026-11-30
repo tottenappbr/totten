@@ -147,6 +147,22 @@ export async function updateSelfServiceSettingsAction(data: {
   showTeam?: boolean;
   showTeamLikes?: boolean;
   packageValidityMode?: string;
+
+  minAdvanceBookingMinutes?: number;
+  maxConcurrentClientAppointments?: number;
+  clientCancelRescheduleHours?: number;
+  allowClientReschedule?: boolean;
+  autoCompleteAfterEnd?: boolean;
+  allowNoPreferenceProfessional?: boolean;
+  allowMultipleServices?: boolean;
+  showBirthDateOnBooking?: boolean;
+  requireBirthDateOnBooking?: boolean;
+  showWhatsappAfterBooking?: boolean;
+  showWhatsappPixReceipt?: boolean;
+  pixExpirationMinutes?: number;
+  postBookingMessage?: string;
+  cancellationPolicy?: string;
+  customBookingFields?: any[];
 }) {
   try {
     const admin = await requireAuth();
@@ -162,6 +178,10 @@ export async function updateSelfServiceSettingsAction(data: {
         closingTime: data.closingTime,
         packageValidityMode: data.packageValidityMode,
         clinicTermsOfUse: data.clinicTermsOfUse,
+        autoCompleteAfterEnd: data.autoCompleteAfterEnd,
+        cancellationPolicy: data.cancellationPolicy,
+        clientCancelRescheduleHours: data.clientCancelRescheduleHours,
+        allowClientReschedule: data.allowClientReschedule,
       };
 
     // Delega a regra de negócio e as mutações (transação) para o Service

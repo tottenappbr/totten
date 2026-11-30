@@ -3,6 +3,13 @@ import { prisma } from "@/lib/prisma";
 import { cn } from "@/lib/utils";
 import { getClientSession } from "@/app/actions/client-auth";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
+import { PublicPageConfiguring } from "@/components/public-page-configuring";
+import {
+  hasValidBioLinks,
+  normalizeExternalUrl,
+  normalizeFontFamily,
+  stripSocialHandle,
+} from "@/lib/custom-page-utils";
 import {
   Instagram,
   Facebook,
@@ -45,6 +52,19 @@ export default async function PublicLinkBioPage({
   const socials = linkBio.social_links as any || { activePlatforms: [], values: {}, position: "top", style: "circle", size: "medium" };
   const links = socials.links || [];
 
+  if (!hasValidBioLinks(links)) {
+    const clientId = await getClientSession(slug);
+    return (
+      <PublicPageConfiguring
+        clinicName={org.name}
+        title="Página de links em configuração"
+        description="Os links deste estabelecimento ainda estão sendo configurados. Volte em breve ou fale pelo WhatsApp."
+        whatsappPhone={org.settings?.phone_whatsapp}
+        clientPortalHref={clientId ? `/${slug}/cliente` : `/${slug}/login`}
+      />
+    );
+  }
+
   const renderSocialIcon = (id: string, className: string) => {
     switch (id) {
       case "whatsapp":
@@ -80,16 +100,18 @@ export default async function PublicLinkBioPage({
       return `https://wa.me/${number}`;
     }
     if (platform === "instagram") {
-      return value.includes("instagram.com") ? value : `https://instagram.com/${value.replace("@", "")}`;
+      const handle = stripSocialHandle("instagram", value);
+      return handle ? `https://instagram.com/${handle}` : "#";
     }
     if (platform === "facebook") {
-      return value.includes("facebook.com") ? value : `https://facebook.com/${value}`;
+      const handle = stripSocialHandle("facebook", value);
+      return handle ? `https://facebook.com/${handle}` : "#";
     }
     if (platform === "youtube") {
-      return value.includes("youtube.com") ? value : `https://youtube.com/${value}`;
+      const handle = stripSocialHandle("youtube", value);
+      return handle ? `https://youtube.com/@${handle}` : "#";
     }
-    if (value.startsWith("http")) return value;
-    return `https://${value}`;
+    return normalizeExternalUrl(value) || "#";
   };
 
   const tc = linkBio.theme_config as any || {};
@@ -97,7 +119,7 @@ export default async function PublicLinkBioPage({
     id: tc.id || "solid",
     color: tc.color || linkBio.theme_color_light || "#ffffff",
     css: tc.css || "",
-    fontFamily: tc.fontFamily || linkBio.font_family || "Inter, sans-serif",
+    fontFamily: normalizeFontFamily(tc.fontFamily || linkBio.font_family),
     textColor: tc.textColor || "#0f172a",
     buttonBg: tc.buttonBg || "#ffffff",
     buttonText: tc.buttonText || tc.textColor || "#0f172a",
@@ -348,8 +370,8 @@ export default async function PublicLinkBioPage({
                       finalUrl = `/${org.slug}/site`;
                     } else if (isSystemBooking) {
                       finalUrl = `/${org.slug}/agendar`;
-                    } else if (finalUrl && !finalUrl.startsWith("http")) {
-                      finalUrl = `https://${finalUrl}`;
+                    } else if (finalUrl) {
+                      finalUrl = normalizeExternalUrl(String(finalUrl)) || "#";
                     }
 
                     return (

@@ -1,6 +1,7 @@
 // lib/server/services/agenda/agenda.service.ts
 import { getTenantPrisma } from "@/lib/prisma";
 import { AppointmentStatus } from "@prisma/client";
+import { runAppointmentLifecycleChecks } from "@/lib/server/services/appointments/appointment-lifecycle.service";
 
 export class AgendaService {
   /**
@@ -21,6 +22,9 @@ export class AgendaService {
     const prisma = getTenantPrisma(organizationId);
     const from = new Date(fromParam);
     const to = new Date(toParam);
+
+    // 0. Ciclo de vida automático: expira PIX vencido (20 min) e conclui atendimentos se configurado
+    await runAppointmentLifecycleChecks(organizationId);
 
     // 1. AUTO NO-SHOW LOGIC
     try {
@@ -273,6 +277,12 @@ export class AgendaService {
         snapshot_service_name: appt.snapshot_service_name,
         snapshot_service_duration: appt.snapshot_service_duration,
         snapshot_service_price: snapshotPrice,
+        additionalServices: Array.isArray((appt as any).additional_services)
+          ? (appt as any).additional_services
+          : [],
+        customFieldsAnswers: Array.isArray((appt as any).custom_fields_answers)
+          ? (appt as any).custom_fields_answers
+          : [],
         package: appt.package
           ? {
               name: appt.package.name,

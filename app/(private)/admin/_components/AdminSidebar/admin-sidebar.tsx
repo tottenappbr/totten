@@ -357,7 +357,7 @@ export function AdminSidebar({
                 </SidebarGroupLabel>
                 <SidebarGroupContent>
                   <SidebarMenu>
-                    {/* Financeiro — Plano Padrão+ */}
+                    {/* Financeiro — Plano Básico+ */}
                     {canViewFinance &&
                       (!hasFinancePlan || isMobile ? (
                         <SidebarMenuItem>
@@ -368,7 +368,7 @@ export function AdminSidebar({
                             tooltip={
                               hasFinancePlan
                                 ? "Financeiro"
-                                : "Financeiro (Plano Padrão)"
+                                : "Financeiro (Plano Básico)"
                             }
                           >
                             <Link

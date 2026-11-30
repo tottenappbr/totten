@@ -1,8 +1,11 @@
 "use server";
 
+import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { TotemService } from "@/lib/server/services/totem/totem.service";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
+import { runAppointmentLifecycleChecks } from "@/lib/server/services/appointments/appointment-lifecycle.service";
+import { getAvailableTimesAndProfessionals } from "./availability";
 import { getClientLoyaltyInfo } from "./loyalty";
 
 export async function getClientHistoryByPhone(slug: string, phone: string) {
@@ -73,6 +76,10 @@ export async function getClientHistoryById(slug: string, clientId: string) {
       return { success: false, error: "Esta página está temporariamente indisponível." };
     }
 
+    await runAppointmentLifecycleChecks(org.id).catch((err) =>
+      console.error("[getClientDashboardData] Erro no lifecycle:", err)
+    );
+
     const client = await prisma.client.findFirst({
       where: {
         id: clientId,
@@ -107,6 +114,10 @@ export async function getClientDashboardData(slug: string, clientId: string) {
     if (entitlements.isBlocked) {
       return { success: false, error: "Esta página está temporariamente indisponível." };
     }
+
+    await runAppointmentLifecycleChecks(org.id).catch((err) =>
+      console.error("[getClientDashboardData] Erro no lifecycle:", err)
+    );
 
     const client = await prisma.client.findFirst({
       where: {
@@ -313,7 +324,13 @@ export async function getClientDashboardData(slug: string, clientId: string) {
       clinicName: org.name,
       clinicPhone,
       loyaltyInfo,
-      customPageActive: entitlements.hasSelfService
+      customPageActive: entitlements.hasSelfService,
+      bookingRules: {
+        clientCancelRescheduleHours: (org.settings as any)?.client_cancel_reschedule_hours ?? 2,
+        allowClientReschedule: (org.settings as any)?.allow_client_reschedule ?? true,
+        cancellationPolicy: (org.settings as any)?.cancellation_policy || "",
+        futureBookingLimitDays: org.settings?.future_booking_limit_days ?? 30,
+      },
     };
 
     return JSON.parse(JSON.stringify(payload));
@@ -327,6 +344,7 @@ export async function cancelPendingAppointment(slug: string, clientId: string, a
   try {
     const org = await prisma.organization.findUnique({
       where: { slug },
+      include: { settings: true },
     });
 
     if (!org) {
@@ -350,8 +368,27 @@ export async function cancelPendingAppointment(slug: string, clientId: string, a
       return { success: false, error: "Agendamento não encontrado" };
     }
 
-    if (appt.status !== "PENDENTE") {
-      return { success: false, error: "Este agendamento já foi confirmado ou realizado e não pode ser cancelado por aqui." };
+    const allowedStatuses = new Set(["PENDENTE", "SOLICITADO", "CONFIRMADO"]);
+    if (!allowedStatuses.has(appt.status)) {
+      return { success: false, error: "Este agendamento não pode mais ser cancelado por aqui." };
+    }
+
+    const limitHours = (org.settings as any)?.client_cancel_reschedule_hours ?? 2;
+    if (limitHours < 0) {
+      return {
+        success: false,
+        error: "O cancelamento online está desabilitado por este estabelecimento. Entre em contato pelo WhatsApp.",
+      };
+    }
+
+    if (limitHours > 0) {
+      const hoursUntilAppointment = (new Date(appt.date_time).getTime() - Date.now()) / 3600000;
+      if (hoursUntilAppointment < limitHours) {
+        return {
+          success: false,
+          error: `O cancelamento online deve ser feito com pelo menos ${limitHours} hora(s) de antecedência.`,
+        };
+      }
     }
 
     const currentObs = appt.observations ? `${appt.observations} | ` : "";
@@ -359,13 +396,133 @@ export async function cancelPendingAppointment(slug: string, clientId: string, a
       where: { id: appointmentId },
       data: {
         status: "CANCELADO",
-        observations: `${currentObs}[Cancelado pelo cliente via Autoatendimento]`,
+        observations: `${currentObs}[Cancelado pelo cliente via Área do Cliente]`,
       },
     });
 
+    revalidatePath("/admin/agenda");
+    revalidatePath(`/${slug}/cliente`);
     return { success: true };
   } catch (error: any) {
     console.error("Erro ao cancelar agendamento:", error);
     return { success: false, error: "Erro ao cancelar agendamento" };
+  }
+}
+
+export async function rescheduleClientAppointment(
+  slug: string,
+  clientId: string,
+  appointmentId: string,
+  newDateStr: string,
+  newTimeStr: string
+) {
+  try {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(newDateStr) || !/^\d{2}:\d{2}$/.test(newTimeStr)) {
+      return { success: false, error: "Data ou horário inválido." };
+    }
+
+    const org = await prisma.organization.findUnique({
+      where: { slug },
+      include: { settings: true },
+    });
+
+    if (!org) {
+      return { success: false, error: "Organização não encontrada" };
+    }
+
+    const entitlements = await getOrganizationEntitlements(org.id);
+    if (entitlements.isBlocked) {
+      return { success: false, error: "Esta página está temporariamente indisponível." };
+    }
+
+    const allowReschedule = (org.settings as any)?.allow_client_reschedule ?? true;
+    if (!allowReschedule) {
+      return {
+        success: false,
+        error: "A remarcação online está desabilitada por este estabelecimento. Entre em contato pelo WhatsApp.",
+      };
+    }
+
+    const limitHours = (org.settings as any)?.client_cancel_reschedule_hours ?? 2;
+    if (limitHours < 0) {
+      return {
+        success: false,
+        error: "A remarcação online está desabilitada por este estabelecimento. Entre em contato pelo WhatsApp.",
+      };
+    }
+
+    const appt = await prisma.appointment.findFirst({
+      where: {
+        id: appointmentId,
+        client_id: clientId,
+        organization_id: org.id,
+      },
+    });
+
+    if (!appt) {
+      return { success: false, error: "Agendamento não encontrado" };
+    }
+
+    const allowedStatuses = new Set(["PENDENTE", "SOLICITADO", "CONFIRMADO"]);
+    if (!allowedStatuses.has(appt.status)) {
+      return { success: false, error: "Este agendamento não pode mais ser remarcado por aqui." };
+    }
+
+    if (limitHours > 0) {
+      const hoursUntilAppointment = (new Date(appt.date_time).getTime() - Date.now()) / 3600000;
+      if (hoursUntilAppointment < limitHours) {
+        return {
+          success: false,
+          error: `A remarcação online deve ser feita com pelo menos ${limitHours} hora(s) de antecedência.`,
+        };
+      }
+    }
+
+    const additionalServices = Array.isArray((appt as any).additional_services)
+      ? ((appt as any).additional_services as Array<{ id?: string }>)
+      : [];
+    const additionalIds = additionalServices.map((item) => item?.id).filter((id): id is string => Boolean(id));
+    const serviceIds = [appt.service_id, ...additionalIds];
+
+    const availability = await getAvailableTimesAndProfessionals(
+      slug,
+      serviceIds,
+      newDateStr,
+      appointmentId
+    );
+
+    if (!availability.success || !availability.availableSlots) {
+      return { success: false, error: availability.error || "Não foi possível consultar os horários." };
+    }
+
+    const prosAtSlot = availability.availableSlots[newTimeStr];
+    if (!prosAtSlot || prosAtSlot.length === 0) {
+      return { success: false, error: "Este horário não está mais disponível. Selecione outro horário." };
+    }
+
+    const samePro = prosAtSlot.find((p) => p.id === appt.professional_id);
+    const nextProfessionalId = samePro ? samePro.id : prosAtSlot[0].id;
+    const nextDateTime = new Date(`${newDateStr}T${newTimeStr}:00-03:00`);
+
+    if (Number.isNaN(nextDateTime.getTime())) {
+      return { success: false, error: "Data ou horário inválido." };
+    }
+
+    const currentObs = appt.observations ? `${appt.observations} | ` : "";
+    await prisma.appointment.update({
+      where: { id: appointmentId },
+      data: {
+        date_time: nextDateTime,
+        professional_id: nextProfessionalId,
+        observations: `${currentObs}[Remarcado pelo cliente via Área do Cliente]`,
+      },
+    });
+
+    revalidatePath("/admin/agenda");
+    revalidatePath(`/${slug}/cliente`);
+    return { success: true };
+  } catch (error: any) {
+    console.error("Erro ao remarcar agendamento:", error);
+    return { success: false, error: "Erro ao remarcar agendamento" };
   }
 }

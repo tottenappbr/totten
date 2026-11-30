@@ -88,8 +88,54 @@ export function sanitizeWhatsAppNumber(phone: string | null | undefined): string
   return digits;
 }
 
+export interface WhatsAppVariableGroup {
+  group: string;
+  items: Array<{ token: string; label: string }>;
+}
+
+export const WHATSAPP_TEMPLATE_VARIABLES: WhatsAppVariableGroup[] = [
+  {
+    group: "Agendamento",
+    items: [
+      { token: "[nome_servicos]", label: "Nomes dos serviços" },
+      { token: "[adicionais]", label: "Adicionais escolhidos" },
+      { token: "[data_agendamento]", label: "Data do agendamento" },
+      { token: "[hora_agendamento]", label: "Hora de início" },
+      { token: "[valor_agendamento]", label: "Valor total" },
+      { token: "[valor_sinal]", label: "Valor do sinal" },
+      { token: "[observacao]", label: "Observações / Campos extras" },
+    ],
+  },
+  {
+    group: "Cliente",
+    items: [
+      { token: "[nome_cliente]", label: "Nome do cliente" },
+      { token: "[whatsapp_cliente]", label: "WhatsApp do cliente" },
+      { token: "[email_cliente]", label: "E-mail do cliente" },
+      { token: "[data_nascimento]", label: "Data de nascimento" },
+    ],
+  },
+  {
+    group: "Profissional",
+    items: [
+      { token: "[nome_profissional]", label: "Nome do profissional" },
+      { token: "[whatsapp_profissional]", label: "WhatsApp do profissional" },
+    ],
+  },
+  {
+    group: "Empresa",
+    items: [
+      { token: "[nome_empresa]", label: "Nome do estabelecimento" },
+      { token: "[whatsapp_empresa]", label: "WhatsApp do estabelecimento" },
+      { token: "[endereco_empresa]", label: "Endereço completo" },
+      { token: "[link_agendamento]", label: "Link da página de agendamento" },
+      { token: "[link_cliente]", label: "Link da Área do Cliente" },
+    ],
+  },
+];
+
 /**
- * Substitui variáveis dinâmicas no template (ex: {nome}, {horario}, {servico}).
+ * Substitui variáveis dinâmicas no template nos formatos {chave} ou [chave].
  */
 export function interpolateTemplate(
   template: string,
@@ -100,8 +146,10 @@ export function interpolateTemplate(
   let result = template;
   for (const [key, value] of Object.entries(variables)) {
     const valStr = value !== undefined && value !== null ? String(value) : "";
-    const regex = new RegExp(`\\{${key}\\}`, "g");
-    result = result.replace(regex, valStr);
+    const escapedKey = key.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const curlyRegex = new RegExp(`\\{${escapedKey}\\}`, "g");
+    const bracketRegex = new RegExp(`\\[${escapedKey}\\]`, "g");
+    result = result.replace(curlyRegex, valStr).replace(bracketRegex, valStr);
   }
 
   return result.replace(/\n{3,}/g, "\n\n").trim();

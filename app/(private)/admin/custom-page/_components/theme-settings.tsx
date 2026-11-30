@@ -7,7 +7,7 @@ import { Palette, Check, Plus, Image as ImageIcon, LoaderLines } from "@boxicons
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 import { compressImage } from "@/lib/image-utils";
-import { uploadImageAction } from "@/app/actions/upload-image";
+import { isPendingDataUrl, normalizeFullUrlInput } from "@/lib/custom-page-utils";
 import { toast } from "sonner";
 import {
   Select,
@@ -71,22 +71,18 @@ export function ThemeSettings({ data, onChange }: any) {
 
   const handleWallpaperUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (file) {
-      setIsUploadingWallpaper(true);
-      try {
-        const compressedBase64 = await compressImage(file, 1200);
-        const res = await uploadImageAction(compressedBase64, "wallpaper");
-        if (res.success && res.url) {
-          onChange({ ...data, backgroundImage: res.url });
-        } else {
-          toast.error(res.error || "Erro ao fazer upload da imagem");
-        }
-      } catch (error) {
-        console.error("Erro ao processar wallpaper:", error);
-        toast.error("Erro inesperado ao processar wallpaper.");
-      } finally {
-        setIsUploadingWallpaper(false);
-      }
+    e.target.value = "";
+    if (!file) return;
+
+    setIsUploadingWallpaper(true);
+    try {
+      const compressedBase64 = await compressImage(file, 1200);
+      onChange({ ...data, backgroundImage: compressedBase64 });
+    } catch (error) {
+      console.error("Erro ao processar wallpaper:", error);
+      toast.error("Erro inesperado ao processar wallpaper.");
+    } finally {
+      setIsUploadingWallpaper(false);
     }
   };
   const handleThemeChange = (theme: (typeof SYSTEM_THEMES)[0]) => {
@@ -220,19 +216,24 @@ export function ThemeSettings({ data, onChange }: any) {
                   />
                 </label>
                 {data.backgroundImage && (
-                  <button onClick={() => onChange({ ...data, backgroundImage: "" })} className="text-[11px] font-semibold text-destructive hover:underline w-fit">
+                  <button type="button" onClick={() => onChange({ ...data, backgroundImage: "" })} className="text-[11px] font-semibold text-destructive hover:underline w-fit">
                     Remover
                   </button>
+                )}
+                {isPendingDataUrl(data.backgroundImage) && (
+                  <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                    Será enviada ao salvar
+                  </span>
                 )}
                 {isUploadingWallpaper && (
                   <LoaderLines className="h-4 w-4 animate-spin text-primary" />
                 )}
               </div>
               <Input
-                value={data.backgroundImage || ""}
-                onChange={(e) => onChange({ ...data, backgroundImage: e.target.value })}
+                value={isPendingDataUrl(data.backgroundImage) ? "" : (data.backgroundImage || "")}
+                onChange={(e) => onChange({ ...data, backgroundImage: normalizeFullUrlInput(e.target.value) })}
                 className="bg-background h-8 text-xs focus-visible:ring-1 max-w-sm"
-                placeholder="Ou cole a URL do wallpaper aqui..."
+                placeholder={isPendingDataUrl(data.backgroundImage) ? "Wallpaper selecionado (será enviado ao salvar)" : "Ou cole a URL do wallpaper aqui..."}
               />
             </div>
 

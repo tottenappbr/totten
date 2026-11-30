@@ -73,7 +73,7 @@ export const PLAN_LIMITS: Record<
   BASIC: {
     maxProfessionals: 1,
     maxActivePackagesPerClient: 1,
-    hasFinance: false,
+    hasFinance: true,
     hasLoyalty: false,
     hasSelfService: false,
   },
@@ -104,9 +104,9 @@ export const FEATURE_META: Record<
   }
 > = {
   finance: {
-    requiredPlan: "MEDIUM",
+    requiredPlan: "BASIC",
     moduleName: "Financeiro",
-    title: "Módulo Financeiro disponível a partir do Plano Padrão",
+    title: "Módulo Financeiro incluso a partir do Plano Básico",
     description:
       "Controle entradas, saídas, contas a receber, taxas de operadoras e resultados da sua clínica em um só lugar.",
     highlights: [

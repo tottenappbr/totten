@@ -32,6 +32,12 @@ import { PRO_THEMES } from "@/app/(private)/admin/self-service/_components/booki
 import { toast } from "sonner";
 import { DEFAULT_TERMS_OF_USE } from "@/lib/constants";
 import { TermsOfUseBox } from "@/components/terms-of-use-box";
+import { sanitizeBookingHtml } from "@/lib/sanitize-html";
+import {
+  MAX_MULTIPLE_SERVICES,
+  normalizeCustomBookingFields,
+  type CustomBookingFieldAnswer,
+} from "@/lib/booking-fields";
 
 export function ClientAgendarView({ org }: { org: any }) {
   const router = useRouter();
@@ -107,6 +113,9 @@ export function ClientAgendarView({ org }: { org: any }) {
   // Availability State
   const [availableSlots, setAvailableSlots] = useState<Record<string, any[]>>({});
   const [isLoadingAvailability, setIsLoadingAvailability] = useState(false);
+  const [allowNoPreferenceFromApi, setAllowNoPreferenceFromApi] = useState<boolean>(
+    org?.settings?.allow_no_preference_professional ?? true,
+  );
 
   // Booking Wizard State
   const [bookingWizardOpen, setBookingWizardOpen] = useState(false);
@@ -120,7 +129,11 @@ export function ClientAgendarView({ org }: { org: any }) {
     expiresAt?: string;
   } | null>(null);
   const [isPaymentConfirmed, setIsPaymentConfirmed] = useState(false);
+  const [isPixExpired, setIsPixExpired] = useState(false);
+  const [pixRemainingSeconds, setPixRemainingSeconds] = useState<number | null>(null);
   const [selectedItem, setSelectedItem] = useState<any>(null);
+  const [selectedExtraServices, setSelectedExtraServices] = useState<any[]>([]);
+  const [multiSelectedServices, setMultiSelectedServices] = useState<any[]>([]);
   const [bookingData, setBookingData] = useState({
     date: undefined as Date | undefined,
     time: null as string | null,
@@ -128,10 +141,12 @@ export function ClientAgendarView({ org }: { org: any }) {
     phone: "",
     email: "",
     cpf: "",
+    birthDate: "",
     professionalId: null as string | null,
     professionalName: null as string | null,
     professionalImage: null as string | null,
     notes: "",
+    customAnswers: {} as Record<string, string>,
   });
 
   // Active Booking Persistido (Comprovante / Acompanhamento)
@@ -173,14 +188,44 @@ export function ClientAgendarView({ org }: { org: any }) {
     }
   }, [org.slug]);
 
+  // Contador regressivo real do PIX Mercado Pago (20 min)
+  useEffect(() => {
+    if (!mpPixData?.expiresAt || isPaymentConfirmed || bookingStep !== 4) {
+      setPixRemainingSeconds(null);
+      return;
+    }
+
+    const updateTimer = () => {
+      const diffSec = Math.floor(
+        (new Date(mpPixData.expiresAt!).getTime() - Date.now()) / 1000,
+      );
+      if (diffSec <= 0) {
+        setPixRemainingSeconds(0);
+        setIsPixExpired(true);
+      } else {
+        setPixRemainingSeconds(diffSec);
+      }
+    };
+
+    updateTimer();
+    const timer = setInterval(updateTimer, 1000);
+    return () => clearInterval(timer);
+  }, [mpPixData?.expiresAt, isPaymentConfirmed, bookingStep]);
+
   // Polling para verificar aprovação automática do pagamento PIX Mercado Pago
   useEffect(() => {
-    if (!createdAppointmentId || isPaymentConfirmed || bookingStep !== 4) return;
+    if (!createdAppointmentId || isPaymentConfirmed || isPixExpired || bookingStep !== 4) return;
     if (org?.settings?.pix_payment_type !== "MERCADO_PAGO") return;
 
     const interval = setInterval(async () => {
       try {
         const res = await checkClientAppointmentPaymentStatusAction(createdAppointmentId);
+        if (res.success && (res as any).expired) {
+          setIsPixExpired(true);
+          setPixRemainingSeconds(0);
+          clearInterval(interval);
+          return;
+        }
         if (res.success && res.isPaid) {
           setIsPaymentConfirmed(true);
           toast.success("Pagamento confirmado com sucesso!");
@@ -205,7 +250,7 @@ export function ClientAgendarView({ org }: { org: any }) {
     }, 3500);
 
     return () => clearInterval(interval);
-  }, [createdAppointmentId, isPaymentConfirmed, bookingStep, org?.settings?.pix_payment_type, org.slug]);
+  }, [createdAppointmentId, isPaymentConfirmed, isPixExpired, bookingStep, org?.settings?.pix_payment_type, org.slug]);
 
 
   const handlePhoneChange = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -230,8 +275,14 @@ export function ClientAgendarView({ org }: { org: any }) {
     setBookingData({ ...bookingData, cpf: v.slice(0, 14) });
   };
 
-  const handleOpenBooking = (item: any) => {
+  const handleOpenBooking = (item: any, extraItems: any[] = []) => {
     setSelectedItem(item);
+    setSelectedExtraServices(extraItems);
+    setCreatedAppointmentId(null);
+    setMpPixData(null);
+    setIsPaymentConfirmed(false);
+    setIsPixExpired(false);
+    setPixRemainingSeconds(null);
     setBookingData({
       date: undefined,
       time: null,
@@ -239,7 +290,9 @@ export function ClientAgendarView({ org }: { org: any }) {
       phone: typeof window !== "undefined" ? localStorage.getItem(`totten_client_phone_${org.slug}`) || "" : "",
       email: "",
       cpf: "",
+      birthDate: "",
       notes: "",
+      customAnswers: {},
       professionalId: selectedProfessional?.id || null,
       professionalName: selectedProfessional?.name || null,
       professionalImage: selectedProfessional?.image_url || null,
@@ -254,6 +307,48 @@ export function ClientAgendarView({ org }: { org: any }) {
 
     setPolicyAccepted(false);
     setBookingWizardOpen(true);
+  };
+
+  const allowMultipleServices = Boolean(org?.settings?.allow_multiple_services);
+  const showBirthDateField = Boolean(org?.settings?.show_birth_date_on_booking);
+  const requireBirthDateField = Boolean(org?.settings?.require_birth_date_on_booking);
+  const showWhatsappAfterBooking = org?.settings?.show_whatsapp_after_booking ?? true;
+  const showWhatsappPixReceipt = org?.settings?.show_whatsapp_pix_receipt ?? true;
+  const postBookingMessageHtml = sanitizeBookingHtml(org?.settings?.post_booking_message);
+  const cancellationPolicyText = org?.settings?.cancellation_policy || "";
+  const customBookingFields = normalizeCustomBookingFields(
+    org?.settings?.custom_booking_fields,
+  );
+
+  const selectedServicesList =
+    selectedItem && selectedItem.total_sessions === undefined
+      ? [selectedItem, ...selectedExtraServices]
+      : [];
+  const totalBookingPrice =
+    selectedServicesList.length > 0
+      ? selectedServicesList.reduce((acc, s) => acc + Number(s.price || 0), 0)
+      : Number(selectedItem?.price || 0);
+  const totalBookingDuration =
+    selectedServicesList.length > 0
+      ? selectedServicesList.reduce((acc, s) => acc + Number(s.duration || 60), 0)
+      : Number(selectedItem?.duration || 60);
+  const combinedServiceName =
+    selectedServicesList.length > 0
+      ? selectedServicesList.map((s) => s.name).join(" + ")
+      : selectedItem?.name || "";
+
+  const toggleMultiService = (srv: any) => {
+    setMultiSelectedServices((prev) => {
+      const exists = prev.some((item) => item.id === srv.id);
+      if (exists) {
+        return prev.filter((item) => item.id !== srv.id);
+      }
+      if (prev.length >= MAX_MULTIPLE_SERVICES) {
+        toast.info(`Você pode selecionar no máximo ${MAX_MULTIPLE_SERVICES} serviços por agendamento.`);
+        return prev;
+      }
+      return [...prev, srv];
+    });
   };
 
   useEffect(() => {
@@ -618,14 +713,23 @@ export function ClientAgendarView({ org }: { org: any }) {
 
                 {servicesOpen && (
                   <div className="flex flex-col">
-                    {services.map((srv: any) => (
+                    {services.map((srv: any) => {
+                      const isMultiSelected = multiSelectedServices.some((item) => item.id === srv.id);
+                      return (
                       <div
                         key={srv.id}
                         className={cn(
                           "py-6 flex gap-4 md:gap-6 border-b last:border-0 transition-all cursor-pointer",
-                          isDark ? "border-white/10" : "border-slate-100"
+                          isDark ? "border-white/10" : "border-slate-100",
+                          allowMultipleServices && isMultiSelected && "bg-primary/5 -mx-3 px-3 rounded-2xl",
                         )}
-                        onClick={() => handleOpenBooking(srv)}
+                        onClick={() => {
+                          if (allowMultipleServices) {
+                            toggleMultiService(srv);
+                          } else {
+                            handleOpenBooking(srv);
+                          }
+                        }}
                       >
                         {/* Service Image */}
                         <div
@@ -663,16 +767,57 @@ export function ClientAgendarView({ org }: { org: any }) {
                               </span>
                             </div>
 
-                            <Button
-                              className={cn("rounded-full px-6 h-10 w-full md:w-auto shadow-sm font-bold transition-transform active:scale-95 whitespace-nowrap shrink-0", isDark ? "bg-white text-slate-900 hover:bg-slate-200" : "bg-slate-900 text-white hover:bg-slate-800")}
-                              onClick={(e) => { e.stopPropagation(); handleOpenBooking(srv); }}
-                            >
-                              Agendar
-                            </Button>
+                            {allowMultipleServices ? (
+                              <Button
+                                type="button"
+                                variant={isMultiSelected ? "default" : "outline"}
+                                className={cn(
+                                  "rounded-full px-5 h-10 w-full md:w-auto shadow-sm font-bold transition-transform active:scale-95 whitespace-nowrap shrink-0",
+                                  isMultiSelected &&
+                                    (isDark ? "bg-white text-slate-900 hover:bg-slate-200" : "bg-slate-900 text-white hover:bg-slate-800"),
+                                )}
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  toggleMultiService(srv);
+                                }}
+                              >
+                                {isMultiSelected ? "Selecionado ✓" : "+ Adicionar"}
+                              </Button>
+                            ) : (
+                              <Button
+                                className={cn("rounded-full px-6 h-10 w-full md:w-auto shadow-sm font-bold transition-transform active:scale-95 whitespace-nowrap shrink-0", isDark ? "bg-white text-slate-900 hover:bg-slate-200" : "bg-slate-900 text-white hover:bg-slate-800")}
+                                onClick={(e) => { e.stopPropagation(); handleOpenBooking(srv); }}
+                              >
+                                Agendar
+                              </Button>
+                            )}
                           </div>
                         </div>
                       </div>
-                    ))}
+                      );
+                    })}
+
+                    {allowMultipleServices && multiSelectedServices.length > 0 && (
+                      <div className={cn("mt-4 p-4 rounded-2xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 sticky bottom-4 z-20 shadow-lg", isDark ? "bg-slate-900/95 border-white/15 text-white" : "bg-white/95 border-black/10 text-slate-900 backdrop-blur-md")}>
+                        <div>
+                          <p className="text-xs font-bold uppercase tracking-wider opacity-70">
+                            {multiSelectedServices.length} serviço(s) selecionado(s)
+                          </p>
+                          <p className="text-sm font-bold">
+                            Total: R$ {multiSelectedServices.reduce((a, s) => a + Number(s.price || 0), 0).toFixed(2)} •{" "}
+                            {multiSelectedServices.reduce((a, s) => a + Number(s.duration || 60), 0)} min
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          onClick={() => handleOpenBooking(multiSelectedServices[0], multiSelectedServices.slice(1))}
+                          className="rounded-full px-6 h-11 font-bold"
+                          style={{ backgroundColor: theme.primaryColor, color: theme.btnTxt }}
+                        >
+                          Continuar Agendamento
+                        </Button>
+                      </div>
+                    )}
                   </div>
                 )}
               </section>
@@ -958,11 +1103,16 @@ export function ClientAgendarView({ org }: { org: any }) {
             {/* STEP 1: Date & Time */}
             {bookingStep === 1 && (
               <div className="space-y-6 animate-in fade-in slide-in-from-right-4">
-                <div className="bg-muted/50 p-4 rounded-full flex items-center gap-3 border" style={{ borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}>
-                  <Calendar className="w-6 h-6 opacity-50" />
-                  <div>
-                    <p className="font-bold text-sm">Serviço Selecionado</p>
-                    <p className="text-xs opacity-70">{selectedItem?.name}</p>
+                <div className="bg-muted/50 p-4 rounded-2xl flex items-center gap-3 border" style={{ borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}>
+                  <Calendar className="w-6 h-6 opacity-50 shrink-0" />
+                  <div className="min-w-0">
+                    <p className="font-bold text-sm">
+                      {selectedServicesList.length > 1 ? "Serviços Selecionados" : "Serviço Selecionado"}
+                    </p>
+                    <p className="text-xs opacity-70 truncate">{combinedServiceName}</p>
+                    <p className="text-[11px] opacity-60">
+                      {totalBookingDuration} min • R$ {totalBookingPrice.toFixed(2)}
+                    </p>
                   </div>
                 </div>
 
@@ -988,8 +1138,15 @@ export function ClientAgendarView({ org }: { org: any }) {
 
                         setIsLoadingAvailability(true);
                         const formattedDate = format(date, "yyyy-MM-dd");
-                        // Asumindo que selectedItem tem um id de serviço
-                        const res = await getAvailableTimesAndProfessionals(org.slug, selectedItem?.id || selectedItem?.service?.id, formattedDate);
+                        const serviceIdsToQuery =
+                          selectedServicesList.length > 0
+                            ? selectedServicesList.map((s) => s.id)
+                            : selectedItem?.id || selectedItem?.service?.id;
+                        const res = await getAvailableTimesAndProfessionals(org.slug, serviceIdsToQuery, formattedDate);
+
+                        if (typeof (res as any).allowNoPreference === "boolean") {
+                          setAllowNoPreferenceFromApi(Boolean((res as any).allowNoPreference));
+                        }
 
                         if (res.success && res.availableSlots) {
                           let finalSlots = res.availableSlots;
@@ -1046,9 +1203,23 @@ export function ClientAgendarView({ org }: { org: any }) {
                             <button
                               key={time}
                               onClick={() => {
-                                const nextProfId = selectedProfessional ? selectedProfessional.id : null;
-                                const nextProfName = selectedProfessional ? selectedProfessional.name : null;
-                                const nextProfImage = selectedProfessional ? selectedProfessional.image_url : null;
+                                const prosAtTime = availableSlots[time] || [];
+                                const singlePro = !selectedProfessional && prosAtTime.length === 1 ? prosAtTime[0] : null;
+                                const nextProfId = selectedProfessional
+                                  ? selectedProfessional.id
+                                  : singlePro
+                                    ? singlePro.id
+                                    : null;
+                                const nextProfName = selectedProfessional
+                                  ? selectedProfessional.name
+                                  : singlePro
+                                    ? singlePro.name
+                                    : null;
+                                const nextProfImage = selectedProfessional
+                                  ? selectedProfessional.image_url
+                                  : singlePro
+                                    ? singlePro.image_url
+                                    : null;
                                 setBookingData({ ...bookingData, time, professionalId: nextProfId, professionalName: nextProfName, professionalImage: nextProfImage });
                               }}
                               className={cn(
@@ -1077,23 +1248,25 @@ export function ClientAgendarView({ org }: { org: any }) {
                   <div className="space-y-3 animate-in fade-in pt-4 border-t" style={{ borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}>
                     <h3 className="font-bold">Com quem você deseja agendar?</h3>
                     <div className="grid grid-cols-1 gap-2">
-                      <button
-                        onClick={() => setBookingData({ ...bookingData, professionalId: "ANY", professionalName: "Qualquer Profissional", professionalImage: null })}
-                        className={cn(
-                          "relative p-3 rounded-full flex items-center gap-3 border text-left transition-all overflow-hidden",
-                          bookingData.professionalId === "ANY" ? "shadow-md scale-[1.02] ring-2 ring-offset-2" : "bg-transparent hover:bg-black/5 dark:hover:bg-white/5"
-                        )}
-                        style={(bookingData.professionalId === "ANY" ? { borderColor: theme.primaryColor, "--tw-ring-color": theme.primaryColor, "--tw-ring-offset-color": isDark ? '#0f172a' : '#ffffff' } : { borderColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.1)' }) as React.CSSProperties}
-                      >
-                        <div className="w-10 h-10 rounded-full bg-muted overflow-hidden shrink-0 border flex items-center justify-center opacity-50" style={{ borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}>
-                          <User className="w-5 h-5" />
-                        </div>
-                        <div className="flex-1 min-w-0">
-                          <p className="font-bold text-sm truncate">Qualquer Profissional</p>
-                          <p className="text-xs opacity-70">Escolha automática (Aleatório)</p>
-                        </div>
-                        {bookingData.professionalId === "ANY" && <CheckCircle className="w-5 h-5 shrink-0" style={{ color: theme.primaryColor }} />}
-                      </button>
+                      {allowNoPreferenceFromApi && availableSlots[bookingData.time].length >= 2 && (
+                        <button
+                          onClick={() => setBookingData({ ...bookingData, professionalId: "ANY", professionalName: "Sem Preferência", professionalImage: null })}
+                          className={cn(
+                            "relative p-3 rounded-full flex items-center gap-3 border text-left transition-all overflow-hidden",
+                            bookingData.professionalId === "ANY" ? "shadow-md scale-[1.02] ring-2 ring-offset-2" : "bg-transparent hover:bg-black/5 dark:hover:bg-white/5"
+                          )}
+                          style={(bookingData.professionalId === "ANY" ? { borderColor: theme.primaryColor, "--tw-ring-color": theme.primaryColor, "--tw-ring-offset-color": isDark ? '#0f172a' : '#ffffff' } : { borderColor: isDark ? 'rgba(255,255,255,0.2)' : 'rgba(0,0,0,0.1)' }) as React.CSSProperties}
+                        >
+                          <div className="w-10 h-10 rounded-full bg-muted overflow-hidden shrink-0 border flex items-center justify-center opacity-50" style={{ borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}>
+                            <User className="w-5 h-5" />
+                          </div>
+                          <div className="flex-1 min-w-0">
+                            <p className="font-bold text-sm truncate">Sem Preferência</p>
+                            <p className="text-xs opacity-70">Escolha automática do profissional disponível</p>
+                          </div>
+                          {bookingData.professionalId === "ANY" && <CheckCircle className="w-5 h-5 shrink-0" style={{ color: theme.primaryColor }} />}
+                        </button>
+                      )}
 
                       {availableSlots[bookingData.time].map((pro: any) => {
                         const isSelected = bookingData.professionalId === pro.id;
@@ -1175,6 +1348,93 @@ export function ClientAgendarView({ org }: { org: any }) {
                     />
                     <p className="text-xs opacity-70">Facilita a identificação rápida do seu cadastro na clínica.</p>
                   </div>
+
+                  {showBirthDateField && (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <Label>
+                          Data de nascimento {requireBirthDateField && <span className="text-red-500">*</span>}
+                        </Label>
+                        {!requireBirthDateField && (
+                          <span className="text-[11px] opacity-60 font-medium">Opcional</span>
+                        )}
+                      </div>
+                      <Input
+                        type="date"
+                        value={bookingData.birthDate}
+                        onChange={(e) => setBookingData({ ...bookingData, birthDate: e.target.value })}
+                        className={cn(isDark ? "bg-black/20 border-white/10" : "")}
+                      />
+                    </div>
+                  )}
+
+                  {customBookingFields.map((field) => (
+                    <div key={field.id} className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <Label>
+                          {field.label} {field.required && <span className="text-red-500">*</span>}
+                        </Label>
+                        {!field.required && (
+                          <span className="text-[11px] opacity-60 font-medium">Opcional</span>
+                        )}
+                      </div>
+                      {field.type === "textarea" ? (
+                        <Textarea
+                          value={bookingData.customAnswers[field.id] || ""}
+                          onChange={(e) =>
+                            setBookingData({
+                              ...bookingData,
+                              customAnswers: {
+                                ...bookingData.customAnswers,
+                                [field.id]: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder={field.placeholder || "Sua resposta..."}
+                          className={cn("h-20 resize-none", isDark ? "bg-black/20 border-white/10" : "")}
+                        />
+                      ) : field.type === "select" ? (
+                        <select
+                          value={bookingData.customAnswers[field.id] || ""}
+                          onChange={(e) =>
+                            setBookingData({
+                              ...bookingData,
+                              customAnswers: {
+                                ...bookingData.customAnswers,
+                                [field.id]: e.target.value,
+                              },
+                            })
+                          }
+                          className={cn(
+                            "w-full h-10 px-3 rounded-lg border text-sm bg-transparent",
+                            isDark ? "bg-black/20 border-white/10 text-white" : "border-input text-foreground bg-background",
+                          )}
+                        >
+                          <option value="">Selecione uma opção...</option>
+                          {(field.options || []).map((opt) => (
+                            <option key={opt} value={opt}>
+                              {opt}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <Input
+                          value={bookingData.customAnswers[field.id] || ""}
+                          onChange={(e) =>
+                            setBookingData({
+                              ...bookingData,
+                              customAnswers: {
+                                ...bookingData.customAnswers,
+                                [field.id]: e.target.value,
+                              },
+                            })
+                          }
+                          placeholder={field.placeholder || "Sua resposta..."}
+                          className={cn(isDark ? "bg-black/20 border-white/10" : "")}
+                        />
+                      )}
+                    </div>
+                  ))}
                 </div>
               </div>
             )}
@@ -1187,7 +1447,8 @@ export function ClientAgendarView({ org }: { org: any }) {
                   <div className="flex justify-between items-start border-b pb-5" style={{ borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}>
                     <div className="space-y-1">
                       <p className="text-xs font-semibold uppercase tracking-wider opacity-60">Resumo do Serviço</p>
-                      <p className="font-bold text-lg leading-tight">{selectedItem?.name}</p>
+                      <p className="font-bold text-lg leading-tight">{combinedServiceName}</p>
+                      <p className="text-xs opacity-60">Duração total: {totalBookingDuration} min</p>
                       <div className="flex items-center gap-2 mt-2 opacity-80">
                         <Calendar className="w-4 h-4" />
                         <span className="text-sm">{bookingData.date ? format(bookingData.date, "dd 'de' MMMM", { locale: ptBR }) : ""} às {bookingData.time}</span>
@@ -1202,7 +1463,7 @@ export function ClientAgendarView({ org }: { org: any }) {
                     <div className="text-right">
                       <p className="text-xs font-semibold uppercase tracking-wider opacity-60 mb-1">Valor</p>
                       <span className="font-black text-xl">
-                        R$ {Number(selectedItem?.price || 0).toFixed(2)}
+                        R$ {totalBookingPrice.toFixed(2)}
                       </span>
                     </div>
                   </div>
@@ -1235,6 +1496,13 @@ export function ClientAgendarView({ org }: { org: any }) {
                       className={cn("h-20 resize-none", isDark ? "bg-black/20 border-white/10" : "")}
                     />
                   </div>
+
+                  {cancellationPolicyText && (
+                    <div className="p-3.5 rounded-xl border border-border/60 bg-muted/30 text-xs space-y-1">
+                      <p className="font-bold uppercase tracking-wider opacity-70">Política de Cancelamento</p>
+                      <p className="whitespace-pre-wrap opacity-85">{cancellationPolicyText}</p>
+                    </div>
+                  )}
 
                   {/* Política de Cancelamento */}
                   <div className="space-y-3 pt-4 border-t" style={{ borderColor: isDark ? 'rgba(255,255,255,0.1)' : 'rgba(0,0,0,0.1)' }}>
@@ -1269,7 +1537,31 @@ export function ClientAgendarView({ org }: { org: any }) {
 
                 {activeGeneral.pixPaymentType === "MERCADO_PAGO" ? (
                   /* FLUXO AUTOMÁTICO MERCADO PAGO */
-                  isPaymentConfirmed ? (
+                  isPixExpired ? (
+                    <div className="py-8 space-y-4 animate-in fade-in zoom-in-95 text-center">
+                      <div className="w-16 h-16 rounded-full bg-amber-100 text-amber-600 flex items-center justify-center mx-auto mb-2 dark:bg-amber-950 dark:text-amber-400">
+                        <Clock className="w-8 h-8" />
+                      </div>
+                      <h3 className="font-bold text-xl">Tempo de pagamento expirado</h3>
+                      <p className="text-sm opacity-75 px-4">
+                        O prazo de 20 minutos para o pagamento do PIX encerrou e o horário foi liberado na agenda.
+                      </p>
+                      <Button
+                        type="button"
+                        onClick={() => {
+                          setIsPixExpired(false);
+                          setMpPixData(null);
+                          setCreatedAppointmentId(null);
+                          setBookingData((prev) => ({ ...prev, time: null }));
+                          setBookingStep(1);
+                        }}
+                        className="rounded-full px-6 h-11 font-bold"
+                        style={{ backgroundColor: theme.primaryColor, color: theme.btnTxt }}
+                      >
+                        Escolher outro horário
+                      </Button>
+                    </div>
+                  ) : isPaymentConfirmed ? (
                     <div className="py-8 space-y-4 animate-in fade-in zoom-in-95 text-center">
                       <div className="w-20 h-20 rounded-full bg-emerald-100 text-emerald-600 flex items-center justify-center mx-auto mb-2 dark:bg-emerald-950 dark:text-emerald-400">
                         <CheckCircle className="w-10 h-10" />
@@ -1281,7 +1573,7 @@ export function ClientAgendarView({ org }: { org: any }) {
                         O seu sinal de 50% foi identificado com sucesso pelo Mercado Pago e o seu horário está <strong>oficialmente reservado</strong>.
                       </p>
                       <div className="p-4 bg-muted/40 rounded-2xl mx-4 text-xs space-y-1.5 text-left border">
-                        <p><strong>Serviço:</strong> {selectedItem?.name}</p>
+                        <p><strong>Serviço:</strong> {combinedServiceName}</p>
                         <p><strong>Data:</strong> {bookingData.date ? format(bookingData.date, "dd/MM/yyyy") : ""}</p>
                         <p><strong>Horário:</strong> {bookingData.time}</p>
                         {bookingData.professionalName && <p><strong>Profissional:</strong> {bookingData.professionalName}</p>}
@@ -1290,17 +1582,33 @@ export function ClientAgendarView({ org }: { org: any }) {
                         </p>
                       </div>
 
-                      <div className="px-4 pt-2">
-                        <a
-                          href={`https://wa.me/${adminWhatsApp}?text=${encodeURIComponent(`Olá! Realizei o pagamento do sinal do meu agendamento via Mercado Pago no Totten.\n\n*Detalhes da Reserva:*\n*Serviço:* ${selectedItem?.name}\n*Data:* ${bookingData.date ? format(bookingData.date, "dd/MM/yyyy") : ""}\n*Horário:* ${bookingData.time}\n${bookingData.professionalName ? `*Profissional:* ${bookingData.professionalName}\n` : ""}*Cliente:* ${bookingData.firstName}\n\nMeu horário está confirmado!`)}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="flex w-full items-center justify-center rounded-full h-12 font-bold bg-[#25D366] hover:bg-[#25D366]/90 text-white transition-colors shadow-md gap-2"
-                        >
-                          <Whatsapp className="w-5 h-5" />
-                          Enviar confirmação no WhatsApp da Clínica
-                        </a>
-                      </div>
+                      {postBookingMessageHtml && (
+                        <div
+                          className="text-left bg-muted/30 border border-border/60 rounded-2xl p-4 mx-4 text-xs leading-relaxed [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+                          dangerouslySetInnerHTML={{ __html: postBookingMessageHtml }}
+                        />
+                      )}
+
+                      {cancellationPolicyText && (
+                        <div className="text-left bg-amber-500/10 border border-amber-500/20 rounded-2xl p-3.5 mx-4 text-xs space-y-1">
+                          <p className="font-bold">Política de Cancelamento</p>
+                          <p className="opacity-85 whitespace-pre-wrap">{cancellationPolicyText}</p>
+                        </div>
+                      )}
+
+                      {showWhatsappPixReceipt && (
+                        <div className="px-4 pt-2">
+                          <a
+                            href={`https://wa.me/${adminWhatsApp}?text=${encodeURIComponent(`Olá! Realizei o pagamento do sinal do meu agendamento via Mercado Pago no Totten.\n\n*Detalhes da Reserva:*\n*Serviço:* ${combinedServiceName}\n*Data:* ${bookingData.date ? format(bookingData.date, "dd/MM/yyyy") : ""}\n*Horário:* ${bookingData.time}\n${bookingData.professionalName ? `*Profissional:* ${bookingData.professionalName}\n` : ""}*Cliente:* ${bookingData.firstName}\n\nMeu horário está confirmado!`)}`}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="flex w-full items-center justify-center rounded-full h-12 font-bold bg-[#25D366] hover:bg-[#25D366]/90 text-white transition-colors shadow-md gap-2"
+                          >
+                            <Whatsapp className="w-5 h-5" />
+                            Enviar confirmação no WhatsApp da Clínica
+                          </a>
+                        </div>
+                      )}
                     </div>
                   ) : (
                     <>
@@ -1325,7 +1633,7 @@ export function ClientAgendarView({ org }: { org: any }) {
                         <div className="flex items-center justify-between px-2 mb-4">
                           <span className="text-xs font-bold uppercase tracking-wider opacity-60">Sinal a Pagar Agora</span>
                           <span className="text-2xl font-black text-[#009EE3]">
-                            R$ {(Number(selectedItem?.price || 0) / 2).toFixed(2)}
+                            R$ {(totalBookingPrice / 2).toFixed(2)}
                           </span>
                         </div>
 
@@ -1363,7 +1671,11 @@ export function ClientAgendarView({ org }: { org: any }) {
                           </div>
                           <div className="flex items-center justify-center gap-1.5 mt-2.5 text-[11px] font-semibold text-slate-500">
                             <Clock className="w-3.5 h-3.5 text-amber-500" />
-                            <span>Expira em 15 minutos</span>
+                            <span>
+                              {pixRemainingSeconds !== null
+                                ? `Expira em ${String(Math.floor(pixRemainingSeconds / 60)).padStart(2, "0")}:${String(pixRemainingSeconds % 60).padStart(2, "0")}`
+                                : "Expira em 20 minutos"}
+                            </span>
                           </div>
                         </div>
 
@@ -1422,7 +1734,7 @@ export function ClientAgendarView({ org }: { org: any }) {
                     <div className="bg-muted/20 py-8 border-y my-6">
                       <p className="text-sm font-medium opacity-70 mb-1">Valor a pagar agora</p>
                       <p className="text-4xl font-black mb-8 tracking-tight text-slate-900 dark:text-white">
-                        R$ {(Number(selectedItem?.price || 0) / 2).toFixed(2)}
+                        R$ {(totalBookingPrice / 2).toFixed(2)}
                       </p>
 
                       <p className="text-xs font-semibold uppercase tracking-wider opacity-60 mb-2">Chave PIX (Telefone/Email/CPF)</p>
@@ -1452,16 +1764,32 @@ export function ClientAgendarView({ org }: { org: any }) {
                       {activeGeneral.paymentInstructions || `Agendamento confirmado com sucesso!\n\nRecebi seu pagamento e seu horário está oficialmente reservado.\n\nPeço, por gentileza, que chegue no horário agendado. Para manter a organização da agenda e não prejudicar os atendimentos seguintes, não tolero atrasos.\n\nEm caso de atraso, o atendimento poderá ser reduzido, remarcado ou cancelado, conforme a disponibilidade do dia.\n\nAgradeço pela compreensão e estou ansiosa para atender você!`}
                     </div>
 
-                    <div className="px-4">
-                      <a
-                        href={`https://wa.me/${adminWhatsApp}?text=${encodeURIComponent(`Olá! Fiz um agendamento e aqui estão os detalhes:\n\n*Data:* ${bookingData.date ? format(bookingData.date, "dd/MM/yyyy") : ""}\n*Horário:* ${bookingData.time}\n${bookingData.professionalName ? `*Profissional:* ${bookingData.professionalName}\n` : ""}${selectedItem?.name ? `*Serviço:* ${selectedItem.name}\n` : ""}*Valor Total:* R$ ${Number(selectedItem?.price || 0).toFixed(2).replace('.', ',')}\n${activeGeneral.requirePrepayment !== false ? `*Sinal (50%):* R$ ${(Number(selectedItem?.price || 0) / 2).toFixed(2).replace('.', ',')}\n` : ""}\nAqui está meu comprovante:`)}`}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="flex w-full items-center justify-center rounded-full h-14 font-bold mb-6 bg-[#25D366] hover:bg-[#25D366]/90 text-white transition-colors shadow-lg shadow-[#25D366]/20"
-                      >
-                        Enviar comprovante via WhatsApp
-                      </a>
-                    </div>
+                    {showWhatsappPixReceipt && (
+                      <div className="px-4">
+                        <a
+                          href={`https://wa.me/${adminWhatsApp}?text=${encodeURIComponent(`Olá! Fiz um agendamento e aqui estão os detalhes:\n\n*Data:* ${bookingData.date ? format(bookingData.date, "dd/MM/yyyy") : ""}\n*Horário:* ${bookingData.time}\n${bookingData.professionalName ? `*Profissional:* ${bookingData.professionalName}\n` : ""}${combinedServiceName ? `*Serviço:* ${combinedServiceName}\n` : ""}*Valor Total:* R$ ${totalBookingPrice.toFixed(2).replace('.', ',')}\n${activeGeneral.requirePrepayment !== false ? `*Sinal (50%):* R$ ${(totalBookingPrice / 2).toFixed(2).replace('.', ',')}\n` : ""}\nAqui está meu comprovante:`)}`}
+                          target="_blank"
+                          rel="noopener noreferrer"
+                          className="flex w-full items-center justify-center rounded-full h-14 font-bold mb-6 bg-[#25D366] hover:bg-[#25D366]/90 text-white transition-colors shadow-lg shadow-[#25D366]/20"
+                        >
+                          Enviar comprovante via WhatsApp
+                        </a>
+                      </div>
+                    )}
+
+                    {postBookingMessageHtml && (
+                      <div
+                        className="text-left bg-muted/30 border border-border/60 rounded-2xl p-4 mx-4 mb-4 text-xs leading-relaxed [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+                        dangerouslySetInnerHTML={{ __html: postBookingMessageHtml }}
+                      />
+                    )}
+
+                    {cancellationPolicyText && (
+                      <div className="text-left bg-amber-500/10 border border-amber-500/20 rounded-2xl p-3.5 mx-4 mb-4 text-xs space-y-1">
+                        <p className="font-bold">Política de Cancelamento</p>
+                        <p className="opacity-85 whitespace-pre-wrap">{cancellationPolicyText}</p>
+                      </div>
+                    )}
                   </>
                 )}
 
@@ -1514,20 +1842,39 @@ export function ClientAgendarView({ org }: { org: any }) {
                   <CheckCircle className="w-8 h-8" />
                 </div>
                 <h3 className="font-bold text-xl px-4">Sua solicitação foi registrada!</h3>
-                <p className="text-sm opacity-70 px-6 mt-2 mb-6">
-                  Falta muito pouco! Para confirmar seu agendamento, entre em contato conosco através do WhatsApp clicando no botão abaixo.
+                <p className="text-sm opacity-70 px-6 mt-2 mb-4">
+                  {showWhatsappAfterBooking
+                    ? "Falta muito pouco! Para confirmar seu agendamento, você também pode enviar os detalhes no WhatsApp clicando no botão abaixo."
+                    : "Seu agendamento foi registrado com sucesso."}
                 </p>
-                <div className="px-6">
-                  <a
-                    href={`https://wa.me/${globalContact?.phone?.replace(/\D/g, '') || ""}?text=Ol%C3%A1%2C%20gostaria%20de%20avisar%20sobre%20meu%20agendamento%20do%20servi%C3%A7o%20*${selectedItem?.name}*%20para%20o%20dia%20*${bookingData.date ? format(bookingData.date, "dd/MM/yyyy") : ""}*%20%C3%A0s%20*${bookingData.time}*.%0A%0AMeus%20dados%3A%0ANome%3A%20${bookingData.firstName}%0ATelefone%3A%20${bookingData.phone}${bookingData.professionalName ? `%0AProfissional%3A%20${bookingData.professionalName}` : ""}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                    onClick={() => setBookingWizardOpen(false)}
-                    className="flex w-full items-center justify-center rounded-full h-14 font-bold bg-[#25D366] hover:bg-[#25D366]/90 text-white transition-colors shadow-lg shadow-[#25D366]/20"
-                  >
-                    Confirmar via WhatsApp
-                  </a>
-                </div>
+
+                {postBookingMessageHtml && (
+                  <div
+                    className="text-left bg-muted/30 border border-border/60 rounded-2xl p-4 mx-4 text-xs leading-relaxed [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+                    dangerouslySetInnerHTML={{ __html: postBookingMessageHtml }}
+                  />
+                )}
+
+                {cancellationPolicyText && (
+                  <div className="text-left bg-amber-500/10 border border-amber-500/20 rounded-2xl p-3.5 mx-4 text-xs space-y-1">
+                    <p className="font-bold">Política de Cancelamento</p>
+                    <p className="opacity-85 whitespace-pre-wrap">{cancellationPolicyText}</p>
+                  </div>
+                )}
+
+                {showWhatsappAfterBooking && (
+                  <div className="px-6">
+                    <a
+                      href={`https://wa.me/${adminWhatsApp || globalContact?.phone?.replace(/\D/g, '') || ""}?text=${encodeURIComponent(`Olá, gostaria de avisar sobre meu agendamento de *${combinedServiceName}* para o dia *${bookingData.date ? format(bookingData.date, "dd/MM/yyyy") : ""}* às *${bookingData.time}*.\n\nMeus dados:\nNome: ${bookingData.firstName}\nTelefone: ${bookingData.phone}${bookingData.professionalName ? `\nProfissional: ${bookingData.professionalName}` : ""}`)}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => setBookingWizardOpen(false)}
+                      className="flex w-full items-center justify-center rounded-full h-14 font-bold bg-[#25D366] hover:bg-[#25D366]/90 text-white transition-colors shadow-lg shadow-[#25D366]/20"
+                    >
+                      Enviar agendamento pelo WhatsApp
+                    </a>
+                  </div>
+                )}
               </div>
             )}
 
@@ -1548,7 +1895,20 @@ export function ClientAgendarView({ org }: { org: any }) {
 
             {bookingStep === 2 && (
               <Button
-                onClick={() => setBookingStep(3)}
+                onClick={() => {
+                  if (showBirthDateField && requireBirthDateField && !bookingData.birthDate) {
+                    toast.error("Informe sua data de nascimento para continuar.");
+                    return;
+                  }
+                  const missing = customBookingFields.find(
+                    (f) => f.required && !(bookingData.customAnswers[f.id] || "").trim(),
+                  );
+                  if (missing) {
+                    toast.error(`Preencha o campo obrigatório: "${missing.label}".`);
+                    return;
+                  }
+                  setBookingStep(3);
+                }}
                 disabled={!bookingData.firstName || !bookingData.phone || !bookingData.email}
                 className="w-full h-12 rounded-full font-bold"
                 style={(!bookingData.firstName || !bookingData.phone || !bookingData.email) ? {} : { backgroundColor: theme.primaryColor, color: theme.btnTxt }}
@@ -1562,17 +1922,28 @@ export function ClientAgendarView({ org }: { org: any }) {
                 onClick={async () => {
                   setIsBooking(true);
                   try {
+                    const customFieldsAnswers: CustomBookingFieldAnswer[] = customBookingFields
+                      .map((f) => ({
+                        fieldId: f.id,
+                        label: f.label,
+                        value: (bookingData.customAnswers[f.id] || "").trim(),
+                      }))
+                      .filter((a) => a.value.length > 0);
+
                     const res = await createClientAppointmentAction({
                       slug: org.slug,
                       firstName: bookingData.firstName,
                       phone: bookingData.phone,
                       email: bookingData.email,
                       cpf: bookingData.cpf,
+                      birthDate: bookingData.birthDate || undefined,
                       serviceId: selectedItem?.id,
+                      additionalServiceIds: selectedExtraServices.map((s) => s.id),
                       date: bookingData.date ? format(bookingData.date, "yyyy-MM-dd") : "",
                       time: bookingData.time || "",
                       professionalId: bookingData.professionalId || "ANY",
                       notes: bookingData.notes,
+                      customFieldsAnswers,
                     });
 
                     if (!res.success) {
@@ -1580,17 +1951,19 @@ export function ClientAgendarView({ org }: { org: any }) {
                       return;
                     }
 
+                    setMultiSelectedServices([]);
+
                     if (res.appointment?.id) {
                       setCreatedAppointmentId(res.appointment.id);
 
                       // Salva no localStorage para persistência de comprovante
                       const bookingSnapshot = {
                         appointmentId: res.appointment.id,
-                        serviceName: selectedItem?.name || "Serviço",
+                        serviceName: combinedServiceName || "Serviço",
                         date: bookingData.date ? format(bookingData.date, "yyyy-MM-dd") : "",
                         time: bookingData.time || "",
                         professionalName: bookingData.professionalName || undefined,
-                        depositAmount: Number(selectedItem?.price || 0) / 2,
+                        depositAmount: totalBookingPrice / 2,
                         status: res.appointment.status || "PENDENTE",
                         isPaid: !res.isPending && activeGeneral.requirePrepayment === false,
                       };

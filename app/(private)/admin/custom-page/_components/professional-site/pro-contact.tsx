@@ -9,6 +9,7 @@ import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { getSelfServiceSettingsAction } from "@/app/actions/settings";
+import { normalizeFullUrlInput } from "@/lib/custom-page-utils";
 
 function RulesSummaryPreview({ data, onChange }: any) {
   const [rulesData, setRulesData] = useState<any>(null);
@@ -164,7 +165,7 @@ export function ProContact({ data, onChange, globalContact }: any) {
           <Input
             id="mapUrl"
             value={data.mapUrl || ""}
-            onChange={(e) => onChange({ ...data, mapUrl: e.target.value })}
+            onChange={(e) => onChange({ ...data, mapUrl: normalizeFullUrlInput(e.target.value) })}
             className="bg-background border-border/50 h-11 focus-visible:ring-1"
             placeholder="Ex: https://goo.gl/maps/..."
           />

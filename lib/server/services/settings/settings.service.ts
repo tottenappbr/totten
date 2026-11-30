@@ -1,5 +1,7 @@
 import { getTenantPrisma } from "@/lib/prisma";
 import { toTitleCase } from "@/lib/utils";
+import { sanitizeBookingHtml } from "@/lib/sanitize-html";
+import { normalizeCustomBookingFields } from "@/lib/booking-fields";
 
 export class SettingsService {
   /**
@@ -205,6 +207,21 @@ export class SettingsService {
           show_team: true,
           show_team_likes: true,
           package_validity_mode: true,
+          min_advance_booking_minutes: true,
+          max_concurrent_client_appointments: true,
+          client_cancel_reschedule_hours: true,
+          allow_client_reschedule: true,
+          auto_complete_after_end: true,
+          allow_no_preference_professional: true,
+          allow_multiple_services: true,
+          show_birth_date_on_booking: true,
+          require_birth_date_on_booking: true,
+          show_whatsapp_after_booking: true,
+          show_whatsapp_pix_receipt: true,
+          pix_expiration_minutes: true,
+          post_booking_message: true,
+          cancellation_policy: true,
+          custom_booking_fields: true,
         } as any,
       }),
       prisma.scheduleRule.findMany({
@@ -237,6 +254,21 @@ export class SettingsService {
       showMostBooked: settings?.show_most_booked ?? true,
       showTeam: settings?.show_team ?? true,
       showTeamLikes: settings?.show_team_likes ?? true,
+      minAdvanceBookingMinutes: (settings as any)?.min_advance_booking_minutes ?? 30,
+      maxConcurrentClientAppointments: (settings as any)?.max_concurrent_client_appointments ?? 3,
+      clientCancelRescheduleHours: (settings as any)?.client_cancel_reschedule_hours ?? 2,
+      allowClientReschedule: (settings as any)?.allow_client_reschedule ?? true,
+      autoCompleteAfterEnd: (settings as any)?.auto_complete_after_end ?? false,
+      allowNoPreferenceProfessional: (settings as any)?.allow_no_preference_professional ?? true,
+      allowMultipleServices: (settings as any)?.allow_multiple_services ?? false,
+      showBirthDateOnBooking: (settings as any)?.show_birth_date_on_booking ?? false,
+      requireBirthDateOnBooking: (settings as any)?.require_birth_date_on_booking ?? false,
+      showWhatsappAfterBooking: (settings as any)?.show_whatsapp_after_booking ?? true,
+      showWhatsappPixReceipt: (settings as any)?.show_whatsapp_pix_receipt ?? true,
+      pixExpirationMinutes: (settings as any)?.pix_expiration_minutes ?? 20,
+      postBookingMessage: (settings as any)?.post_booking_message || "",
+      cancellationPolicy: (settings as any)?.cancellation_policy || "",
+      customBookingFields: normalizeCustomBookingFields((settings as any)?.custom_booking_fields),
 
       scheduleRules: scheduleRules.map((rule) => ({
         id: rule.id,
@@ -271,7 +303,7 @@ export class SettingsService {
 
     return await prisma.$transaction(async (tx) => {
       // 1. Atualizar Configurações no Settings
-      if (
+      const hasAnyField =
         data.termsOfUse !== undefined ||
         data.clinicTermsOfUse !== undefined ||
         data.futureBookingLimitDays !== undefined ||
@@ -289,8 +321,24 @@ export class SettingsService {
         data.showMostBooked !== undefined ||
         data.showTeam !== undefined ||
         data.showTeamLikes !== undefined ||
-        data.packageValidityMode !== undefined
-      ) {
+        data.packageValidityMode !== undefined ||
+        data.minAdvanceBookingMinutes !== undefined ||
+        data.maxConcurrentClientAppointments !== undefined ||
+        data.clientCancelRescheduleHours !== undefined ||
+        data.allowClientReschedule !== undefined ||
+        data.autoCompleteAfterEnd !== undefined ||
+        data.allowNoPreferenceProfessional !== undefined ||
+        data.allowMultipleServices !== undefined ||
+        data.showBirthDateOnBooking !== undefined ||
+        data.requireBirthDateOnBooking !== undefined ||
+        data.showWhatsappAfterBooking !== undefined ||
+        data.showWhatsappPixReceipt !== undefined ||
+        data.pixExpirationMinutes !== undefined ||
+        data.postBookingMessage !== undefined ||
+        data.cancellationPolicy !== undefined ||
+        data.customBookingFields !== undefined;
+
+      if (hasAnyField) {
         const updateData: any = {};
         if (data.termsOfUse !== undefined) updateData.terms_of_use = data.termsOfUse;
         if (data.clinicTermsOfUse !== undefined) updateData.clinic_terms_of_use = data.clinicTermsOfUse;
@@ -311,6 +359,51 @@ export class SettingsService {
         if (data.showMostBooked !== undefined) updateData.show_most_booked = data.showMostBooked;
         if (data.showTeam !== undefined) updateData.show_team = data.showTeam;
         if (data.showTeamLikes !== undefined) updateData.show_team_likes = data.showTeamLikes;
+        if (data.minAdvanceBookingMinutes !== undefined) {
+          updateData.min_advance_booking_minutes = Math.max(0, Number(data.minAdvanceBookingMinutes) || 0);
+        }
+        if (data.maxConcurrentClientAppointments !== undefined) {
+          updateData.max_concurrent_client_appointments = Math.max(0, Number(data.maxConcurrentClientAppointments) || 0);
+        }
+        if (data.clientCancelRescheduleHours !== undefined) {
+          updateData.client_cancel_reschedule_hours = Number(data.clientCancelRescheduleHours);
+        }
+        if (data.allowClientReschedule !== undefined) {
+          updateData.allow_client_reschedule = Boolean(data.allowClientReschedule);
+        }
+        if (data.autoCompleteAfterEnd !== undefined) {
+          updateData.auto_complete_after_end = Boolean(data.autoCompleteAfterEnd);
+        }
+        if (data.allowNoPreferenceProfessional !== undefined) {
+          updateData.allow_no_preference_professional = Boolean(data.allowNoPreferenceProfessional);
+        }
+        if (data.allowMultipleServices !== undefined) {
+          updateData.allow_multiple_services = Boolean(data.allowMultipleServices);
+        }
+        if (data.showBirthDateOnBooking !== undefined) {
+          updateData.show_birth_date_on_booking = Boolean(data.showBirthDateOnBooking);
+        }
+        if (data.requireBirthDateOnBooking !== undefined) {
+          updateData.require_birth_date_on_booking = Boolean(data.requireBirthDateOnBooking);
+        }
+        if (data.showWhatsappAfterBooking !== undefined) {
+          updateData.show_whatsapp_after_booking = Boolean(data.showWhatsappAfterBooking);
+        }
+        if (data.showWhatsappPixReceipt !== undefined) {
+          updateData.show_whatsapp_pix_receipt = Boolean(data.showWhatsappPixReceipt);
+        }
+        if (data.pixExpirationMinutes !== undefined) {
+          updateData.pix_expiration_minutes = Math.max(5, Math.min(120, Number(data.pixExpirationMinutes) || 20));
+        }
+        if (data.postBookingMessage !== undefined) {
+          updateData.post_booking_message = sanitizeBookingHtml(data.postBookingMessage);
+        }
+        if (data.cancellationPolicy !== undefined) {
+          updateData.cancellation_policy = data.cancellationPolicy;
+        }
+        if (data.customBookingFields !== undefined) {
+          updateData.custom_booking_fields = normalizeCustomBookingFields(data.customBookingFields);
+        }
 
         await tx.settings.update({
           where: { organization_id: organizationId },

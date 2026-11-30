@@ -4,6 +4,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Button } from "@/components/ui/button";
 import { Link as LinkIcon, Plus, Trash, Globe, Calendar } from "@boxicons/react";
+import { stripHttpProtocol } from "@/lib/custom-page-utils";
 
 export function AdditionalLinks({ data, onChange }: any) {
   const maxLinks = 4; // Including system default links
@@ -113,9 +114,9 @@ export function AdditionalLinks({ data, onChange }: any) {
                           </span>
                           <Input
                             placeholder="www.site.com.br/promo"
-                            value={link.url}
+                            value={stripHttpProtocol(link.url || "")}
                             onChange={(e) =>
-                              handleChange(link.id, "url", e.target.value)
+                              handleChange(link.id, "url", stripHttpProtocol(e.target.value))
                             }
                             className="rounded-l-none bg-background focus-visible:ring-1"
                           />

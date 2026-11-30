@@ -1029,6 +1029,39 @@ export const AppointmentDetailsModal = memo(
             />
           </div>
 
+          {Array.isArray(appointment.additionalServices) &&
+            appointment.additionalServices.length > 0 && (
+              <div className="rounded-2xl border border-border/50 bg-muted/20 p-3.5 space-y-1.5">
+                <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                  Serviços Adicionais Selecionados
+                </span>
+                <div className="flex flex-wrap gap-1.5">
+                  {appointment.additionalServices.map((srv: any, idx: number) => (
+                    <Badge key={srv.id || idx} variant="secondary" className="text-xs">
+                      {srv.name} ({srv.duration} min)
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            )}
+
+          {Array.isArray(appointment.customFieldsAnswers) &&
+            appointment.customFieldsAnswers.length > 0 && (
+              <div className="rounded-2xl border border-border/50 bg-muted/20 p-3.5 space-y-2">
+                <span className="text-[10px] font-black uppercase tracking-widest text-muted-foreground">
+                  Respostas do Cliente no Agendamento
+                </span>
+                <div className="space-y-1.5">
+                  {appointment.customFieldsAnswers.map((ans: any, idx: number) => (
+                    <div key={ans.fieldId || idx} className="text-xs">
+                      <span className="font-semibold text-foreground">{ans.label}: </span>
+                      <span className="text-muted-foreground">{ans.value}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
           {/* AÇÕES ADICIONAIS: WHATSAPP DE CONFIRMAÇÃO / PROGRESSO E RECIBO */}
           {!isLocked &&
             status !== "cancelado" &&

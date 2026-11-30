@@ -51,6 +51,14 @@ import { updateSelfServiceSettingsAction, createScheduleRuleAction, updateSchedu
 import { toast } from "sonner";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Checkbox } from "@/components/ui/checkbox";
+import { RichTextEditor } from "@/components/ui/rich-text-editor";
+import {
+  MAX_CUSTOM_BOOKING_FIELDS,
+  normalizeCustomBookingFields,
+  type CustomBookingField,
+  type CustomBookingFieldType,
+} from "@/lib/booking-fields";
 
 const DAYS_OF_WEEK = [
   { id: 0, label: "Domingo", short: "Dom" },
@@ -81,6 +89,19 @@ const settingsSchema = z.object({
   termsOfUse: z.string().optional(),
   clinicTermsOfUse: z.string().optional(),
   packageValidityMode: z.string().optional(),
+
+  minAdvanceBookingMinutes: z.coerce.number().min(0).default(30),
+  maxConcurrentClientAppointments: z.coerce.number().min(0).default(3),
+  clientCancelRescheduleHours: z.coerce.number().default(2),
+  allowClientReschedule: z.boolean().default(true),
+  autoCompleteAfterEnd: z.boolean().default(false),
+  allowNoPreferenceProfessional: z.boolean().default(true),
+  allowMultipleServices: z.boolean().default(false),
+  showBirthDateOnBooking: z.boolean().default(false),
+  requireBirthDateOnBooking: z.boolean().default(false),
+  showWhatsappAfterBooking: z.boolean().default(true),
+  postBookingMessage: z.string().optional(),
+  cancellationPolicy: z.string().optional(),
 });
 
 const scheduleRuleSchema = z.object({
@@ -687,6 +708,9 @@ export function RulesAndHoursForm({
   const [isPending, setIsPending] = useState(false);
   const [selectedRule, setSelectedRule] = useState<any>(null);
   const [isEditorOpen, setIsEditorOpen] = useState(false);
+  const [customFields, setCustomFields] = useState<CustomBookingField[]>(() =>
+    normalizeCustomBookingFields(initialData?.customBookingFields),
+  );
 
   const MAX_SCHEDULE_RULES = 3;
 
@@ -713,12 +737,59 @@ export function RulesAndHoursForm({
       termsOfUse: initialData?.termsOfUse || DEFAULT_TERMS_OF_USE,
       clinicTermsOfUse: initialData?.clinicTermsOfUse || DEFAULT_CLINIC_TERMS,
       packageValidityMode: initialData?.packageValidityMode || "ACQUISITION",
+      minAdvanceBookingMinutes: initialData?.minAdvanceBookingMinutes ?? 30,
+      maxConcurrentClientAppointments: initialData?.maxConcurrentClientAppointments ?? 3,
+      clientCancelRescheduleHours: initialData?.clientCancelRescheduleHours ?? 2,
+      allowClientReschedule: initialData?.allowClientReschedule ?? true,
+      autoCompleteAfterEnd: initialData?.autoCompleteAfterEnd ?? false,
+      allowNoPreferenceProfessional: initialData?.allowNoPreferenceProfessional ?? true,
+      allowMultipleServices: initialData?.allowMultipleServices ?? false,
+      showBirthDateOnBooking: initialData?.showBirthDateOnBooking ?? false,
+      requireBirthDateOnBooking: initialData?.requireBirthDateOnBooking ?? false,
+      showWhatsappAfterBooking: initialData?.showWhatsappAfterBooking ?? true,
+      postBookingMessage: initialData?.postBookingMessage || "",
+      cancellationPolicy: initialData?.cancellationPolicy || "",
     },
   });
+
+  const handleAddCustomField = () => {
+    if (!hasSelfService) {
+      notifySelfServiceLocked();
+      return;
+    }
+    if (customFields.length >= MAX_CUSTOM_BOOKING_FIELDS) {
+      toast.info(`Limite máximo de ${MAX_CUSTOM_BOOKING_FIELDS} campos personalizados atingido.`);
+      return;
+    }
+    setCustomFields((prev) => [
+      ...prev,
+      {
+        id: `campo_${Date.now()}`,
+        label: "",
+        type: "text",
+        required: false,
+        placeholder: "",
+      },
+    ]);
+  };
+
+  const handleUpdateCustomField = (
+    index: number,
+    patch: Partial<CustomBookingField>,
+  ) => {
+    setCustomFields((prev) =>
+      prev.map((item, i) => (i === index ? { ...item, ...patch } : item)),
+    );
+  };
+
+  const handleRemoveCustomField = (index: number) => {
+    setCustomFields((prev) => prev.filter((_, i) => i !== index));
+  };
 
   async function onSubmitSettings(data: SettingsFormValues) {
     setIsPending(true);
     try {
+      const cleanedCustomFields = normalizeCustomBookingFields(customFields);
       const response = await updateSelfServiceSettingsAction(
         hasSelfService
           ? {
@@ -730,12 +801,29 @@ export function RulesAndHoursForm({
             termsOfUse: data.termsOfUse,
             clinicTermsOfUse: data.clinicTermsOfUse,
             packageValidityMode: data.packageValidityMode,
+            minAdvanceBookingMinutes: data.minAdvanceBookingMinutes,
+            maxConcurrentClientAppointments: data.maxConcurrentClientAppointments,
+            clientCancelRescheduleHours: data.clientCancelRescheduleHours,
+            allowClientReschedule: data.allowClientReschedule,
+            autoCompleteAfterEnd: data.autoCompleteAfterEnd,
+            allowNoPreferenceProfessional: data.allowNoPreferenceProfessional,
+            allowMultipleServices: data.allowMultipleServices,
+            showBirthDateOnBooking: data.showBirthDateOnBooking,
+            requireBirthDateOnBooking: data.requireBirthDateOnBooking,
+            showWhatsappAfterBooking: data.showWhatsappAfterBooking,
+            postBookingMessage: data.postBookingMessage,
+            cancellationPolicy: data.cancellationPolicy,
+            customBookingFields: cleanedCustomFields,
           }
           : {
             openingTime: data.openingTime,
             closingTime: data.closingTime,
             clinicTermsOfUse: data.clinicTermsOfUse,
             packageValidityMode: data.packageValidityMode,
+            autoCompleteAfterEnd: data.autoCompleteAfterEnd,
+            cancellationPolicy: data.cancellationPolicy,
+            clientCancelRescheduleHours: data.clientCancelRescheduleHours,
+            allowClientReschedule: data.allowClientReschedule,
           },
       );
 
@@ -940,6 +1028,100 @@ export function RulesAndHoursForm({
                 />
               </div>
 
+              {/* Automação Interna de Status (Disponível em todos os planos, desativada por padrão) */}
+              <FormField
+                control={form.control}
+                name="autoCompleteAfterEnd"
+                render={({ field }) => (
+                  <FormItem className="flex flex-row items-center justify-between rounded-2xl border border-border/70 p-4 shadow-xs bg-card">
+                    <div className="space-y-0.5 pr-4">
+                      <FormLabel className="text-base font-bold">
+                        Atualização automática de status (Concluído)
+                      </FormLabel>
+                      <CardDescription>
+                        Quando ativado, agendamentos confirmados que ultrapassarem o horário final programado são marcados automaticamente como &quot;Realizado / Concluído&quot;. Desativado por padrão.
+                      </CardDescription>
+                    </div>
+                    <FormControl>
+                      <Switch
+                        checked={field.value}
+                        onCheckedChange={field.onChange}
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
+
+              {/* Regras de Cancelamento e Remarcação na Área do Cliente */}
+              <div className="rounded-2xl border border-border/70 bg-muted/10 p-4 sm:p-5 space-y-5">
+                <div>
+                  <h4 className="text-sm font-bold text-foreground">
+                    Cancelamento e Remarcação na Área do Cliente
+                  </h4>
+                  <p className="text-xs text-muted-foreground">
+                    Defina até quando o cliente pode cancelar ou remarcar seus atendimentos online.
+                  </p>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-6 items-start">
+                  <FormField
+                    control={form.control}
+                    name="clientCancelRescheduleHours"
+                    render={({ field }) => (
+                      <FormItem>
+                        <FormLabel className="font-bold">Tempo limite antes do horário</FormLabel>
+                        <CardDescription className="mb-2">
+                          Antecedência mínima exigida para cancelar ou remarcar online.
+                        </CardDescription>
+                        <Select
+                          onValueChange={(v) => field.onChange(Number(v))}
+                          value={String(field.value ?? 2)}
+                        >
+                          <FormControl>
+                            <SelectTrigger className="bg-background border-border/50 h-11">
+                              <SelectValue placeholder="Selecione" />
+                            </SelectTrigger>
+                          </FormControl>
+                          <SelectContent>
+                            <SelectItem value="-1">Não permitir cancelamento/remarcação online</SelectItem>
+                            <SelectItem value="0">Sem limite de antecedência (livre)</SelectItem>
+                            <SelectItem value="1">Até 1 hora antes</SelectItem>
+                            <SelectItem value="2">Até 2 horas antes</SelectItem>
+                            <SelectItem value="4">Até 4 horas antes</SelectItem>
+                            <SelectItem value="12">Até 12 horas antes</SelectItem>
+                            <SelectItem value="24">Até 24 horas antes</SelectItem>
+                            <SelectItem value="48">Até 48 horas antes</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="allowClientReschedule"
+                    render={({ field }) => (
+                      <FormItem className="flex flex-row items-center justify-between rounded-2xl border p-4 bg-card">
+                        <div className="space-y-0.5 pr-4">
+                          <FormLabel className="text-sm font-bold">
+                            Permitir remarcação pelo cliente
+                          </FormLabel>
+                          <CardDescription className="text-xs">
+                            Exibe a opção de escolher outra data/horário direto na Área do Cliente.
+                          </CardDescription>
+                        </div>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                </div>
+              </div>
+
               {/* Configurações exclusivas do módulo de Autoatendimento (Plano Avançado) */}
               <div className="rounded-2xl border border-border/70 bg-muted/20 p-4 sm:p-5 space-y-5">
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-border/50">
@@ -961,6 +1143,90 @@ export function RulesAndHoursForm({
                       Exclusivo do Plano Avançado
                     </button>
                   )}
+                </div>
+
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
+                  <div
+                    onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                    className={cn(!hasSelfService && "cursor-not-allowed")}
+                  >
+                    <FormField
+                      control={form.control}
+                      name="minAdvanceBookingMinutes"
+                      render={({ field }) => (
+                        <FormItem className={cn(!hasSelfService && "opacity-60 pointer-events-none")}>
+                          <FormLabel className="font-bold flex items-center gap-1.5">
+                            Antecedência mínima para agendar
+                            {!hasSelfService && <Lock size="xs" className="opacity-70" />}
+                          </FormLabel>
+                          <CardDescription className="mb-2">
+                            Impede o cliente de marcar horários muito próximos ao momento atual.
+                          </CardDescription>
+                          <Select
+                            onValueChange={(v) => field.onChange(Number(v))}
+                            value={String(field.value ?? 30)}
+                            disabled={!hasSelfService}
+                          >
+                            <FormControl>
+                              <SelectTrigger className="bg-background border-border/50 h-11">
+                                <SelectValue placeholder="Selecione" />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="0">Sem antecedência mínima</SelectItem>
+                              <SelectItem value="10">10 minutos</SelectItem>
+                              <SelectItem value="30">30 minutos</SelectItem>
+                              <SelectItem value="60">1 hora</SelectItem>
+                              <SelectItem value="120">2 horas</SelectItem>
+                              <SelectItem value="240">4 horas</SelectItem>
+                              <SelectItem value="720">12 horas</SelectItem>
+                              <SelectItem value="1440">24 horas</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </FormItem>
+                      )}
+                    />
+                  </div>
+
+                  <div
+                    onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                    className={cn(!hasSelfService && "cursor-not-allowed")}
+                  >
+                    <FormField
+                      control={form.control}
+                      name="maxConcurrentClientAppointments"
+                      render={({ field }) => (
+                        <FormItem className={cn(!hasSelfService && "opacity-60 pointer-events-none")}>
+                          <FormLabel className="font-bold flex items-center gap-1.5">
+                            Limite de agendamentos simultâneos por cliente
+                            {!hasSelfService && <Lock size="xs" className="opacity-70" />}
+                          </FormLabel>
+                          <CardDescription className="mb-2">
+                            Quantidade máxima de agendamentos futuros ativos por cliente.
+                          </CardDescription>
+                          <Select
+                            onValueChange={(v) => field.onChange(Number(v))}
+                            value={String(field.value ?? 3)}
+                            disabled={!hasSelfService}
+                          >
+                            <FormControl>
+                              <SelectTrigger className="bg-background border-border/50 h-11">
+                                <SelectValue placeholder="Selecione" />
+                              </SelectTrigger>
+                            </FormControl>
+                            <SelectContent>
+                              <SelectItem value="0">Ilimitado</SelectItem>
+                              <SelectItem value="1">1 agendamento</SelectItem>
+                              <SelectItem value="2">2 agendamentos</SelectItem>
+                              <SelectItem value="3">3 agendamentos</SelectItem>
+                              <SelectItem value="5">5 agendamentos</SelectItem>
+                              <SelectItem value="10">10 agendamentos</SelectItem>
+                            </SelectContent>
+                          </Select>
+                        </FormItem>
+                      )}
+                    />
+                  </div>
                 </div>
 
                 <div
@@ -1066,7 +1332,327 @@ export function RulesAndHoursForm({
                     )}
                   />
                 </div>
+
+                <div
+                  onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                  className={cn("space-y-3", !hasSelfService && "cursor-not-allowed")}
+                >
+                  <FormField
+                    control={form.control}
+                    name="allowNoPreferenceProfessional"
+                    render={({ field }) => (
+                      <FormItem
+                        className={cn(
+                          "flex flex-row items-center justify-between rounded-2xl border p-4 shadow-sm bg-card",
+                          !hasSelfService && "opacity-60 pointer-events-none",
+                        )}
+                      >
+                        <div className="space-y-0.5 pr-4">
+                          <FormLabel className="text-base font-bold">
+                            Opção &quot;Sem Preferência&quot; de profissionais
+                          </FormLabel>
+                          <CardDescription>
+                            Exibe a opção &quot;Sem Preferência&quot; quando houver 2 ou mais profissionais e distribui automaticamente conforme a agenda do dia.
+                          </CardDescription>
+                        </div>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={!hasSelfService}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="allowMultipleServices"
+                    render={({ field }) => (
+                      <FormItem
+                        className={cn(
+                          "flex flex-row items-center justify-between rounded-2xl border p-4 shadow-sm bg-card",
+                          !hasSelfService && "opacity-60 pointer-events-none",
+                        )}
+                      >
+                        <div className="space-y-0.5 pr-4">
+                          <FormLabel className="text-base font-bold">
+                            Seleção de múltiplos serviços
+                          </FormLabel>
+                          <CardDescription>
+                            Permite que o cliente escolha mais de um serviço no mesmo agendamento, somando duração e valor automaticamente.
+                          </CardDescription>
+                        </div>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={!hasSelfService}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="showBirthDateOnBooking"
+                    render={({ field }) => (
+                      <FormItem
+                        className={cn(
+                          "rounded-2xl border p-4 shadow-sm bg-card space-y-3",
+                          !hasSelfService && "opacity-60 pointer-events-none",
+                        )}
+                      >
+                        <div className="flex flex-row items-center justify-between">
+                          <div className="space-y-0.5 pr-4">
+                            <FormLabel className="text-base font-bold">
+                              Campo &quot;Data de nascimento&quot; no agendamento
+                            </FormLabel>
+                            <CardDescription>
+                              Solicita a data de nascimento ao cliente durante o agendamento para alimentar automaticamente o módulo de Aniversariantes.
+                            </CardDescription>
+                          </div>
+                          <FormControl>
+                            <Switch
+                              checked={field.value}
+                              onCheckedChange={field.onChange}
+                              disabled={!hasSelfService}
+                            />
+                          </FormControl>
+                        </div>
+
+                        {field.value && (
+                          <FormField
+                            control={form.control}
+                            name="requireBirthDateOnBooking"
+                            render={({ field: reqField }) => (
+                              <FormItem className="flex flex-row items-center space-x-2 space-y-0 pt-2 border-t border-border/50">
+                                <FormControl>
+                                  <Checkbox
+                                    checked={reqField.value}
+                                    onCheckedChange={(checked) =>
+                                      reqField.onChange(Boolean(checked))
+                                    }
+                                    disabled={!hasSelfService}
+                                  />
+                                </FormControl>
+                                <FormLabel className="text-xs font-medium text-muted-foreground cursor-pointer">
+                                  Tornar preenchimento obrigatório
+                                </FormLabel>
+                              </FormItem>
+                            )}
+                          />
+                        )}
+                      </FormItem>
+                    )}
+                  />
+
+                  <FormField
+                    control={form.control}
+                    name="showWhatsappAfterBooking"
+                    render={({ field }) => (
+                      <FormItem
+                        className={cn(
+                          "flex flex-row items-center justify-between rounded-2xl border p-4 shadow-sm bg-card",
+                          !hasSelfService && "opacity-60 pointer-events-none",
+                        )}
+                      >
+                        <div className="space-y-0.5 pr-4">
+                          <FormLabel className="text-base font-bold">
+                            Botão &quot;Enviar agendamento pelo WhatsApp&quot;
+                          </FormLabel>
+                          <CardDescription>
+                            Exibe o botão para o cliente enviar os detalhes do agendamento no WhatsApp da clínica ao finalizar (sem cobrança antecipada).
+                          </CardDescription>
+                        </div>
+                        <FormControl>
+                          <Switch
+                            checked={field.value}
+                            onCheckedChange={field.onChange}
+                            disabled={!hasSelfService}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                </div>
+
+                {/* Campos Personalizados */}
+                <div
+                  onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                  className={cn(
+                    "rounded-2xl border bg-card p-4 space-y-4",
+                    !hasSelfService && "opacity-60 cursor-not-allowed",
+                  )}
+                >
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div>
+                      <h5 className="text-sm font-bold text-foreground">
+                        Campos personalizados no agendamento
+                      </h5>
+                      <p className="text-xs text-muted-foreground">
+                        Colete informações extras antes de finalizar (ex: alergias, observação específica). Até {MAX_CUSTOM_BOOKING_FIELDS} campos.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={!hasSelfService || customFields.length >= MAX_CUSTOM_BOOKING_FIELDS}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleAddCustomField();
+                      }}
+                      className="rounded-xl gap-1.5 w-fit"
+                    >
+                      <Plus className="h-3.5 w-3.5" />
+                      Adicionar campo
+                    </Button>
+                  </div>
+
+                  {customFields.length === 0 ? (
+                    <p className="text-xs text-muted-foreground italic">
+                      Nenhum campo personalizado configurado.
+                    </p>
+                  ) : (
+                    <div className="space-y-3">
+                      {customFields.map((cf, index) => (
+                        <div
+                          key={cf.id}
+                          className="rounded-xl border border-border/60 bg-muted/20 p-3 space-y-3"
+                        >
+                          <div className="grid grid-cols-1 sm:grid-cols-12 gap-3 items-center">
+                            <div className="sm:col-span-6">
+                              <Input
+                                value={cf.label}
+                                disabled={!hasSelfService}
+                                onChange={(e) =>
+                                  handleUpdateCustomField(index, { label: e.target.value })
+                                }
+                                placeholder="Pergunta / Rótulo (ex: Possui alergia?)"
+                                className="bg-background h-9 text-xs"
+                              />
+                            </div>
+                            <div className="sm:col-span-3">
+                              <Select
+                                value={cf.type}
+                                disabled={!hasSelfService}
+                                onValueChange={(v) =>
+                                  handleUpdateCustomField(index, {
+                                    type: v as CustomBookingFieldType,
+                                  })
+                                }
+                              >
+                                <SelectTrigger className="bg-background h-9 text-xs">
+                                  <SelectValue />
+                                </SelectTrigger>
+                                <SelectContent>
+                                  <SelectItem value="text">Texto curto</SelectItem>
+                                  <SelectItem value="textarea">Texto longo</SelectItem>
+                                  <SelectItem value="select">Lista de opções</SelectItem>
+                                </SelectContent>
+                              </Select>
+                            </div>
+                            <div className="sm:col-span-3 flex items-center justify-between gap-2">
+                              <label className="flex items-center gap-1.5 text-xs text-muted-foreground cursor-pointer">
+                                <Checkbox
+                                  checked={cf.required}
+                                  disabled={!hasSelfService}
+                                  onCheckedChange={(checked) =>
+                                    handleUpdateCustomField(index, {
+                                      required: Boolean(checked),
+                                    })
+                                  }
+                                />
+                                Obrigatório
+                              </label>
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                disabled={!hasSelfService}
+                                onClick={() => handleRemoveCustomField(index)}
+                                className="h-8 w-8 text-muted-foreground hover:text-destructive"
+                              >
+                                <Trash className="h-3.5 w-3.5" />
+                              </Button>
+                            </div>
+                          </div>
+
+                          {cf.type === "select" && (
+                            <Input
+                              value={(cf.options || []).join(", ")}
+                              disabled={!hasSelfService}
+                              onChange={(e) =>
+                                handleUpdateCustomField(index, {
+                                  options: e.target.value
+                                    .split(",")
+                                    .map((s) => s.trim())
+                                    .filter(Boolean),
+                                })
+                              }
+                              placeholder="Opções separadas por vírgula (ex: Sim, Não, Às vezes)"
+                              className="bg-background h-9 text-xs"
+                            />
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {/* Mensagem pós-agendamento (Rich Text) */}
+                <div
+                  onClick={!hasSelfService ? notifySelfServiceLocked : undefined}
+                  className={cn(!hasSelfService && "cursor-not-allowed")}
+                >
+                  <FormField
+                    control={form.control}
+                    name="postBookingMessage"
+                    render={({ field }) => (
+                      <FormItem className={cn("space-y-2", !hasSelfService && "opacity-60 pointer-events-none")}>
+                        <FormLabel className="font-bold">
+                          Mensagem exibida após o agendamento
+                        </FormLabel>
+                        <CardDescription>
+                          Mostra uma mensagem personalizada formatada para o cliente na tela final do agendamento. Deixe em branco para não mostrar nada.
+                        </CardDescription>
+                        <FormControl>
+                          <RichTextEditor
+                            value={field.value || ""}
+                            onChange={field.onChange}
+                            disabled={!hasSelfService}
+                          />
+                        </FormControl>
+                      </FormItem>
+                    )}
+                  />
+                </div>
               </div>
+
+              <FormField
+                control={form.control}
+                name="cancellationPolicy"
+                render={({ field }) => (
+                  <FormItem className="flex flex-col gap-2 rounded-2xl border border-border/70 p-4 sm:p-5 bg-card">
+                    <FormLabel className="font-bold text-foreground">
+                      Política de cancelamento
+                    </FormLabel>
+                    <CardDescription className="text-xs">
+                      Mostra uma mensagem de política de cancelamento na tela final do agendamento e na Área do Cliente.
+                    </CardDescription>
+                    <FormControl>
+                      <Textarea
+                        {...field}
+                        className="resize-none h-24 bg-background text-sm"
+                        placeholder="Ex: Você pode cancelar esse agendamento até 2 horas antes do horário marcado na Área do Cliente."
+                      />
+                    </FormControl>
+                  </FormItem>
+                )}
+              />
 
               <FormField
                 control={form.control}
