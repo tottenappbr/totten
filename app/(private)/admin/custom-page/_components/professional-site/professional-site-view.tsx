@@ -20,6 +20,8 @@ import { updateCustomPageAction } from "@/app/actions/custom-page";
 import { sendSuggestionAction } from "@/app/actions/suggestion";
 import { toast } from "sonner";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 
 const fetcher = (url: string) => fetch(url).then(res => res.json());
 
@@ -47,7 +49,12 @@ export function ProfessionalSiteView({
   onSlugSaved?: (newSlug: string) => void;
   onSaved?: (proSiteData: any) => void;
 }) {
-  const draftStorageKey = `totten_pro_site_draft_${profile?.slug || "default"}`;
+  const { data: session } = useSession();
+  const orgScope = session?.user?.organizationId;
+  const draftStorageKey = getScopedStorageKey(
+    "totten_pro_site_draft",
+    orgScope ? `${orgScope}:${profile?.slug || "initial"}` : null,
+  );
   const hasLoadedInitialRef = useRef(false);
   const [activeStepId, setActiveStepId] = useState<string | null>(null);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
@@ -62,37 +69,37 @@ export function ProfessionalSiteView({
   const [services, setServices] = useState<any>({ ctaText: "", ctaLink: "", servicesList: [] as any[], featuredPackageName: "" });
   const [contact, setContact] = useState<any>({ address: "", mapUrl: "", phone: "", whatsapp: "", email: "", businessHours: "" });
   const [theme, setTheme] = useState<any>({ id: "light", css: "bg-slate-50", textColor: "#0f172a", primaryColor: "#0f172a", headerStyle: "center" });
-  // Preencher dados iniciais recebidos do servidor ou localStorage
+  // Preencher dados iniciais recebidos do servidor ou localStorage escopado
   useEffect(() => {
-    let loaded = false;
     if (initialData && Object.keys(initialData).length > 0) {
       if (initialData.presentation) setPresentation(initialData.presentation);
       if (initialData.history) setHistory(initialData.history);
       if (initialData.services) setServices(initialData.services);
       if (initialData.contact) setContact(initialData.contact);
       if (initialData.theme) setTheme(initialData.theme);
-      loaded = true;
+      hasLoadedInitialRef.current = true;
+      return;
     }
 
-    if (!loaded) {
-      const saved = localStorage.getItem(draftStorageKey);
-      if (saved) {
-        try {
-          const parsed = JSON.parse(saved);
-          if (parsed.presentation) setPresentation(parsed.presentation);
-          if (parsed.history) setHistory(parsed.history);
-          if (parsed.services) setServices(parsed.services);
-          if (parsed.contact) setContact(parsed.contact);
-          if (parsed.theme) setTheme(parsed.theme);
-        } catch (e) { }
-      }
+    if (!draftStorageKey) return;
+
+    const saved = localStorage.getItem(draftStorageKey);
+    if (saved) {
+      try {
+        const parsed = JSON.parse(saved);
+        if (parsed.presentation) setPresentation(parsed.presentation);
+        if (parsed.history) setHistory(parsed.history);
+        if (parsed.services) setServices(parsed.services);
+        if (parsed.contact) setContact(parsed.contact);
+        if (parsed.theme) setTheme(parsed.theme);
+      } catch (e) { }
     }
     hasLoadedInitialRef.current = true;
   }, [initialData, draftStorageKey]);
 
-  // Salvar rascunho somente após inicializar os dados
+  // Salvar rascunho somente após inicializar os dados e com chave escopada
   useEffect(() => {
-    if (!hasLoadedInitialRef.current) return;
+    if (!hasLoadedInitialRef.current || !draftStorageKey) return;
     const draft = { presentation, history, services, contact, theme };
     localStorage.setItem(draftStorageKey, JSON.stringify(draft));
   }, [presentation, history, services, contact, theme, draftStorageKey]);
@@ -135,7 +142,9 @@ export function ProfessionalSiteView({
       });
 
       if (response.success) {
-        localStorage.removeItem(draftStorageKey);
+        if (draftStorageKey) {
+          localStorage.removeItem(draftStorageKey);
+        }
         if (hasSlugChanged && slug) {
           onSlugSaved?.(response.slug || slug);
         }

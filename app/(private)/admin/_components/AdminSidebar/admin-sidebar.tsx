@@ -29,6 +29,7 @@ import {
 import { cn } from "@/lib/utils";
 import { Crown } from "lucide-react";
 import { resolvePlanEntitlements, type PlanEntitlements } from "@/lib/plans";
+import { clearAllClientCaches } from "@/lib/client/swr-cache";
 
 import { NavIcon } from "./nav-icon";
 import { NavCollapsibleGroup } from "./nav-collapsible-group";
@@ -138,6 +139,10 @@ export function AdminSidebar({
 
   const handleLogout = async () => {
     setLoggingOut(true);
+    await clearAllClientCaches({
+      clearBrowserCaches: true,
+      clearAdminStorage: true,
+    });
     await signOut({ callbackUrl: "/totem/idle" });
   };
 

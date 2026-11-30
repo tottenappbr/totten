@@ -2,6 +2,8 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
+import { useSession } from "next-auth/react";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import {
   Dialog,
   DialogContent,
@@ -22,6 +24,12 @@ import {
 import { savePushSubscriptionAction } from "@/app/actions/push";
 
 export function PushNotificationModal() {
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+  const prefsKey = getScopedStorageKey("totten_notification_preferences", userScope);
+
   const [isOpen, setIsOpen] = useState(false);
   const [isRequesting, setIsRequesting] = useState(false);
   const [permissionState, setPermissionState] = useState<NotificationPermission>("default");
@@ -98,16 +106,18 @@ export function PushNotificationModal() {
           }).catch(() => { });
         }
 
-        // 3. Salva preferência no localStorage
-        try {
-          const savedPrefs = localStorage.getItem("totten_notification_preferences");
-          const prefs = savedPrefs ? JSON.parse(savedPrefs) : {};
-          localStorage.setItem(
-            "totten_notification_preferences",
-            JSON.stringify({ ...prefs, mobilePush: true }),
-          );
-        } catch {
-          // Ignora
+        // 3. Salva preferência no localStorage escopado
+        if (prefsKey) {
+          try {
+            const savedPrefs = localStorage.getItem(prefsKey);
+            const prefs = savedPrefs ? JSON.parse(savedPrefs) : {};
+            localStorage.setItem(
+              prefsKey,
+              JSON.stringify({ ...prefs, mobilePush: true }),
+            );
+          } catch {
+            // Ignora
+          }
         }
 
         toast.success("Notificações Push ativadas com sucesso! 🎉", {

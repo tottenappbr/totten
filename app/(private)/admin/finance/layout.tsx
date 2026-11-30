@@ -57,8 +57,16 @@ export default function FinanceLayout({
     }
   }, [session, status, router]);
 
+  const orgId = session?.user?.organizationId;
+  const userId = session?.user?.id;
+
   useEffect(() => {
+    if (status !== "authenticated" || !orgId) return;
+
     let active = true;
+    setEntitlements(null);
+    setCheckingPlan(true);
+
     getSubscriptionStatusAction()
       .then((sub) => {
         if (!active) return;
@@ -82,7 +90,7 @@ export default function FinanceLayout({
     return () => {
       active = false;
     };
-  }, [pathname]);
+  }, [pathname, status, orgId, userId]);
 
   const hideBottomNavRoutes: string[] = [];
   const shouldHideBottomNav = hideBottomNavRoutes.includes(pathname);
@@ -130,9 +138,10 @@ export default function FinanceLayout({
     <SWRConfig
       value={{
         revalidateOnFocus: false,
-        revalidateOnReconnect: false,
-        dedupingInterval: 60000,
-        keepPreviousData: true,
+        revalidateOnReconnect: true,
+        revalidateIfStale: true,
+        dedupingInterval: 5000,
+        keepPreviousData: false,
       }}
     >
       <div

@@ -3,6 +3,7 @@
 
 import { useState, useMemo, useEffect } from "react";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
 import {
   format,
   isThisMonth,
@@ -27,10 +28,16 @@ import { apiClient } from "@/lib/api-client";
 import { updateMessagesAction } from "@/app/actions/messages";
 import { DEFAULT_MESSAGE_TEMPLATES } from "@/lib/whatsapp-utils";
 import { WhatsAppDirectButton } from "@/app/(private)/admin/_components/whatsapp/whatsapp-direct-button";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 
 const fetcher = (url: string) => fetch(url).then((res) => res.json());
 
 export default function BirthdaysPage() {
+  const { data: session } = useSession();
+  const birthdayMsgKey = getScopedStorageKey(
+    "totten_birthday_msg",
+    session?.user?.organizationId,
+  );
   const { data: clients, isLoading } = useSWR("/api/birthdays", fetcher);
   const { data: settingsMsgs } = useSWR<{ msgBirthday?: string }>(
     "settings/messages",
@@ -41,15 +48,19 @@ export default function BirthdaysPage() {
   useEffect(() => {
     if (settingsMsgs?.msgBirthday) {
       setMessageTemplate(settingsMsgs.msgBirthday);
-    } else {
-      const saved = localStorage.getItem("totten_birthday_msg");
+    } else if (birthdayMsgKey) {
+      const saved = localStorage.getItem(birthdayMsgKey);
       setMessageTemplate(saved || DEFAULT_MESSAGE_TEMPLATES.BIRTHDAY);
+    } else {
+      setMessageTemplate(DEFAULT_MESSAGE_TEMPLATES.BIRTHDAY);
     }
-  }, [settingsMsgs]);
+  }, [settingsMsgs, birthdayMsgKey]);
 
   const handleSaveMessage = (value: string) => {
     setMessageTemplate(value);
-    localStorage.setItem("totten_birthday_msg", value);
+    if (birthdayMsgKey) {
+      localStorage.setItem(birthdayMsgKey, value);
+    }
   };
 
   const handlePersistMessage = async () => {

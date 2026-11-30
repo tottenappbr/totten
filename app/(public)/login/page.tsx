@@ -14,6 +14,7 @@ import { Label } from "@/components/ui/label";
 import { toast } from "sonner";
 import { resendVerificationEmail } from "@/app/actions/auth";
 import { BackButton } from "@/components/ui/back-button";
+import { clearAllClientCaches } from "@/lib/client/swr-cache";
 
 //  FORÇA RENDERIZAÇÃO APENAS NO CLIENTE
 export const dynamic = "force-dynamic";
@@ -73,9 +74,12 @@ function LoginForm() {
           toast.error("E-mail ou senha inválidos");
         }
       } else if (result?.ok) {
+        await clearAllClientCaches({
+          clearBrowserCaches: true,
+          clearAdminStorage: false,
+        });
         toast.success("Login realizado com sucesso!");
-        router.push("/admin/dashboard");
-        router.refresh();
+        window.location.assign("/admin/dashboard");
       }
     } catch {
       toast.error("Erro de conexão. Tente novamente.");

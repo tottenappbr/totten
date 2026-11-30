@@ -138,8 +138,8 @@ export function GeneralSettings() {
     mutate: mutateSettings,
   } = useSWR<GeneralSettingsResponse>("settings", apiClient, {
     revalidateOnFocus: false,
-    revalidateIfStale: false,
-    dedupingInterval: 60000,
+    revalidateOnMount: true,
+    dedupingInterval: 5000,
   });
 
   const [saving, setSaving] = useState(false);
@@ -401,8 +401,8 @@ export function GeneralSettings() {
       }
 
       if (result.success) {
-        // Atualiza o cache local do SWR sem refazer chamada de rede
-        await mutateSettings(formData, false);
+        // Atualiza o cache local do SWR e revalida em seguida
+        await mutateSettings(formData, { revalidate: true });
         toast.success("Configurações salvas com sucesso!");
       }
     } catch (error: any) {

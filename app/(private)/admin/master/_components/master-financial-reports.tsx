@@ -2,6 +2,8 @@
 "use client";
 
 import { useState, useEffect, useMemo } from "react";
+import { useSession } from "next-auth/react";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import { type MasterClinicItem } from "@/app/actions/master";
 import { OFFICIAL_PLANS, PLAN_PRICES, type OfficialPlan } from "@/lib/plans";
 import { Input } from "@/components/ui/input";
@@ -30,41 +32,54 @@ const STORAGE_KEY_COSTS = "totten_master_costs";
 const STORAGE_KEY_GOAL = "totten_master_goal";
 
 export function MasterFinancialReports({ clinics }: MasterFinancialReportsProps) {
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+  const costsKey = getScopedStorageKey(STORAGE_KEY_COSTS, userScope);
+  const goalKey = getScopedStorageKey(STORAGE_KEY_GOAL, userScope);
+
   // 1. Custos operacionais fixos preenchidos pelo dono (persistidos no navegador)
   const [costs, setCosts] = useState<number>(0);
 
   // 2. Meta financeira mensal estabelecida pelo dono (persistida no navegador)
   const [goal, setGoal] = useState<number>(5000);
 
-  // 3. Carregar dados persistidos no cliente
+  // 3. Carregar dados persistidos no cliente escopados por conta
   useEffect(() => {
+    setCosts(0);
+    setGoal(5000);
+    if (!costsKey || !goalKey) return;
+
     try {
-      const savedCosts = localStorage.getItem(STORAGE_KEY_COSTS);
+      const savedCosts = localStorage.getItem(costsKey);
       if (savedCosts !== null) {
         setCosts(Number(savedCosts) || 0);
       }
-      const savedGoal = localStorage.getItem(STORAGE_KEY_GOAL);
+      const savedGoal = localStorage.getItem(goalKey);
       if (savedGoal !== null) {
         setGoal(Number(savedGoal) || 5000);
       }
     } catch {
       // Ignorar erros em ambiente SSR/Storage restrito
     }
-  }, []);
+  }, [costsKey, goalKey]);
 
   const handleCostsChange = (value: number) => {
     const val = Math.max(0, value);
     setCosts(val);
+    if (!costsKey) return;
     try {
-      localStorage.setItem(STORAGE_KEY_COSTS, String(val));
+      localStorage.setItem(costsKey, String(val));
     } catch {}
   };
 
   const handleGoalChange = (value: number) => {
     const val = Math.max(0, value);
     setGoal(val);
+    if (!goalKey) return;
     try {
-      localStorage.setItem(STORAGE_KEY_GOAL, String(val));
+      localStorage.setItem(goalKey, String(val));
     } catch {}
   };
 

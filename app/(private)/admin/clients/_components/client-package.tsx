@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
-import useSWR, { mutate } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
@@ -70,6 +70,7 @@ interface ClientPackageProps {
 
 export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
   const router = useRouter();
+  const { mutate } = useSWRConfig();
   const packageCacheKey = `clients/${clientId}/packages`;
   const { data: packages, isLoading: isLoadingPackages } = useSWR<
     PackageType[]

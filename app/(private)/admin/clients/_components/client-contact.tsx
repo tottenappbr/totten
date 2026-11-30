@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useEffect, useRef } from "react";
-import useSWR, { mutate } from "swr";
+import useSWR, { useSWRConfig } from "swr";
 import { apiClient } from "@/lib/api-client";
 import type { PackageType } from "./client-package";
 import { Card, CardContent } from "@/components/ui/card";
@@ -79,6 +79,7 @@ function initDateStr(dateStr?: string | null) {
 }
 
 export function ClientContact({ client }: ClientContactProps) {
+  const { mutate } = useSWRConfig();
   const [isEditing, setIsEditing] = useState(false);
   const [saving, setSaving] = useState(false);
   const nameInputRef = useRef<HTMLInputElement>(null);

@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useMemo } from "react";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { formatDistanceToNow } from "date-fns";
@@ -39,6 +40,7 @@ import {
 import { DEFAULT_NOTIFICATION_PREFERENCES, type NotificationPreferences } from "../settings/_components/notifications-settings";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/hooks/use-mobile";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 
 const PREFS_STORAGE_KEY = "totten_notification_preferences";
 const READ_IDS_STORAGE_KEY = "totten_read_notifications";
@@ -47,6 +49,14 @@ const LAST_READ_STORAGE_KEY = "totten_notifications_last_read";
 export function NotificationBell() {
   const router = useRouter();
   const isMobile = useIsMobile();
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+  const prefsKey = getScopedStorageKey(PREFS_STORAGE_KEY, userScope);
+  const readIdsKey = getScopedStorageKey(READ_IDS_STORAGE_KEY, userScope);
+  const lastReadKey = getScopedStorageKey(LAST_READ_STORAGE_KEY, userScope);
+
   const [open, setOpen] = useState(false);
   const [activeFilter, setActiveFilter] = useState<"all" | "unread">("all");
   const [readIds, setReadIds] = useState<Set<string>>(new Set());
@@ -56,19 +66,25 @@ export function NotificationBell() {
   );
   const [isClient, setIsClient] = useState(false);
 
-  // Carrega estado de lidas e preferências do localStorage
+  // Carrega estado de lidas e preferências do localStorage escopado por conta
   useEffect(() => {
     setIsClient(true);
+    setReadIds(new Set());
+    setLastReadTimestamp(null);
+    setPreferences(DEFAULT_NOTIFICATION_PREFERENCES);
+
+    if (!readIdsKey || !lastReadKey || !prefsKey) return;
+
     try {
-      const savedReadIds = localStorage.getItem(READ_IDS_STORAGE_KEY);
+      const savedReadIds = localStorage.getItem(readIdsKey);
       if (savedReadIds) {
         setReadIds(new Set(JSON.parse(savedReadIds)));
       }
-      const savedLastRead = localStorage.getItem(LAST_READ_STORAGE_KEY);
+      const savedLastRead = localStorage.getItem(lastReadKey);
       if (savedLastRead) {
         setLastReadTimestamp(savedLastRead);
       }
-      const savedPrefs = localStorage.getItem(PREFS_STORAGE_KEY);
+      const savedPrefs = localStorage.getItem(prefsKey);
       if (savedPrefs) {
         setPreferences({
           ...DEFAULT_NOTIFICATION_PREFERENCES,
@@ -78,7 +94,7 @@ export function NotificationBell() {
     } catch {
       // Ignora erro de parsing
     }
-  }, []);
+  }, [readIdsKey, lastReadKey, prefsKey]);
 
   // Polling leve a cada 30 segundos
   const { data: response, isLoading } = useSWR(
@@ -141,8 +157,9 @@ export function NotificationBell() {
     const updated = new Set(readIds);
     updated.add(id);
     setReadIds(updated);
+    if (!readIdsKey) return;
     try {
-      localStorage.setItem(READ_IDS_STORAGE_KEY, JSON.stringify(Array.from(updated)));
+      localStorage.setItem(readIdsKey, JSON.stringify(Array.from(updated)));
     } catch {
       // Ignora
     }
@@ -152,8 +169,9 @@ export function NotificationBell() {
   const handleMarkAllAsRead = () => {
     const nowIso = new Date().toISOString();
     setLastReadTimestamp(nowIso);
+    if (!lastReadKey) return;
     try {
-      localStorage.setItem(LAST_READ_STORAGE_KEY, nowIso);
+      localStorage.setItem(lastReadKey, nowIso);
     } catch {
       // Ignora
     }

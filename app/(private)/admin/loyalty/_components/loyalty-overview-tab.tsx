@@ -138,6 +138,7 @@ export function LoyaltyOverviewTab({
     Record<string, { history: any[]; vouchers: any[]; points?: number }>
   >({});
   const [isLoadingHistory, setIsLoadingHistory] = useState(false);
+  const activeHistoryClientIdRef = useRef<string | null>(null);
 
   const itemsPerPage = 8;
   const isMobile = useIsMobile();
@@ -320,44 +321,60 @@ export function LoyaltyOverviewTab({
   };
 
   const openHistory = async (client: Client) => {
+    activeHistoryClientIdRef.current = client.id;
     setSelectedClientForHistory(client);
 
-    // Cache de histórico se disponível
-    if (historyCache[client.id]) {
-      setClientHistory(historyCache[client.id].history);
-      setClientVouchers(historyCache[client.id].vouchers);
-      if (historyCache[client.id].points !== undefined) {
+    const cached = historyCache[client.id];
+    // Exibe cache local imediatamente para UX rápida, mas sempre revalida no servidor
+    if (cached) {
+      setClientHistory(cached.history);
+      setClientVouchers(cached.vouchers);
+      if (cached.points !== undefined) {
         setSelectedClientForHistory((prev) =>
-          prev ? { ...prev, points: historyCache[client.id].points! } : null,
+          prev && prev.id === client.id
+            ? { ...prev, points: cached.points! }
+            : prev,
         );
       }
-      return;
-    }
-
-    setIsLoadingHistory(true);
-    const res = await getClientLoyaltyHistory(client.id);
-    if (res.success && res.history) {
-      setClientHistory(res.history);
-      setClientVouchers(res.vouchers || []);
-      if (res.points !== undefined) {
-        setSelectedClientForHistory((prev) =>
-          prev ? { ...prev, points: res.points } : null,
-        );
-      }
-      setHistoryCache((prev) => ({
-        ...prev,
-        [client.id]: {
-          history: res.history,
-          vouchers: res.vouchers || [],
-          points: res.points,
-        },
-      }));
+      setIsLoadingHistory(false);
     } else {
-      toast.error(res.error || "Erro ao carregar histórico.");
       setClientHistory([]);
       setClientVouchers([]);
+      setIsLoadingHistory(true);
     }
-    setIsLoadingHistory(false);
+
+    try {
+      const res = await getClientLoyaltyHistory(client.id);
+      if (activeHistoryClientIdRef.current !== client.id) return;
+
+      if (res.success && res.history) {
+        setClientHistory(res.history);
+        setClientVouchers(res.vouchers || []);
+        if (res.points !== undefined) {
+          setSelectedClientForHistory((prev) =>
+            prev && prev.id === client.id
+              ? { ...prev, points: res.points }
+              : prev,
+          );
+        }
+        setHistoryCache((prev) => ({
+          ...prev,
+          [client.id]: {
+            history: res.history,
+            vouchers: res.vouchers || [],
+            points: res.points,
+          },
+        }));
+      } else if (!cached) {
+        toast.error(res.error || "Erro ao carregar histórico.");
+        setClientHistory([]);
+        setClientVouchers([]);
+      }
+    } finally {
+      if (activeHistoryClientIdRef.current === client.id) {
+        setIsLoadingHistory(false);
+      }
+    }
   };
 
   const handleMarkVoucherUsed = async (

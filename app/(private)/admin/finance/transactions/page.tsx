@@ -3,6 +3,8 @@
 
 import { useState, useEffect, useCallback, useMemo } from "react";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import { invalidateFinanceCaches } from "../_lib/finance-cache";
 import {
   getCleanDescription,
@@ -123,19 +125,31 @@ export default function TransactionsPage() {
   const [startDate, setStartDate] = useState("");
   const [endDate, setEndDate] = useState("");
 
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+  const viewModeKey = getScopedStorageKey("totten_finance_view_mode", userScope);
+
   // Regime Contábil (Visão Competência vs Visão Caixa D+X)
-  const [viewMode, setViewMode] = useState<FinanceViewMode>(() => {
-    if (typeof window !== "undefined") {
-      const saved = localStorage.getItem("totten_finance_view_mode") as FinanceViewMode | null;
-      if (saved === "COMPETENCIA" || saved === "CAIXA") return saved;
-    }
-    return "COMPETENCIA";
-  });
+  const [viewMode, setViewMode] = useState<FinanceViewMode>("COMPETENCIA");
+
+  useEffect(() => {
+    setViewMode("COMPETENCIA");
+    if (!viewModeKey) return;
+    try {
+      const saved = localStorage.getItem(viewModeKey) as FinanceViewMode | null;
+      if (saved === "COMPETENCIA" || saved === "CAIXA") {
+        setViewMode(saved);
+      }
+    } catch { }
+  }, [viewModeKey]);
 
   const handleToggleViewMode = (mode: FinanceViewMode) => {
     setViewMode(mode);
+    if (!viewModeKey) return;
     try {
-      localStorage.setItem("totten_finance_view_mode", mode);
+      localStorage.setItem(viewModeKey, mode);
     } catch { }
   };
 

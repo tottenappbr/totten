@@ -49,7 +49,7 @@ export default function AdminDashboardPage() {
     apiClient,
     {
       revalidateOnFocus: true,
-      dedupingInterval: 15000,
+      dedupingInterval: 5000,
     },
   );
   const { data: layoutData } = useSWR<{ layout: WidgetConfig[] | null }>(
@@ -57,7 +57,7 @@ export default function AdminDashboardPage() {
     apiClient,
     {
       revalidateOnFocus: false,
-      dedupingInterval: 60000,
+      dedupingInterval: 10000,
     },
   );
 

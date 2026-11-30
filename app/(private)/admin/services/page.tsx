@@ -4,6 +4,8 @@
 import { Suspense, useState, useEffect } from "react";
 import { useSearchParams } from "next/navigation";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import { cn } from "@/lib/utils";
 import { Plus } from "@boxicons/react";
 import {
@@ -125,21 +127,43 @@ const mobileNavItems = [
 
 function ServicesTabs() {
   const searchParams = useSearchParams();
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+  const scopedShowInactiveKey = getScopedStorageKey(STORAGE_KEY, userScope);
+
   const initialTab = searchParams.get("tab") || "services";
   const [activeTab, setActiveTab] = useState(initialTab);
 
   const [showInactive, setShowInactive] = useState(true);
+  const [loadedScopeKey, setLoadedScopeKey] = useState<string | null>(null);
 
   useEffect(() => {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved !== null) {
-      setShowInactive(JSON.parse(saved));
+    setShowInactive(true);
+    setLoadedScopeKey(null);
+    if (!scopedShowInactiveKey) return;
+
+    try {
+      const saved = localStorage.getItem(scopedShowInactiveKey);
+      if (saved !== null) {
+        setShowInactive(JSON.parse(saved));
+      }
+    } catch {
+      // Ignora erro de parsing
+    } finally {
+      setLoadedScopeKey(scopedShowInactiveKey);
     }
-  }, []);
+  }, [scopedShowInactiveKey]);
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(showInactive));
-  }, [showInactive]);
+    if (!scopedShowInactiveKey || loadedScopeKey !== scopedShowInactiveKey) return;
+    try {
+      localStorage.setItem(scopedShowInactiveKey, JSON.stringify(showInactive));
+    } catch {
+      // Ignora erro de localStorage
+    }
+  }, [showInactive, scopedShowInactiveKey, loadedScopeKey]);
 
   const [selectedService, setSelectedService] = useState<Service | null>(null);
   const [selectedCategory, setSelectedCategory] = useState<Category | null>(

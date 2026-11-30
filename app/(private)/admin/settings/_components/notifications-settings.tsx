@@ -2,7 +2,9 @@
 
 import { useState, useEffect } from "react";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
 import Link from "next/link";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
@@ -50,28 +52,40 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
 const STORAGE_KEY = "totten_notification_preferences";
 
 export function NotificationsSettings() {
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+  const prefsKey = getScopedStorageKey(STORAGE_KEY, userScope);
+
   const [preferences, setPreferences] = useState<NotificationPreferences>(
     DEFAULT_NOTIFICATION_PREFERENCES,
   );
   const [isLoaded, setIsLoaded] = useState(false);
 
-  // SWR: Cache global em memória com dedupingInterval de 60s
+  // SWR: Revalida ao montar com deduplicação curta de 5s
   const { data: autoBookingRes } = useSWR(
     "admin/auto-booking-status",
     getAutoBookingStatusAction,
     {
       revalidateOnFocus: false,
-      revalidateIfStale: false,
-      dedupingInterval: 60000,
+      revalidateOnMount: true,
+      dedupingInterval: 5000,
     },
   );
 
   const isAutoBookingActive = autoBookingRes?.success ? autoBookingRes.isActive : null;
 
-  // Carrega as preferências do navegador
+  // Carrega as preferências do navegador escopadas por conta
   useEffect(() => {
+    setPreferences(DEFAULT_NOTIFICATION_PREFERENCES);
+    if (!prefsKey) {
+      setIsLoaded(false);
+      return;
+    }
+
     try {
-      const saved = localStorage.getItem(STORAGE_KEY);
+      const saved = localStorage.getItem(prefsKey);
       if (saved) {
         setPreferences({
           ...DEFAULT_NOTIFICATION_PREFERENCES,
@@ -83,15 +97,16 @@ export function NotificationsSettings() {
     } finally {
       setIsLoaded(true);
     }
-  }, []);
+  }, [prefsKey]);
 
   // Atualiza e persiste a preferência selecionada
   const handleToggle = (key: keyof NotificationPreferences, value: boolean) => {
     const updated = { ...preferences, [key]: value };
     setPreferences(updated);
 
+    if (!prefsKey) return;
     try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(updated));
+      localStorage.setItem(prefsKey, JSON.stringify(updated));
       toast.success("Preferência de alerta atualizada!");
     } catch {
       toast.error("Erro ao salvar preferência no navegador");

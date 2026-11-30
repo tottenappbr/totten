@@ -15,6 +15,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ClientLoyalty } from "./_components/client-loyalty";
 import { ClientVoucherCard } from "./_components/client-voucher-card";
+import { clearAllClientCaches } from "@/lib/client/swr-cache";
 import {
   Pagination,
   PaginationContent,
@@ -52,9 +53,17 @@ export function ClientAreaView({
 
   const handleLogout = async () => {
     await logoutClientSession(org.slug);
+    await clearAllClientCaches({
+      clearBrowserCaches: true,
+      clearAdminStorage: false,
+    });
     if (typeof window !== "undefined") {
       localStorage.removeItem(`totten_client_logged_in_${org.slug}`);
       localStorage.removeItem(`totten_client_phone_${org.slug}`);
+      localStorage.removeItem(`totten_client_name_${org.slug}`);
+      localStorage.removeItem(`totten_recent_booking_${org.slug}`);
+      window.location.assign(`/${org.slug}/login`);
+      return;
     }
     router.push(`/${org.slug}/login`);
     router.refresh();

@@ -60,18 +60,23 @@ export function ClientLoyalty({ loyaltyInfo, clientName, clientId }: { loyaltyIn
 
   const handleOpenHistory = async () => {
     setIsHistoryOpen(true);
-    if (clientHistory.length > 0) return; // Cache
 
-    setIsLoadingHistory(true);
-    const res = await getClientLoyaltyHistory(clientId);
-    if (res.success && res.history) {
-      setClientHistory(res.history);
-      if (res.vouchers) setVouchers(res.vouchers);
-    } else {
-      toast.error(res.error || "Erro ao carregar histórico.");
-      setClientHistory([]);
+    if (clientHistory.length === 0) {
+      setIsLoadingHistory(true);
     }
-    setIsLoadingHistory(false);
+
+    try {
+      const res = await getClientLoyaltyHistory(clientId);
+      if (res.success && res.history) {
+        setClientHistory(res.history);
+        if (res.vouchers) setVouchers(res.vouchers);
+      } else if (clientHistory.length === 0) {
+        toast.error(res.error || "Erro ao carregar histórico.");
+        setClientHistory([]);
+      }
+    } finally {
+      setIsLoadingHistory(false);
+    }
   };
 
   const handleConfirmRedeem = async () => {
@@ -83,6 +88,7 @@ export function ClientLoyalty({ loyaltyInfo, clientName, clientId }: { loyaltyIn
         const remaining = res.newPoints !== undefined ? res.newPoints : Math.max(0, currentPoints - rewardToRedeem.points_cost);
         setCurrentPoints(remaining);
         setVouchers(prev => [res.voucher, ...prev]);
+        setClientHistory([]);
         toast.success(`Parabéns! Recompensa "${rewardToRedeem.title}" resgatada com sucesso!`);
         setRewardToRedeem(null);
       } else {

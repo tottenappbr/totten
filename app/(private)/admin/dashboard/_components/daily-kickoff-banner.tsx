@@ -2,26 +2,39 @@
 
 import { useState, useEffect } from "react";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
 import Link from "next/link";
 import { getDailyKickoffAction } from "@/app/actions/notifications";
 import { Coffee, X, ArrowRight, Calendar, BirthdayCake, Clock } from "@boxicons/react";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 
 const PREFS_KEY = "totten_notification_preferences";
 
 export function DailyKickoffBanner() {
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+
   const [mounted, setMounted] = useState(false);
   const [dismissed, setDismissed] = useState(false);
   const [enabled, setEnabled] = useState(true);
 
   // Formata a chave diária (ex: totten_kickoff_dismissed_2026-11-02)
   const todayStr = new Date().toISOString().split("T")[0];
-  const dismissKey = `totten_kickoff_dismissed_${todayStr}`;
+  const prefsKey = getScopedStorageKey(PREFS_KEY, userScope);
+  const dismissKey = getScopedStorageKey(`totten_kickoff_dismissed_${todayStr}`, userScope);
 
   useEffect(() => {
     setMounted(true);
+    setEnabled(true);
+    setDismissed(false);
+
+    if (!prefsKey || !dismissKey) return;
+
     try {
       // Checa se está desativado nas preferências
-      const savedPrefs = localStorage.getItem(PREFS_KEY);
+      const savedPrefs = localStorage.getItem(prefsKey);
       if (savedPrefs) {
         const parsed = JSON.parse(savedPrefs);
         if (parsed.dailyKickoff === false) {
@@ -37,19 +50,20 @@ export function DailyKickoffBanner() {
     } catch {
       // Fallback
     }
-  }, [dismissKey]);
+  }, [prefsKey, dismissKey]);
 
   const { data: response } = useSWR(
-    mounted && enabled && !dismissed ? "admin/dashboard/kickoff" : null,
+    mounted && Boolean(userScope) && enabled && !dismissed ? "admin/dashboard/kickoff" : null,
     getDailyKickoffAction,
     {
-      dedupingInterval: 60000,
+      dedupingInterval: 10000,
       revalidateOnFocus: false,
     },
   );
 
   const handleDismiss = () => {
     setDismissed(true);
+    if (!dismissKey) return;
     try {
       localStorage.setItem(dismissKey, "true");
     } catch {

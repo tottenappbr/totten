@@ -38,9 +38,22 @@ export default function AdminLayout({
     daysUntilDue?: number | null;
   } | null>(null);
 
+  const orgId = session?.user?.organizationId;
+  const userId = session?.user?.id;
+
   useEffect(() => {
+    let active = true;
+    setSubscriptionState(null);
+
+    if (!orgId) {
+      return () => {
+        active = false;
+      };
+    }
+
     // Checa o status da assinatura em segundo plano
     getSubscriptionStatusAction().then((sub) => {
+      if (!active) return;
       setSubscriptionState({
         isBlocked: Boolean(sub.isBlocked),
         status: sub.status,
@@ -56,10 +69,15 @@ export default function AdminLayout({
         daysUntilDue: sub.daysUntilDue,
       });
     }).catch(() => {
+      if (!active) return;
       // Em caso de falha de conexão temporária, não bloqueia
       setSubscriptionState({ isBlocked: false });
     });
-  }, [pathname]);
+
+    return () => {
+      active = false;
+    };
+  }, [pathname, orgId, userId]);
 
   // Se for login, renderiza apenas o conteúdo (sem sidebar)
   if (isLogin) {

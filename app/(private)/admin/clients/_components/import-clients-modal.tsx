@@ -2,6 +2,8 @@
 "use client";
 
 import { useState, useRef, useEffect } from "react";
+import { useSession } from "next-auth/react";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import {
   Dialog,
   DialogContent,
@@ -56,6 +58,11 @@ export function ImportClientsModal({
   onClose,
   onSuccess,
 }: ImportClientsModalProps) {
+  const { data: session } = useSession();
+  const lastImportKey = getScopedStorageKey(
+    "totten_last_import",
+    session?.user?.organizationId,
+  );
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [step, setStep] = useState<1 | 2>(1);
@@ -67,10 +74,13 @@ export function ImportClientsModal({
   const [cooldownRemaining, setCooldownRemaining] = useState(0);
 
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || !lastImportKey) {
+      setCooldownRemaining(0);
+      return;
+    }
 
     const checkCooldown = () => {
-      const lastImport = localStorage.getItem("totten_last_import");
+      const lastImport = localStorage.getItem(lastImportKey);
       if (lastImport) {
         const timePassed = Date.now() - parseInt(lastImport, 10);
         const cooldownMs = COOLDOWN_MINUTES * 60 * 1000;
@@ -78,15 +88,17 @@ export function ImportClientsModal({
           setCooldownRemaining(Math.ceil((cooldownMs - timePassed) / 1000));
         } else {
           setCooldownRemaining(0);
-          localStorage.removeItem("totten_last_import");
+          localStorage.removeItem(lastImportKey);
         }
+      } else {
+        setCooldownRemaining(0);
       }
     };
 
     checkCooldown();
     const interval = setInterval(checkCooldown, 1000);
     return () => clearInterval(interval);
-  }, [isOpen]);
+  }, [isOpen, lastImportKey]);
 
   const handleClose = () => {
     setStep(1);
@@ -219,7 +231,9 @@ export function ImportClientsModal({
         if (result.skipped && result.skipped > 0) {
           toast.info(`${result.skipped} ignorados (CPF já cadastrado).`);
         }
-        localStorage.setItem("totten_last_import", Date.now().toString());
+        if (lastImportKey) {
+          localStorage.setItem(lastImportKey, Date.now().toString());
+        }
         onSuccess();
         handleClose();
       }

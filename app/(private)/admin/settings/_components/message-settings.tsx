@@ -55,8 +55,8 @@ export function MessageSettings() {
     mutate: mutateMessages,
   } = useSWR<MessageSettingsResponse>("settings/messages", apiClient, {
     revalidateOnFocus: false,
-    revalidateIfStale: false,
-    dedupingInterval: 60000,
+    revalidateOnMount: true,
+    dedupingInterval: 5000,
   });
 
   const [saving, setSaving] = useState(false);
@@ -106,7 +106,7 @@ export function MessageSettings() {
       }
 
       if (result.success) {
-        await mutateMessages(payload, false);
+        await mutateMessages(payload, { revalidate: true });
         toast.success(result.message || "Mensagens salvas com sucesso!");
       }
     } catch (error: any) {

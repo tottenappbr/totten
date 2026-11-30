@@ -2,7 +2,9 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect } from "react";
+import { useSession } from "next-auth/react";
 import { FinanceViewMode } from "@/types/finance";
+import { getScopedStorageKey } from "@/lib/client/swr-cache";
 
 type FinanceVisibilityContextType = {
   hideValues: boolean;
@@ -25,31 +27,45 @@ export function FinanceVisibilityProvider({
 }: {
   children: React.ReactNode;
 }) {
+  const { data: session } = useSession();
+  const userScope = session?.user?.id
+    ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
+    : null;
+  const hideValuesKey = getScopedStorageKey("totten_finance_hide_values", userScope);
+  const viewModeKey = getScopedStorageKey("totten_finance_view_mode", userScope);
+
   const [hideValues, setHideValues] = useState<boolean>(false);
   const [viewMode, setViewModeState] = useState<FinanceViewMode>("COMPETENCIA");
 
   useEffect(() => {
+    setHideValues(false);
+    setViewModeState("COMPETENCIA");
+
+    if (!hideValuesKey || !viewModeKey) return;
+
     try {
-      const savedHide = localStorage.getItem("totten_finance_hide_values");
+      const savedHide = localStorage.getItem(hideValuesKey);
       if (savedHide === "true") {
         setHideValues(true);
       }
-      const savedMode = localStorage.getItem("totten_finance_view_mode") as FinanceViewMode | null;
+      const savedMode = localStorage.getItem(viewModeKey) as FinanceViewMode | null;
       if (savedMode === "COMPETENCIA" || savedMode === "CAIXA") {
         setViewModeState(savedMode);
       }
     } catch {
       // Ignora erro caso localStorage não esteja acessível
     }
-  }, []);
+  }, [hideValuesKey, viewModeKey]);
 
   const toggleHideValues = () => {
     setHideValues((prev) => {
       const next = !prev;
-      try {
-        localStorage.setItem("totten_finance_hide_values", String(next));
-      } catch {
-        // Ignora erro
+      if (hideValuesKey) {
+        try {
+          localStorage.setItem(hideValuesKey, String(next));
+        } catch {
+          // Ignora erro
+        }
       }
       return next;
     });
@@ -57,8 +73,9 @@ export function FinanceVisibilityProvider({
 
   const setViewMode = (mode: FinanceViewMode) => {
     setViewModeState(mode);
+    if (!viewModeKey) return;
     try {
-      localStorage.setItem("totten_finance_view_mode", mode);
+      localStorage.setItem(viewModeKey, mode);
     } catch {
       // Ignora erro
     }
