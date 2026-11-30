@@ -177,7 +177,7 @@ export function ProContact({ data, onChange, globalContact }: any) {
         <div className="w-full h-px bg-border/50" />
 
         {/* HORÁRIO */}
-        <div className="flex flex-col gap-4 p-5 border border-border/50 rounded-full bg-muted/10">
+        <div className="flex flex-col gap-4 p-5 border border-border/50 rounded-2xl bg-muted/10">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <Label className="text-foreground font-medium flex items-center gap-2">
               <Clock className="h-4 w-4 text-muted-foreground" />
@@ -214,7 +214,7 @@ export function ProContact({ data, onChange, globalContact }: any) {
               className="bg-background border-border/50 h-11 focus-visible:ring-1"
               placeholder="(11) 99999-9999"
             />
-            <p className="text-[11px] text-muted-foreground">Editado em Configurações &gt; Dados da Empresa. Usado para o botão WhatsApp e para receber mensagens do formulário.</p>
+            <p className="text-xs text-muted-foreground">Editado em Configurações &gt; Dados da Empresa. Usado para o botão WhatsApp e para receber mensagens do formulário.</p>
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="phone" className="text-xs text-muted-foreground">Telefone Fixo</Label>
@@ -226,7 +226,7 @@ export function ProContact({ data, onChange, globalContact }: any) {
               className="bg-background border-border/50 h-11 focus-visible:ring-1"
               placeholder="(00) 0000-0000"
             />
-            <p className="text-[11px] text-muted-foreground mt-1">Editado em Configurações &gt; Dados da Empresa.</p>
+            <p className="text-xs text-muted-foreground mt-1">Editado em Configurações &gt; Dados da Empresa.</p>
           </div>
           <div className="flex flex-col gap-2">
             <Label htmlFor="email" className="text-xs text-muted-foreground">E-mail Profissional</Label>

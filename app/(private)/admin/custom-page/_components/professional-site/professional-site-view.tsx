@@ -16,6 +16,7 @@ import { ProPresentation } from "./pro-presentation";
 import { ProHistory } from "./pro-history";
 import { ProServices } from "./pro-services";
 import { ProTheme } from "./pro-theme";
+import { StickySaveBar } from "../sticky-save-bar";
 import { updateCustomPageAction } from "@/app/actions/custom-page";
 import { uploadImageAction } from "@/app/actions/upload-image";
 import { isPendingDataUrl } from "@/lib/custom-page-utils";
@@ -60,6 +61,22 @@ export function ProfessionalSiteView({
   const [activeStepId, setActiveStepId] = useState<string | null>(null);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
+  const [savedSignature, setSavedSignature] = useState("");
+
+  const computeProSiteSignature = (
+    pres: any,
+    hist: any,
+    serv: any,
+    cont: any,
+    th: any,
+  ) =>
+    JSON.stringify({
+      presentation: pres,
+      history: hist,
+      services: serv,
+      contact: cont,
+      theme: th,
+    });
 
   // Estados dos formulários do Site Profissional
   const [presentation, setPresentation] = useState<any>({ headline: "", subheadline: "", bio: "", heroImage: "", heroLayout: "fade-cover", ctaPrimaryText: "", ctaSecondaryText: "", ctaSecondaryType: "services", aboutTitle: "" });
@@ -70,28 +87,66 @@ export function ProfessionalSiteView({
   // Preencher dados iniciais recebidos do servidor ou localStorage escopado
   useEffect(() => {
     if (initialData && Object.keys(initialData).length > 0) {
+      const nextPres = initialData.presentation || presentation;
+      const nextHist = initialData.history || history;
+      const nextServ = initialData.services || services;
+      const nextCont = initialData.contact || contact;
+      const nextTheme = initialData.theme || theme;
+
       if (initialData.presentation) setPresentation(initialData.presentation);
       if (initialData.history) setHistory(initialData.history);
       if (initialData.services) setServices(initialData.services);
       if (initialData.contact) setContact(initialData.contact);
       if (initialData.theme) setTheme(initialData.theme);
+      setSavedSignature(
+        computeProSiteSignature(nextPres, nextHist, nextServ, nextCont, nextTheme)
+      );
       hasLoadedInitialRef.current = true;
       return;
     }
 
-    if (!draftStorageKey) return;
+    if (!draftStorageKey) {
+      setSavedSignature(
+        computeProSiteSignature(presentation, history, services, contact, theme)
+      );
+      return;
+    }
+
+    let nextPres = presentation;
+    let nextHist = history;
+    let nextServ = services;
+    let nextCont = contact;
+    let nextTheme = theme;
 
     const saved = localStorage.getItem(draftStorageKey);
     if (saved) {
       try {
         const parsed = JSON.parse(saved);
-        if (parsed.presentation) setPresentation(parsed.presentation);
-        if (parsed.history) setHistory(parsed.history);
-        if (parsed.services) setServices(parsed.services);
-        if (parsed.contact) setContact(parsed.contact);
-        if (parsed.theme) setTheme(parsed.theme);
+        if (parsed.presentation) {
+          nextPres = parsed.presentation;
+          setPresentation(parsed.presentation);
+        }
+        if (parsed.history) {
+          nextHist = parsed.history;
+          setHistory(parsed.history);
+        }
+        if (parsed.services) {
+          nextServ = parsed.services;
+          setServices(parsed.services);
+        }
+        if (parsed.contact) {
+          nextCont = parsed.contact;
+          setContact(parsed.contact);
+        }
+        if (parsed.theme) {
+          nextTheme = parsed.theme;
+          setTheme(parsed.theme);
+        }
       } catch (e) { }
     }
+    setSavedSignature(
+      computeProSiteSignature(nextPres, nextHist, nextServ, nextCont, nextTheme)
+    );
     hasLoadedInitialRef.current = true;
   }, [initialData, draftStorageKey]);
 
@@ -201,6 +256,15 @@ export function ProfessionalSiteView({
         if (hasSlugChanged && slug) {
           onSlugSaved?.(response.slug || slug);
         }
+        setSavedSignature(
+          computeProSiteSignature(
+            syncedPresentation,
+            syncedHistory,
+            services,
+            contact,
+            theme,
+          )
+        );
         onSaved?.(proSiteData);
         toast.success("Site Profissional salvo com sucesso!");
       } else {
@@ -214,19 +278,59 @@ export function ProfessionalSiteView({
   };
 
   const STEPS = [
-    { id: "presentation", title: "Apresentação", component: <ProPresentation data={presentation} onChange={setPresentation} hasServices={services?.showServices !== false} /> },
-    { id: "history", title: "Sobre", component: <ProHistory data={history} onChange={setHistory} profile={profile} /> },
-    { id: "services", title: "Serviços", component: <ProServices data={services} onChange={setServices} /> },
-    { id: "theme", title: "Aparência", component: <ProTheme data={theme} onChange={setTheme} /> },
+    {
+      id: "presentation",
+      title: "Apresentação",
+      required: true,
+      subtitle: "Título e fotos principais do topo do site",
+      component: <ProPresentation data={presentation} onChange={setPresentation} hasServices={services?.showServices !== false} />,
+    },
+    {
+      id: "history",
+      title: "Sobre",
+      required: false,
+      subtitle: "Conte sua trajetória e números de destaque",
+      component: <ProHistory data={history} onChange={setHistory} profile={profile} />,
+    },
+    {
+      id: "services",
+      title: "Serviços",
+      required: false,
+      subtitle: "Escolha quais serviços e pacotes exibir",
+      component: <ProServices data={services} onChange={setServices} />,
+    },
+    {
+      id: "theme",
+      title: "Aparência",
+      required: false,
+      subtitle: "Cores e alinhamento do cabeçalho",
+      component: <ProTheme data={theme} onChange={setTheme} />,
+    },
   ];
 
   const isStepDone = (stepId: string) => {
     switch (stepId) {
-      case "presentation": return !!(presentation.headline || presentation.bio);
-      case "history": return !!(history.historyTitle || (history.useGlobalBio !== false ? profile?.bio : history.historyText));
-      case "services": return services.servicesList && services.servicesList.length > 0;
-      case "theme": return true;
-      default: return false;
+      case "presentation": {
+        const hasTitle = Boolean(presentation.headline?.trim());
+        const hasHeroImg = Boolean(
+          presentation.proHeroImages?.[0] ||
+          presentation.proHeroImage?.trim() ||
+          presentation.heroImage?.trim() ||
+          profile?.bannerImage?.trim()
+        );
+        return hasTitle && hasHeroImg;
+      }
+      case "history":
+        return Boolean(
+          history.historyTitle?.trim() ||
+          (history.useGlobalBio !== false ? profile?.bio?.trim() : history.historyText?.trim())
+        );
+      case "services":
+        return services.showServices !== false || services.showPackages !== false;
+      case "theme":
+        return Boolean(theme?.id);
+      default:
+        return false;
     }
   };
 
@@ -780,27 +884,39 @@ export function ProfessionalSiteView({
               {STEPS.map((step) => {
                 const done = isStepDone(step.id);
                 return (
-                  <div
+                  <button
                     key={step.id}
+                    type="button"
                     onClick={() => setActiveStepId(step.id)}
-                    className="flex items-center justify-between p-4 bg-card border border-border/50 rounded-2xl cursor-pointer hover:bg-muted/50 hover:border-primary/50 transition-colors shadow-sm"
+                    className="flex items-center justify-between w-full text-left p-4 bg-card border border-border/50 rounded-2xl cursor-pointer hover:bg-muted/50 hover:border-primary/50 transition-colors shadow-sm"
                   >
-                    <div className="flex items-center gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
                       <div className={cn(
                         "h-10 w-10 rounded-2xl flex items-center justify-center shrink-0",
                         done ? "bg-emerald-500/10 text-emerald-500" : "bg-muted text-muted-foreground"
                       )}>
                         {done ? <Check className="h-5 w-5" /> : <div className="h-3 w-3 rounded-2xl bg-current opacity-20" />}
                       </div>
-                      <div className="flex flex-col">
-                        <span className="font-semibold text-foreground text-sm">{step.title}</span>
-                        <span className="text-xs text-muted-foreground">
-                          {done ? "Configurado" : "Não configurado"}
+                      <div className="flex flex-col min-w-0">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span className="font-semibold text-foreground text-sm">{step.title}</span>
+                          {step.required ? (
+                            <span className="text-[10px] uppercase font-bold text-destructive bg-destructive/10 px-2 py-0.5 rounded-2xl">
+                              Obrigatório
+                            </span>
+                          ) : (
+                            <span className="text-[10px] uppercase font-bold text-muted-foreground bg-muted px-2 py-0.5 rounded-2xl">
+                              Opcional
+                            </span>
+                          )}
+                        </div>
+                        <span className="text-xs text-muted-foreground mt-0.5">
+                          {step.subtitle}
                         </span>
                       </div>
                     </div>
-                    <ChevronRight className="h-5 w-5 text-muted-foreground" />
-                  </div>
+                    <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0" />
+                  </button>
                 );
               })}
             </div>
@@ -849,6 +965,22 @@ export function ProfessionalSiteView({
           </div>
         </DialogContent>
       </Dialog>
+
+      <StickySaveBar
+        visible={
+          savedSignature !== "" &&
+          computeProSiteSignature(
+            presentation,
+            history,
+            services,
+            contact,
+            theme,
+          ) !== savedSignature
+        }
+        saving={isSaving}
+        onSave={handleSave}
+        label="Salvar Site"
+      />
     </div>
   );
 }

@@ -42,7 +42,7 @@ export function AdditionalLinks({ data, onChange }: any) {
             <LinkIcon className="h-5 w-5 text-primary" /> Links Adicionais
           </h3>
           <p className="text-sm text-muted-foreground">
-            Adicione até {maxLinks} botões (incluindo atalhos para seu site e agenda).
+            Adicione até {maxLinks} botões clicáveis (como Agendar Agora, Seu Site ou links externos). É necessário ter pelo menos 1 botão salvo para liberar seu link.
           </p>
         </div>
         <div className="bg-muted px-2.5 py-1 rounded-full text-xs font-semibold text-muted-foreground border border-border/50">
@@ -69,8 +69,10 @@ export function AdditionalLinks({ data, onChange }: any) {
                 className="p-4 border border-border/50 bg-muted/10 rounded-2xl relative group transition-all hover:border-primary/30"
               >
                 <button
+                  type="button"
+                  aria-label="Remover botão"
                   onClick={() => handleRemoveLink(link.id)}
-                  className="absolute top-3 right-3 text-muted-foreground hover:text-destructive transition-colors p-1"
+                  className="absolute top-3 right-3 text-muted-foreground hover:text-destructive transition-colors p-1.5 rounded-lg"
                 >
                   <Trash className="h-4 w-4" />
                 </button>

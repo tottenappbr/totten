@@ -68,6 +68,7 @@ const SOLID_COLORS = ["#000000", "#FFFFFF", "#2563EB", "#DB2777", "#16A34A"];
 
 export function ThemeSettings({ data, onChange }: any) {
   const [isUploadingWallpaper, setIsUploadingWallpaper] = useState(false);
+  const [showWallpaperUrl, setShowWallpaperUrl] = useState(false);
 
   const handleWallpaperUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -203,11 +204,11 @@ export function ThemeSettings({ data, onChange }: any) {
           <div className="flex flex-col gap-6 pt-2 animate-in fade-in slide-in-from-top-2">
             <Label className="text-foreground font-semibold">2.2 Configuração do Fundo</Label>
 
-            {/* Wallpaper Upload */}
-            <div className="flex flex-col gap-2 mt-4">
-              <div className="flex gap-2 items-center">
-                <label className="text-[11px] font-semibold text-primary hover:underline w-fit cursor-pointer">
-                  Fazer upload
+            {/* Foto de fundo (Upload) */}
+            <div className="flex flex-col gap-2.5 mt-4">
+              <div className="flex flex-wrap gap-2 items-center">
+                <label className="inline-flex items-center justify-center h-9 px-3 rounded-lg bg-primary/10 text-primary hover:bg-primary/15 text-xs font-semibold cursor-pointer transition-colors">
+                  {data.backgroundImage ? "Trocar foto de fundo" : "Escolher foto de fundo"}
                   <input
                     type="file"
                     accept="image/png, image/jpeg"
@@ -216,12 +217,12 @@ export function ThemeSettings({ data, onChange }: any) {
                   />
                 </label>
                 {data.backgroundImage && (
-                  <button type="button" onClick={() => onChange({ ...data, backgroundImage: "" })} className="text-[11px] font-semibold text-destructive hover:underline w-fit">
+                  <button type="button" onClick={() => onChange({ ...data, backgroundImage: "" })} className="h-9 px-2 text-xs font-semibold text-destructive hover:underline cursor-pointer">
                     Remover
                   </button>
                 )}
                 {isPendingDataUrl(data.backgroundImage) && (
-                  <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                  <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
                     Será enviada ao salvar
                   </span>
                 )}
@@ -229,21 +230,38 @@ export function ThemeSettings({ data, onChange }: any) {
                   <LoaderLines className="h-4 w-4 animate-spin text-primary" />
                 )}
               </div>
-              <Input
-                value={isPendingDataUrl(data.backgroundImage) ? "" : (data.backgroundImage || "")}
-                onChange={(e) => onChange({ ...data, backgroundImage: normalizeFullUrlInput(e.target.value) })}
-                className="bg-background h-8 text-xs focus-visible:ring-1 max-w-sm"
-                placeholder={isPendingDataUrl(data.backgroundImage) ? "Wallpaper selecionado (será enviado ao salvar)" : "Ou cole a URL do wallpaper aqui..."}
-              />
+              <button
+                type="button"
+                onClick={() => setShowWallpaperUrl((prev) => !prev)}
+                className="text-xs text-muted-foreground hover:text-foreground hover:underline w-fit cursor-pointer"
+              >
+                {showWallpaperUrl ? "Ocultar campo de link" : "Usar link da internet (avançado)"}
+              </button>
+              {showWallpaperUrl && (
+                <Input
+                  value={isPendingDataUrl(data.backgroundImage) ? "" : (data.backgroundImage || "")}
+                  onChange={(e) => onChange({ ...data, backgroundImage: normalizeFullUrlInput(e.target.value) })}
+                  className="bg-background h-9 text-xs focus-visible:ring-1 max-w-sm"
+                  placeholder={isPendingDataUrl(data.backgroundImage) ? "Foto selecionada (será enviada ao salvar)" : "Ou cole o link da imagem aqui..."}
+                />
+              )}
             </div>
 
-            {/* Efeitos de Fundo (Wallpaper) */}
+            {/* Efeitos de Fundo */}
             <div className="flex flex-col gap-3 mt-2">
               <Label className="text-foreground font-semibold mb-1">2.3 Efeitos Adicionais</Label>
 
               <div className="flex flex-col gap-3">
                 <div
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onChange({ ...data, bgNoise: !data.bgNoise })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onChange({ ...data, bgNoise: !data.bgNoise });
+                    }
+                  }}
                   className={cn(
                     "flex items-center gap-3 bg-card hover:bg-muted/50 p-4 rounded-2xl border transition-all cursor-pointer shadow-sm",
                     data.bgNoise ? "border-primary bg-primary/5" : "border-border/50"
@@ -256,12 +274,12 @@ export function ThemeSettings({ data, onChange }: any) {
                     {data.bgNoise && <div className="w-2.5 h-2.5 rounded-2xl bg-primary" />}
                   </div>
                   <Label className="text-sm font-medium cursor-pointer pointer-events-none">
-                    Textura Granulada
+                    Efeito Granulado Suave
                   </Label>
                 </div>
 
                 <div className="flex flex-col gap-3 bg-card p-4 rounded-2xl border border-border/50 shadow-sm">
-                  <Label className="text-sm font-medium">Intensidade do Borrão (Blur)</Label>
+                  <Label className="text-sm font-medium">Desfoque da Imagem de Fundo</Label>
                   <Select
                     value={data.bgBlur === true ? "3xl" : (data.bgBlur || "none")}
                     onValueChange={(val) => onChange({ ...data, bgBlur: val })}
@@ -377,12 +395,12 @@ export function ThemeSettings({ data, onChange }: any) {
                     {data.bgNoise && <div className="w-2.5 h-2.5 rounded-2xl bg-primary" />}
                   </div>
                   <Label className="text-sm font-medium cursor-pointer pointer-events-none">
-                    Textura Granulada
+                    Efeito Granulado Suave
                   </Label>
                 </div>
 
                 <div className="flex flex-col gap-3 bg-card p-4 rounded-2xl border border-border/50 shadow-sm">
-                  <Label className="text-sm font-medium">Intensidade do Borrão (Blur)</Label>
+                  <Label className="text-sm font-medium">Desfoque do Fundo</Label>
                   <Select
                     value={data.bgBlur === true ? "3xl" : (data.bgBlur || "none")}
                     onValueChange={(val) => onChange({ ...data, bgBlur: val })}

@@ -53,19 +53,26 @@ const SocialVisibilityToggles = ({ platformId, socials, setSocials, hasValue }: 
   };
 
   return (
-    <div className="flex flex-col sm:flex-row sm:items-center gap-5 mt-2 pl-1">
-      <div className="flex items-center gap-2.5">
-        <Switch disabled={!hasValue} checked={hasValue && vis.site === true} onCheckedChange={(c) => updateVis('site', c)} className="scale-90 origin-left" />
-        <span className="text-xs text-foreground font-medium -ml-1">Site</span>
+    <div className="mt-2 pl-1 space-y-1.5">
+      <div className="flex flex-col sm:flex-row sm:items-center gap-4 sm:gap-5">
+        <div className="flex items-center gap-2.5">
+          <Switch disabled={!hasValue} checked={hasValue && vis.site === true} onCheckedChange={(c) => updateVis('site', c)} className="scale-90 origin-left" aria-label={`Exibir ${platformId} no Site`} />
+          <span className="text-xs text-foreground font-medium -ml-1">Site</span>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <Switch disabled={!hasValue} checked={hasValue && vis.bio === true} onCheckedChange={(c) => updateVis('bio', c)} className="scale-90 origin-left" aria-label={`Exibir ${platformId} no Link na Bio`} />
+          <span className="text-xs text-foreground font-medium -ml-1">Link Bio</span>
+        </div>
+        <div className="flex items-center gap-2.5">
+          <Switch disabled={!hasValue} checked={hasValue && vis.booking === true} onCheckedChange={(c) => updateVis('booking', c)} className="scale-90 origin-left" aria-label={`Exibir ${platformId} na Agenda`} />
+          <span className="text-xs text-foreground font-medium -ml-1">Agenda</span>
+        </div>
       </div>
-      <div className="flex items-center gap-2.5">
-        <Switch disabled={!hasValue} checked={hasValue && vis.bio === true} onCheckedChange={(c) => updateVis('bio', c)} className="scale-90 origin-left" />
-        <span className="text-xs text-foreground font-medium -ml-1">Link Bio</span>
-      </div>
-      <div className="flex items-center gap-2.5">
-        <Switch disabled={!hasValue} checked={hasValue && vis.booking === true} onCheckedChange={(c) => updateVis('booking', c)} className="scale-90 origin-left" />
-        <span className="text-xs text-foreground font-medium -ml-1">Agenda</span>
-      </div>
+      {!hasValue && (
+        <p className="text-xs text-muted-foreground">
+          Preencha o campo acima para escolher onde exibir este ícone.
+        </p>
+      )}
     </div>
   );
 };
@@ -200,16 +207,20 @@ export function GlobalSettings({
     onSave();
   };
 
+  const scrollToGlobalStep = (stepId: string) => {
+    document.getElementById(stepId)?.scrollIntoView({ behavior: "smooth", block: "start" });
+  };
+
   return (
     <div className="flex flex-col animate-in fade-in duration-300 relative pb-16">
-      <div className="flex flex-col gap-8">
+      <div className="flex flex-col gap-6">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
           <div>
             <h3 className="text-2xl font-bold flex items-center gap-2 text-foreground">
               Configurações Globais
             </h3>
             <p className="text-sm text-muted-foreground mt-0.5">
-              Siga as etapas abaixo para configurar as informações essenciais que representarão sua marca.
+              Preencha os dados principais da sua marca e clique em Salvar para liberar as próximas abas.
             </p>
           </div>
           <div className="flex gap-2 w-full md:w-auto">
@@ -223,13 +234,42 @@ export function GlobalSettings({
           </div>
         </div>
 
+        {/* Barra de Atalhos Rápidos */}
+        <div className="flex items-center gap-2 overflow-x-auto pb-1 pt-1 -mx-1 px-1 custom-scrollbar">
+          {[
+            { id: "step-1", num: 1, label: "Nome" },
+            { id: "step-2", num: 2, label: "Imagens" },
+            { id: "step-3", num: 3, label: "Tipografia" },
+            { id: "step-4", num: 4, label: "Localização" },
+            { id: "step-5", num: 5, label: "Horários" },
+            { id: "step-6", num: 6, label: "Redes Sociais" },
+          ].map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              onClick={() => scrollToGlobalStep(item.id)}
+              className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border border-border/60 bg-muted/40 hover:bg-muted text-xs font-semibold text-foreground transition-all shrink-0 cursor-pointer shadow-xs hover:border-border"
+            >
+              <span className="w-5 h-5 rounded-full bg-primary/10 text-primary text-[11px] font-bold flex items-center justify-center">
+                {item.num}
+              </span>
+              <span>{item.label}</span>
+            </button>
+          ))}
+        </div>
+
         <div className="flex flex-col gap-10 mt-2">
           {/* STEP 1 */}
           <div id="step-1" className="flex flex-col gap-2 scroll-m-20 p-5 border border-border/50 rounded-2xl bg-card shadow-sm">
             <StepBadge step={1} required />
-            <Label htmlFor="name" className="text-foreground font-semibold text-base mb-2">
-              Nome da Empresa
-            </Label>
+            <div className="flex items-center justify-between gap-2 max-w-md mb-1">
+              <Label htmlFor="name" className="text-foreground font-semibold text-base">
+                Nome da Empresa
+              </Label>
+              <span className="text-xs font-medium text-muted-foreground">
+                {(profile.name || "").length}/30
+              </span>
+            </div>
             <Input
               id="name"
               value={profile.name || ""}
@@ -240,6 +280,9 @@ export function GlobalSettings({
               minLength={3}
               maxLength={30}
             />
+            <p className="text-xs text-muted-foreground">
+              Como o nome do seu negócio aparece no topo das suas páginas (mínimo de 3 letras).
+            </p>
           </div>
 
           {/* STEP 2 */}
@@ -312,7 +355,7 @@ export function GlobalSettings({
                   <div className="flex flex-col gap-1 p-4 mt-2 bg-muted/20 border border-border/50 rounded-2xl">
                     <p className="text-xs text-muted-foreground font-medium uppercase tracking-wider">Endereço atual</p>
                     <p className="text-sm text-foreground mb-1">{globalLocation.address}</p>
-                    <Link href="/admin/settings" className="text-[11px] font-semibold text-primary hover:underline">
+                    <Link href="/admin/settings" className="text-xs font-semibold text-primary hover:underline">
                       Alterar em Configurações
                     </Link>
                   </div>
@@ -379,6 +422,9 @@ export function GlobalSettings({
                       placeholder="DDD + Número"
                     />
                   </div>
+                  <p className="text-xs text-muted-foreground">
+                    Este número também é salvo como o WhatsApp principal da empresa.
+                  </p>
                   <SocialVisibilityToggles platformId="whatsapp" socials={socials} setSocials={setSocials} hasValue={!!globalContact?.whatsapp} />
                 </div>
 

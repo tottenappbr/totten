@@ -4,7 +4,9 @@ import { toast } from "sonner";
 import { DEFAULT_TERMS_OF_USE } from "@/lib/constants";
 
 import { useState, useCallback, useEffect } from "react";
+import NextLink from "next/link";
 import { Button } from "@/components/ui/button";
+import { StickySaveBar } from "../sticky-save-bar";
 import { Label } from "@/components/ui/label";
 import { Switch } from "@/components/ui/switch";
 import { Input } from "@/components/ui/input";
@@ -80,6 +82,22 @@ export function BookingSiteView({
   const [disconnectConfirmationText, setDisconnectConfirmationText] = useState("");
   const [isDisconnecting, setIsDisconnecting] = useState(false);
   const [isRatesInfoModalOpen, setIsRatesInfoModalOpen] = useState(false);
+  const [savedSignature, setSavedSignature] = useState("");
+
+  const computeBookingSignature = (
+    theme: string,
+    color: string,
+    mode: "MANUAL" | "MERCADO_PAGO",
+    gen: typeof general,
+    feat: typeof features,
+  ) =>
+    JSON.stringify({
+      bookingTheme: theme,
+      bookingPrimaryColor: color,
+      pixMode: mode,
+      general: gen,
+      features: feat,
+    });
 
   useEffect(() => {
     // Feedback de retorno do OAuth do Mercado Pago
@@ -102,26 +120,38 @@ export function BookingSiteView({
     getSelfServiceSettingsAction()
       .then(res => {
         if (res.success && res.data) {
-          setBookingTheme(res.data.bookingTheme || "light");
-          setBookingPrimaryColor(res.data.bookingPrimaryColor || "#0f172a");
-
-          setPixMode((res.data.pixPaymentType as "MANUAL" | "MERCADO_PAGO") || "MANUAL");
-          setMercadoPagoConnected(!!res.data.mercadoPagoConnected);
-
-          setGeneral({
+          const loadedTheme = res.data.bookingTheme || "light";
+          const loadedColor = res.data.bookingPrimaryColor || "#0f172a";
+          const loadedPixMode = (res.data.pixPaymentType as "MANUAL" | "MERCADO_PAGO") || "MANUAL";
+          const loadedGeneral = {
             requirePrepayment: res.data.requirePrepayment ?? true,
             termsText: res.data.termsOfUse || DEFAULT_TERMS_OF_USE,
             pixKey: res.data.pixKey || "",
             paymentInstructions: res.data.paymentInstructions || "Agendamento confirmado com sucesso!\n\nRecebi seu pagamento e seu horário está oficialmente reservado.\n\nPeço, por gentileza, que chegue no horário agendado. Para manter a organização da agenda e não prejudicar os atendimentos seguintes, não tolero atrasos.\n\nEm caso de atraso, o atendimento poderá ser reduzido, remarcado ou cancelado, conforme a disponibilidade do dia.\n\nAgradeço pela compreensão e estou ansiosa para atender você!",
             showWhatsappPixReceipt: res.data.showWhatsappPixReceipt ?? true,
-          });
-
-          setFeatures({
+          };
+          const loadedFeatures = {
             showPackages: res.data.showPackages ?? true,
             showMostBooked: res.data.showMostBooked ?? true,
             showTeam: res.data.showTeam ?? true,
             showTeamLikes: res.data.showTeamLikes ?? true,
-          });
+          };
+
+          setBookingTheme(loadedTheme);
+          setBookingPrimaryColor(loadedColor);
+          setPixMode(loadedPixMode);
+          setMercadoPagoConnected(!!res.data.mercadoPagoConnected);
+          setGeneral(loadedGeneral);
+          setFeatures(loadedFeatures);
+          setSavedSignature(
+            computeBookingSignature(
+              loadedTheme,
+              loadedColor,
+              loadedPixMode,
+              loadedGeneral,
+              loadedFeatures,
+            )
+          );
         }
       })
       .finally(() => {
@@ -181,6 +211,15 @@ export function BookingSiteView({
       });
 
       if (response.success) {
+        setSavedSignature(
+          computeBookingSignature(
+            bookingTheme,
+            bookingPrimaryColor,
+            pixMode,
+            general,
+            features,
+          )
+        );
         onSavedSettings?.({
           showPackages: features.showPackages,
           requirePrepayment: general.requirePrepayment,
@@ -392,13 +431,14 @@ export function BookingSiteView({
           <div className="flex flex-col gap-3 p-4 rounded-2xl border border-red-200 bg-red-50 dark:bg-red-950/20 dark:border-red-800/40 border-l-4 border-l-red-500">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-2">
               <p className="text-xs text-muted-foreground">
-                Exibido na etapa de revisão da reserva, antes da confirmação do horário e pagamento do sinal.
+                Exibido na etapa final da reserva, antes de o cliente confirmar o agendamento online.
               </p>
               <Button
+                type="button"
                 variant="ghost"
                 size="sm"
                 onClick={() => setGeneral({ ...general, termsText: DEFAULT_TERMS_OF_USE })}
-                className="h-7 text-[10px] font-bold bg-muted/50 hover:bg-muted self-start md:self-auto"
+                className="h-8 text-xs font-semibold bg-muted/50 hover:bg-muted self-start md:self-auto"
               >
                 Restaurar Padrão
               </Button>
@@ -409,6 +449,12 @@ export function BookingSiteView({
               className="resize-none h-44 bg-white dark:bg-black/20 text-xs leading-relaxed"
               placeholder={DEFAULT_TERMS_OF_USE}
             />
+            <p className="text-xs text-muted-foreground">
+              Quer configurar o prazo mínimo de antecedência, limite de cancelamento ou campos extras?{" "}
+              <NextLink href="/admin/self-service" className="font-semibold text-primary hover:underline">
+                Abrir Regras e Horários
+              </NextLink>
+            </p>
           </div>
         </div>
 
@@ -424,7 +470,15 @@ export function BookingSiteView({
 
           {/* Card Ativar Exigir Pagamento de Sinal - Alinhamento Perfeito no Mobile */}
           <div
+            role="button"
+            tabIndex={0}
             onClick={() => setGeneral((g) => ({ ...g, requirePrepayment: !g.requirePrepayment }))}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === " ") {
+                e.preventDefault();
+                setGeneral((g) => ({ ...g, requirePrepayment: !g.requirePrepayment }));
+              }
+            }}
             className="flex items-center justify-between gap-4 p-4 rounded-2xl border border-blue-200/80 bg-blue-50/50 dark:bg-blue-950/20 dark:border-blue-800/40 transition-colors cursor-pointer"
           >
             <div className="flex-1 min-w-0 pr-2">
@@ -443,6 +497,7 @@ export function BookingSiteView({
               checked={general.requirePrepayment}
               onClick={(e) => e.stopPropagation()}
               onCheckedChange={(val) => setGeneral({ ...general, requirePrepayment: val })}
+              aria-label="Exigir sinal de 50% via PIX"
             />
           </div>
 
@@ -463,16 +518,13 @@ export function BookingSiteView({
 
                   {/* Opção 1: Mercado Pago (Automático) */}
                   <div
-                    onClick={async () => {
-                      setPixMode("MERCADO_PAGO");
-                      try {
-                        const { updateSelfServiceSettingsAction } = await import("@/app/actions/settings");
-                        await updateSelfServiceSettingsAction({
-                          pixPaymentType: "MERCADO_PAGO",
-                        });
-                        toast.success("Modo Mercado Pago selecionado!");
-                      } catch (e) {
-                        console.error("Erro ao salvar modo PIX:", e);
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setPixMode("MERCADO_PAGO")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setPixMode("MERCADO_PAGO");
                       }
                     }}
                     className={`cursor-pointer rounded-2xl p-4 border-2 transition-all flex flex-col justify-between relative overflow-hidden ${pixMode === "MERCADO_PAGO"
@@ -496,7 +548,7 @@ export function BookingSiteView({
                               Recomendado
                             </Badge>
                           </div>
-                          <span className="text-[11px] text-muted-foreground">Automático via QR Code</span>
+                          <span className="text-xs text-muted-foreground">Automático via QR Code</span>
                         </div>
                       </div>
                       <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${pixMode === "MERCADO_PAGO" ? "border-[#009EE3] bg-[#009EE3]" : "border-muted-foreground/30"}`}>
@@ -511,16 +563,13 @@ export function BookingSiteView({
 
                   {/* Opção 2: Manual (Chave Própria) */}
                   <div
-                    onClick={async () => {
-                      setPixMode("MANUAL");
-                      try {
-                        const { updateSelfServiceSettingsAction } = await import("@/app/actions/settings");
-                        await updateSelfServiceSettingsAction({
-                          pixPaymentType: "MANUAL",
-                        });
-                        toast.success("Modo Manual (Chave Própria) selecionado!");
-                      } catch (e) {
-                        console.error("Erro ao salvar modo PIX:", e);
+                    role="button"
+                    tabIndex={0}
+                    onClick={() => setPixMode("MANUAL")}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        setPixMode("MANUAL");
                       }
                     }}
                     className={`cursor-pointer rounded-2xl p-4 border-2 transition-all flex flex-col justify-between relative overflow-hidden ${pixMode === "MANUAL"
@@ -535,7 +584,7 @@ export function BookingSiteView({
                         </div>
                         <div>
                           <span className="font-bold text-sm text-foreground">Chave Própria (Manual)</span>
-                          <p className="text-[11px] text-muted-foreground">Comprovante via WhatsApp</p>
+                          <p className="text-xs text-muted-foreground">Comprovante via WhatsApp</p>
                         </div>
                       </div>
                       <div className={`w-4 h-4 rounded-full border flex items-center justify-center ${pixMode === "MANUAL" ? "border-slate-900 bg-slate-900 dark:border-white dark:bg-white" : "border-muted-foreground/30"}`}>
@@ -952,6 +1001,23 @@ export function BookingSiteView({
           </DialogContent>
         </Dialog>
       )}
+
+      <StickySaveBar
+        visible={
+          !isLoadingSettings &&
+          savedSignature !== "" &&
+          computeBookingSignature(
+            bookingTheme,
+            bookingPrimaryColor,
+            pixMode,
+            general,
+            features,
+          ) !== savedSignature
+        }
+        saving={isSaving}
+        onSave={handleSave}
+        label="Salvar Agendamento"
+      />
     </div>
   );
 }

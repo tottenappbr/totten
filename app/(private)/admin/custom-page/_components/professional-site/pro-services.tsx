@@ -36,9 +36,11 @@ export function ProServices({ data, onChange }: any) {
               <span className="text-xs text-muted-foreground">Exibe seus procedimentos cadastrados.</span>
             </div>
             <button
+              type="button"
+              aria-label="Alternar exibição de serviços avulsos"
               onClick={() => onChange({ ...data, showServices: data.showServices !== false ? false : true })}
               className={cn(
-                "w-12 h-6 rounded-full transition-colors relative shadow-inner",
+                "w-12 h-6 rounded-full transition-colors relative shadow-inner cursor-pointer",
                 data.showServices !== false ? "bg-foreground" : "bg-muted-foreground/30"
               )}
             >
@@ -52,7 +54,7 @@ export function ProServices({ data, onChange }: any) {
           {data.showServices !== false && (
             <div className="flex flex-col gap-4 mt-2 p-4 bg-background rounded-lg border border-border/50">
               <div className="flex flex-col gap-1.5">
-                <Label className="text-xs text-muted-foreground">1. Texto Acima do Título (Overline)</Label>
+                <Label className="text-xs text-muted-foreground">1. Texto Curto Acima do Título (Opcional)</Label>
                 <Input
                   className="h-8 text-sm"
                   placeholder="Nossos Serviços"
@@ -90,9 +92,11 @@ export function ProServices({ data, onChange }: any) {
               <span className="text-xs text-muted-foreground">Exibe os templates de pacotes fechados.</span>
             </div>
             <button
+              type="button"
+              aria-label="Alternar exibição de pacotes promocionais"
               onClick={() => onChange({ ...data, showPackages: data.showPackages !== false ? false : true })}
               className={cn(
-                "w-12 h-6 rounded-full transition-colors relative shadow-inner",
+                "w-12 h-6 rounded-full transition-colors relative shadow-inner cursor-pointer",
                 data.showPackages !== false ? "bg-foreground" : "bg-muted-foreground/30"
               )}
             >

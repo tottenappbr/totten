@@ -15,6 +15,7 @@ import { toast } from "sonner";
 export function ProPresentation({ data, onChange, hasServices }: { data: any, onChange: (val: any) => void, hasServices?: boolean }) {
   const [isUploading, setIsUploading] = useState(false);
   const [newUrl, setNewUrl] = useState("");
+  const [showUrlInput, setShowUrlInput] = useState(false);
 
   useEffect(() => {
     if (data.proHeroImage && (!data.proHeroImages || data.proHeroImages.length === 0)) {
@@ -103,17 +104,17 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
         </div>
         {/* Slider Images Notice */}
         <div className="flex flex-col gap-4 pt-2">
-            {/* Slider Images */}
-            <div className="flex flex-col gap-4 border border-border/50 p-4 rounded-lg bg-muted/20">
-              <div className="flex flex-col">
-                <p className="font-medium text-xs text-foreground">1. Imagens do Slider / Banner Lateral (Máx: 5)</p>
-                <p className="text-[11px] text-muted-foreground">Adicione até 5 fotos para criar um slide automático no topo do site.</p>
+            {/* Fotos principais do topo */}
+            <div className="flex flex-col gap-4 border border-border/50 p-4 rounded-xl bg-muted/20">
+              <div className="flex flex-col gap-0.5">
+                <p className="font-semibold text-xs text-foreground">1. Fotos principais do topo (até 5 fotos — Obrigatório)</p>
+                <p className="text-xs text-muted-foreground">Escolha uma foto principal (ou várias para passar em carrossel) no topo do seu site.</p>
               </div>
 
               <div className="flex flex-wrap gap-3">
                 {heroImages.map((img, idx) => (
                   <div key={idx} className="relative h-24 w-24 rounded-lg border border-border/50 overflow-hidden group">
-                    <img src={img} alt={`Slide ${idx + 1}`} className="w-full h-full object-cover" />
+                    <img src={img} alt={`Foto do topo ${idx + 1}`} className="w-full h-full object-cover" />
                     {isPendingDataUrl(img) && (
                       <span className="absolute bottom-1 left-1 right-1 rounded bg-black/75 px-1 py-0.5 text-center text-[9px] font-medium text-amber-300">
                         Ao salvar
@@ -121,11 +122,12 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
                     )}
                     <button
                       type="button"
+                      aria-label={`Remover imagem ${idx + 1}`}
                       onClick={() => handleRemoveImage(idx)}
-                      className="absolute top-1 right-1 bg-black/60 text-white rounded-full p-1 opacity-0 group-hover:opacity-100 transition-opacity"
+                      className="absolute top-1 right-1 bg-black/70 text-white rounded-full p-1 opacity-100 sm:opacity-0 sm:group-hover:opacity-100 transition-opacity cursor-pointer"
                       title="Remover imagem"
                     >
-                      <X className="h-3 w-3" />
+                      <X className="h-3.5 w-3.5" />
                     </button>
                   </div>
                 ))}
@@ -135,6 +137,7 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
                     <input
                       type="file"
                       accept="image/png, image/jpeg, image/webp"
+                      aria-label="Escolher foto do topo do site"
                       className="absolute inset-0 w-full h-full opacity-0 cursor-pointer z-10"
                       onChange={handleProHeroImageUpload}
                       disabled={isUploading}
@@ -144,7 +147,7 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
                     ) : (
                       <div className="flex flex-col items-center gap-1 text-muted-foreground">
                         <ArrowInUpSquareHalf className="h-5 w-5" />
-                        <span className="text-[10px] font-medium text-center px-1">Upload</span>
+                        <span className="text-[11px] font-semibold text-center px-1">Escolher foto</span>
                       </div>
                     )}
                   </div>
@@ -152,24 +155,36 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
               </div>
 
               {heroImages.length < 5 && (
-                <div className="flex gap-2 items-center max-w-sm mt-2">
-                  <div className="relative flex-1">
-                    <Link className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-                    <Input
-                      value={newUrl}
-                      onChange={(e) => setNewUrl(e.target.value)}
-                      className="bg-background border-border/50 h-8 pl-8 text-xs focus-visible:ring-1"
-                      placeholder="Adicionar por Link URL..."
-                      onKeyDown={(e) => e.key === "Enter" && handleAddUrl()}
-                    />
-                  </div>
+                <div className="flex flex-col gap-2 mt-1">
                   <button
-                    onClick={handleAddUrl}
-                    disabled={!newUrl.trim()}
-                    className="bg-muted hover:bg-muted/80 text-foreground text-[11px] font-medium px-3 h-8 rounded-md border border-border/50 disabled:opacity-50"
+                    type="button"
+                    onClick={() => setShowUrlInput((prev) => !prev)}
+                    className="text-xs text-muted-foreground hover:text-foreground hover:underline w-fit cursor-pointer"
                   >
-                    Adicionar
+                    {showUrlInput ? "Ocultar campo de link" : "Usar link da internet (avançado)"}
                   </button>
+                  {showUrlInput && (
+                    <div className="flex gap-2 items-center max-w-sm">
+                      <div className="relative flex-1">
+                        <Link className="absolute left-2.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                        <Input
+                          value={newUrl}
+                          onChange={(e) => setNewUrl(e.target.value)}
+                          className="bg-background border-border/50 h-9 pl-8 text-xs focus-visible:ring-1"
+                          placeholder="https://..."
+                          onKeyDown={(e) => e.key === "Enter" && handleAddUrl()}
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={handleAddUrl}
+                        disabled={!newUrl.trim()}
+                        className="bg-muted hover:bg-muted/80 text-foreground text-xs font-medium px-3 h-9 rounded-md border border-border/50 disabled:opacity-50"
+                      >
+                        Adicionar
+                      </button>
+                    </div>
+                  )}
                 </div>
               )}
             </div>
@@ -177,7 +192,7 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
 
         <div className="flex flex-col gap-2">
           <Label htmlFor="headline" className="text-foreground font-medium">
-            2. Título / Chamada Principal (Headline)
+            2. Título Principal do Site (Obrigatório)
           </Label>
           <Input
             id="headline"
@@ -186,11 +201,12 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
             className="bg-background border-border/50 h-11 focus-visible:ring-1"
             placeholder="Ex: Transformando vidas com Estética Avançada"
           />
+          <p className="text-xs text-muted-foreground">É a primeira frase grande que o cliente lê ao abrir seu site.</p>
         </div>
 
         <div className="flex flex-col gap-2">
           <Label htmlFor="subheadline" className="text-foreground font-medium">
-            3. Subtítulo (Opcional)
+            3. Subtítulo de Apoio (Opcional)
           </Label>
           <Textarea
             id="subheadline"
@@ -201,9 +217,9 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
           />
         </div>
 
-        {/* CTAs do Hero */}
+        {/* Botões do Topo */}
         <div className="flex flex-col gap-4 pt-2">
-          <Label className="text-foreground font-medium">4. Botões de Ação (CTAs)</Label>
+          <Label className="text-foreground font-medium">4. Botões Principais do Topo</Label>
           
           <div className="flex items-center justify-between border rounded-lg p-3">
             <div className="flex flex-col gap-1">
@@ -251,10 +267,10 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
           </div>
         </div>
 
-        {/* Categoria / Badge de Destaque */}
+        {/* Etiqueta de destaque */}
         <div className="flex flex-col gap-2">
           <Label htmlFor="badgeText" className="text-foreground font-medium">
-            5. Tag de Categoria (Badge de Destaque)
+            5. Etiqueta de Destaque Acima do Título (Opcional)
           </Label>
           <Input
             id="badgeText"
@@ -263,13 +279,13 @@ export function ProPresentation({ data, onChange, hasServices }: { data: any, on
             className="bg-background border-border/50 h-11 focus-visible:ring-1 uppercase"
             placeholder="Ex: BEM-ESTAR & TERAPIA"
           />
-          <p className="text-[11px] text-muted-foreground">Fica posicionado acima do título principal no seu site.</p>
+          <p className="text-xs text-muted-foreground">Pequeno texto de categoria exibido logo acima do título principal.</p>
         </div>
 
-        {/* Destaques (Highlights) */}
+        {/* Diferenciais */}
         <div className="flex flex-col gap-4 pt-2">
-          <Label className="text-foreground font-medium">6. Destaques (Checkmarks)</Label>
-          <p className="text-xs text-muted-foreground -mt-2">Pequenos textos com ícone de "check" que ficam abaixo dos botões.</p>
+          <Label className="text-foreground font-medium">6. Diferenciais do Seu Negócio (Opcional)</Label>
+          <p className="text-xs text-muted-foreground -mt-2">Até 3 frases curtas com ícone de visto que aparecem abaixo dos botões.</p>
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <Input
               value={data.highlight1 || ""}

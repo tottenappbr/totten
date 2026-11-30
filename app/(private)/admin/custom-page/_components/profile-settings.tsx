@@ -28,14 +28,22 @@ export function ProfileSettings({ data, onChange }: any) {
           <div className="flex flex-col gap-3">
             {[
               { id: "classic", label: "Clássico", desc: "Foto de perfil sobre o banner com os links abaixo." },
-              { id: "banner", label: "Banner", desc: "Destaque total para o banner no topo da página." },
-              { id: "header", label: "Header Blur", desc: "Efeito de desfoque elegante no cabeçalho." },
+              { id: "banner", label: "Banner", desc: "Destaque total para a capa no topo da página." },
+              { id: "header", label: "Cabeçalho com Desfoque", desc: "Topo elegante com a imagem suavemente desfocada atrás do nome." },
             ].map((option) => {
               const isSelected = data.layout === option.id;
               return (
                 <div
                   key={option.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => onChange({ ...data, layout: option.id })}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      onChange({ ...data, layout: option.id });
+                    }
+                  }}
                   className={cn(
                     "cursor-pointer border rounded-2xl p-4 flex items-center gap-4 transition-all",
                     isSelected
@@ -53,7 +61,7 @@ export function ProfileSettings({ data, onChange }: any) {
                     <span className={cn("text-sm font-medium", isSelected ? "text-primary" : "text-foreground")}>
                       {option.label}
                     </span>
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {option.desc}
                     </span>
                   </div>
@@ -61,7 +69,7 @@ export function ProfileSettings({ data, onChange }: any) {
               );
             })}
           </div>
-          <p className="text-[11px] text-muted-foreground mt-1">
+          <p className="text-xs text-muted-foreground mt-1">
             Escolha como o seu Avatar e Banner (definidos nas Configurações Globais) serão exibidos nesta página.
           </p>
         </div>

@@ -7,7 +7,9 @@ import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogTitle } from "@/components/ui/dialog";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Input } from "@/components/ui/input";
+import { Progress } from "@/components/ui/progress";
 import { Skeleton } from "@/components/ui/skeleton";
+import { StickySaveBar } from "./sticky-save-bar";
 import {
   AlertTriangle,
   CheckCircle2,
@@ -66,6 +68,8 @@ export function CustomPageClient() {
   const [savedBannerImage, setSavedBannerImage] = useState("");
   const [savedLinks, setSavedLinks] = useState<any[]>([]);
   const [savedProSiteConfig, setSavedProSiteConfig] = useState<any>(null);
+  const [savedDraftSignature, setSavedDraftSignature] = useState("");
+  const [showCompletedTrail, setShowCompletedTrail] = useState(false);
   const [prerequisites, setPrerequisites] = useState<CustomPagePrerequisites>({
     activeServicesCount: 0,
     onlineServicesCount: 0,
@@ -100,6 +104,28 @@ export function CustomPageClient() {
     target.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
+  const computePageDraftSignature = (
+    p: any,
+    t: any,
+    s: any,
+    l: any[],
+    gc: any,
+    gl: any,
+  ) =>
+    JSON.stringify({
+      profile: p,
+      theme: t,
+      socials: s,
+      links: l,
+      globalContact: gc,
+      globalLocation: {
+        address: gl?.address || "",
+        mapUrl: gl?.mapUrl || "",
+        showBusinessHoursSite: Boolean(gl?.showBusinessHoursSite),
+        showBusinessHoursBooking: Boolean(gl?.showBusinessHoursBooking),
+      },
+    });
+
   const handleSaveSlugOnly = async () => {
     if (!profile.slug || profile.slug.trim().length < 3) {
       toast.error("O endereço do link deve ter no mínimo 3 letras.");
@@ -110,8 +136,12 @@ export function CustomPageClient() {
       const response = await updateCustomPageAction({ slug: profile.slug });
       if (response.success) {
         const finalSlug = response.slug || profile.slug;
+        const nextProfile = { ...profile, slug: finalSlug };
         setSavedSlug(finalSlug);
-        setProfile((prev) => ({ ...prev, slug: finalSlug }));
+        setProfile(nextProfile);
+        setSavedDraftSignature(
+          computePageDraftSignature(nextProfile, theme, socials, links, globalContact, globalLocation)
+        );
         toast.success("Endereço do link atualizado!");
         setPreviewKey((k) => k + 1);
       } else {
@@ -484,113 +514,102 @@ export function CustomPageClient() {
             setPrerequisites(data.prerequisites);
           }
 
-          if (data.organization_name !== undefined || data.profile_image_url !== undefined) {
-            setProfile(prev => ({
-              ...prev,
-              slug: data.organization_slug || prev.slug,
-              name: data.organization_name || prev.name,
-              image: data.profile_image_url || prev.image,
-              logo: data.logo_url || prev.logo,
-              bio: data.bio_text || prev.bio
-            }));
+          const nextProfile = {
+            slug: data.organization_slug || "",
+            name: data.organization_name || "",
+            role: pc.role || "",
+            bio: data.bio_text || "",
+            image: data.profile_image_url || "",
+            bannerImage: pc.bannerImage || "",
+            logo: data.logo_url || "",
+            layout: pc.layout || "classic",
+          };
 
-            if (data.global_contact) {
-              setGlobalContact({
-                whatsapp: data.global_contact.whatsapp || "",
-                phone: data.global_contact.landline || ""
-              });
-            }
-            if (data.global_location !== undefined) {
-              setGlobalLocation((prev: any) => ({
-                ...prev,
-                address: data.global_location || prev.address
-              }));
-            }
-          }
+          const nextGlobalContact = {
+            whatsapp: data.global_contact?.whatsapp || "",
+            phone: data.global_contact?.landline || "",
+          };
 
-          if (data.profile_config) {
-            setProfile(prev => ({
-              ...prev,
-              role: pc.role || prev.role,
-              layout: pc.layout || prev.layout,
-              bannerImage: pc.bannerImage || prev.bannerImage
-            }));
-          }
-          let loadedContact = null;
-          if (data.profile_config && (data.profile_config as any).contact) {
-            loadedContact = (data.profile_config as any).contact;
-          } else if (data.professional_site_config && (data.professional_site_config as any).contact) {
-            loadedContact = (data.professional_site_config as any).contact;
-          }
+          const loadedContact =
+            pc?.contact || (data.professional_site_config as any)?.contact || null;
 
-          if (loadedContact) {
-            setGlobalLocation({
-              address: loadedContact.address || data.global_location || "",
-              mapUrl: loadedContact.mapUrl || "",
-              businessHours: loadedContact.businessHours || "",
-              showBusinessHoursSite: loadedContact.showBusinessHoursSite ?? loadedContact.showBusinessHours ?? false,
-              showBusinessHoursBooking: loadedContact.showBusinessHoursBooking ?? false
-            });
-          }
+          const nextGlobalLocation = {
+            address: loadedContact?.address || data.global_location || "",
+            mapUrl: loadedContact?.mapUrl || "",
+            businessHours: loadedContact?.businessHours || "",
+            showBusinessHoursSite:
+              loadedContact?.showBusinessHoursSite ?? loadedContact?.showBusinessHours ?? false,
+            showBusinessHoursBooking: loadedContact?.showBusinessHoursBooking ?? false,
+          };
 
-          if (data.theme_config) {
-            const tc = data.theme_config as any;
-            setTheme(prev => ({
-              ...prev,
-              id: tc.id || prev.id,
-              color: tc.color || data.theme_color_light || prev.color,
-              css: tc.css || prev.css,
-              fontFamily: normalizeFontFamily(tc.fontFamily || data.font_family || prev.fontFamily),
-              textColor: tc.textColor || prev.textColor,
-              buttonBg: tc.buttonBg || prev.buttonBg,
-              buttonText: tc.buttonText || prev.buttonText,
-              backgroundImage: tc.backgroundImage || prev.backgroundImage,
-              buttonStyle: tc.buttonStyle || prev.buttonStyle,
-              buttonRounding: tc.buttonRounding || prev.buttonRounding,
-              buttonShadow: tc.buttonShadow || prev.buttonShadow,
-              buttonShadowColor: tc.buttonShadowColor || prev.buttonShadowColor,
-              bgStyle: tc.bgStyle || prev.bgStyle,
-              bgGradientDirection: tc.bgGradientDirection || prev.bgGradientDirection,
-              bgGradientColor2: tc.bgGradientColor2 || data.theme_color_dark || prev.bgGradientColor2,
-              bgNoise: tc.bgNoise ?? prev.bgNoise,
-              bgBlur: tc.bgBlur || prev.bgBlur
-            }));
-          } else {
-            setTheme(prev => ({
-              ...prev,
-              color: data.theme_color_light || prev.color,
-              bgGradientColor2: data.theme_color_dark || prev.bgGradientColor2,
-              fontFamily: normalizeFontFamily(data.font_family || prev.fontFamily)
-            }));
-          }
+          const tc = (data.theme_config as any) || {};
+          const nextTheme = {
+            id: tc.id || "solid",
+            color: tc.color || data.theme_color_light || "#FAF9F6",
+            css: tc.css || "",
+            fontFamily: normalizeFontFamily(tc.fontFamily || data.font_family || DEFAULT_FONT_FAMILY),
+            textColor: tc.textColor || "#0f172a",
+            buttonBg: tc.buttonBg || "#ffffff",
+            buttonText: tc.buttonText || "#0f172a",
+            backgroundImage: tc.backgroundImage || "",
+            buttonStyle: tc.buttonStyle || "solid",
+            buttonRounding: tc.buttonRounding || "pill",
+            buttonShadow: tc.buttonShadow || "none",
+            buttonShadowColor: tc.buttonShadowColor || "#000000",
+            bgStyle: tc.bgStyle || "solid",
+            bgGradientDirection: tc.bgGradientDirection || "to-b",
+            bgGradientColor2: tc.bgGradientColor2 || data.theme_color_dark || "#000000",
+            bgNoise: tc.bgNoise ?? false,
+            bgBlur: tc.bgBlur || "none",
+          };
 
-          if (data.social_links) {
-            const sl = data.social_links as any;
-            const rawLinks = Array.isArray(sl.links) ? sl.links : [];
-            const normalizedLinks = rawLinks.map((l: any) => ({
-              ...l,
-              url:
-                l?.type === "system-site" || l?.type === "system-booking" || l?.id === "system-site" || l?.id === "system-booking"
-                  ? ""
-                  : stripHttpProtocol(String(l?.url || "")),
-            }));
+          const sl = (data.social_links as any) || {};
+          const rawLinks = Array.isArray(sl.links) ? sl.links : [];
+          const normalizedLinks = rawLinks.map((l: any) => ({
+            ...l,
+            url:
+              l?.type === "system-site" || l?.type === "system-booking" || l?.id === "system-site" || l?.id === "system-booking"
+                ? ""
+                : stripHttpProtocol(String(l?.url || "")),
+          }));
 
-            setSocials(prev => ({
-              ...prev,
-              activePlatforms: sl.activePlatforms || prev.activePlatforms,
-              values: {
-                ...(sl.values || prev.values),
-                website: stripHttpProtocol(String(sl.values?.website || "")),
-              },
-              visibility: sl.visibility || prev.visibility,
-              position: sl.position || prev.position,
-              style: sl.style || prev.style,
-              size: sl.size || prev.size
-            }));
+          const nextSocials = {
+            activePlatforms: sl.activePlatforms || ["whatsapp", "instagram"],
+            values: {
+              whatsapp: "",
+              instagram: "",
+              ...(sl.values || {}),
+              website: stripHttpProtocol(String(sl.values?.website || "")),
+            },
+            visibility: sl.visibility || {
+              whatsapp: { site: false, booking: false, bio: false },
+              instagram: { site: false, booking: false, bio: false },
+              facebook: { site: false, booking: false, bio: false },
+              youtube: { site: false, booking: false, bio: false },
+              website: { site: false, booking: false, bio: false },
+            },
+            position: sl.position || "top",
+            style: sl.style || "circle",
+            size: sl.size || "medium",
+          };
 
-            setLinks(normalizedLinks);
-            setSavedLinks(normalizedLinks);
-          }
+          setProfile(nextProfile);
+          setGlobalContact(nextGlobalContact);
+          setGlobalLocation(nextGlobalLocation);
+          setTheme(nextTheme);
+          setSocials(nextSocials);
+          setLinks(normalizedLinks);
+          setSavedLinks(normalizedLinks);
+          setSavedDraftSignature(
+            computePageDraftSignature(
+              nextProfile,
+              nextTheme,
+              nextSocials,
+              normalizedLinks,
+              nextGlobalContact,
+              nextGlobalLocation,
+            )
+          );
 
           if (data.professional_site_config) {
             setProSiteConfig(data.professional_site_config);
@@ -718,17 +737,30 @@ export function CustomPageClient() {
           ...l,
           url: l.url ? stripHttpProtocol(l.url) : "",
         }));
+        const finalProfile = response.slug
+          ? { ...nextProfile, slug: response.slug }
+          : nextProfile;
         if (response.slug) {
           setSavedSlug(response.slug);
-          setProfile((prev) => ({ ...prev, slug: response.slug || prev.slug }));
+          setProfile(finalProfile);
         }
-        setSavedBannerImage(nextProfile.bannerImage || "");
+        setSavedBannerImage(finalProfile.bannerImage || "");
         setSavedLinks(cleanedSavedLinks);
         setLinks(cleanedSavedLinks);
         setSavedGlobalValid(
           Boolean(
-            nextProfile.name?.trim().length >= 3 &&
-              (nextProfile.image?.trim() || nextProfile.logo?.trim())
+            finalProfile.name?.trim().length >= 3 &&
+              (finalProfile.image?.trim() || finalProfile.logo?.trim())
+          )
+        );
+        setSavedDraftSignature(
+          computePageDraftSignature(
+            finalProfile,
+            nextTheme,
+            socials,
+            cleanedSavedLinks,
+            globalContact,
+            globalLocation,
           )
         );
         toast.success(
@@ -776,12 +808,92 @@ export function CustomPageClient() {
   };
 
   const globalValid = isGlobalSettingsValid();
+  const hasUnsavedGlobalOrBio =
+    !isLoading &&
+    savedDraftSignature !== "" &&
+    computePageDraftSignature(
+      profile,
+      theme,
+      socials,
+      links,
+      globalContact,
+      globalLocation,
+    ) !== savedDraftSignature;
+
+  const isBookingMilestoneDone =
+    prerequisites.activeServicesCount > 0 &&
+    prerequisites.onlineServicesCount > 0 &&
+    !(prerequisites.bookingSettings.showPackages && prerequisites.onlinePackagesCount === 0) &&
+    prerequisites.activeProfessionalsCount > 0;
+  const isCatalogMilestoneDone =
+    prerequisites.onlineServicesCount > 0 && prerequisites.hasOpenSchedule;
+  const isPresenceMilestoneDone =
+    hasValidBioLinks(savedLinks) || hasValidProSite(savedProSiteConfig, savedBannerImage);
+
+  const guidedSteps = [
+    {
+      id: "brand",
+      step: 1,
+      title: "Identidade da marca",
+      done: savedGlobalValid,
+      detail: savedGlobalValid ? "Nome e foto salvos" : "Salve nome e foto na aba Global",
+      onClick: () => setActiveTab("global"),
+    },
+    {
+      id: "catalog",
+      step: 2,
+      title: "Serviços e horários",
+      done: isCatalogMilestoneDone,
+      detail: isCatalogMilestoneDone
+        ? "Serviços e agenda prontos"
+        : prerequisites.onlineServicesCount === 0
+          ? "Cadastre seu primeiro serviço"
+          : "Defina os horários de atendimento",
+      href:
+        prerequisites.onlineServicesCount === 0
+          ? "/admin/services/new"
+          : "/admin/self-service",
+    },
+    {
+      id: "booking",
+      step: 3,
+      title: "Página de agendamento",
+      done: isBookingMilestoneDone && savedGlobalValid,
+      detail: isBookingMilestoneDone ? "Pronta para receber reservas" : "Revise regras e sinal PIX",
+      onClick: () => {
+        if (!savedGlobalValid) {
+          toast.info("Salve primeiro as Configurações Globais (Passo 1).");
+          setActiveTab("global");
+          return;
+        }
+        setActiveTab("booking-site");
+      },
+    },
+    {
+      id: "presence",
+      step: 4,
+      title: "Link na Bio ou Site",
+      done: isPresenceMilestoneDone,
+      detail: isPresenceMilestoneDone ? "Página publicada" : "Adicione botões ou monte o site",
+      onClick: () => {
+        if (!savedGlobalValid) {
+          toast.info("Salve primeiro as Configurações Globais (Passo 1).");
+          setActiveTab("global");
+          return;
+        }
+        setActiveTab("link-bio");
+      },
+    },
+  ];
+  const completedTrailCount = guidedSteps.filter((s) => s.done).length;
+  const trailProgress = Math.round((completedTrailCount / guidedSteps.length) * 100);
+  const allTrailDone = completedTrailCount === guidedSteps.length;
 
   return (
     <>
       <AdminHeader title="Página Personalizada" />
 
-      <div className="flex flex-col gap-6 p-4 md:p-6 max-w-400 mx-auto w-full relative pb-24 md:pb-6 animate-in fade-in duration-500 min-h-[calc(100vh-100px)]">
+      <div className="flex flex-col gap-6 p-4 md:p-6 max-w-400 mx-auto w-full relative pb-28 md:pb-16 animate-in fade-in duration-500 min-h-[calc(100vh-100px)]">
         {isLoading ? (
           <div className="flex flex-col gap-6">
             <Skeleton className="h-11 w-full lg:w-[750px] rounded-2xl" />
@@ -789,7 +901,102 @@ export function CustomPageClient() {
             <Skeleton className="h-48 w-full rounded-2xl" />
           </div>
         ) : (
-          <Tabs value={activeTab} onValueChange={(val: any) => setActiveTab(val)} className="w-full">
+          <>
+            {/* Trilha Guiada de Progresso */}
+            {allTrailDone && !showCompletedTrail ? (
+              <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 px-4 py-3">
+                <div className="flex items-center gap-2.5">
+                  <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <span className="text-xs sm:text-sm font-medium text-foreground">
+                    Sua presença online está configurada (4/4 etapas concluídas)
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowCompletedTrail(true)}
+                  className="text-xs font-semibold text-primary hover:underline cursor-pointer"
+                >
+                  Ver resumo
+                </button>
+              </div>
+            ) : (
+              <div className="rounded-2xl border border-border/60 bg-card p-4 sm:p-5 shadow-xs space-y-3.5">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <h2 className="text-sm font-semibold text-foreground">
+                      Primeiros passos da sua página online
+                    </h2>
+                    <p className="text-xs text-muted-foreground">
+                      Siga a ordem abaixo para colocar seus links no ar sem complicação.
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2.5">
+                    <span className="text-xs font-semibold text-foreground">
+                      {completedTrailCount}/{guidedSteps.length} concluído
+                    </span>
+                    {allTrailDone && (
+                      <button
+                        type="button"
+                        onClick={() => setShowCompletedTrail(false)}
+                        className="text-xs font-semibold text-muted-foreground hover:text-foreground cursor-pointer"
+                      >
+                        Recolher
+                      </button>
+                    )}
+                  </div>
+                </div>
+                <Progress value={trailProgress} className="h-2" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                  {guidedSteps.map((item) => {
+                    const cardClass = cn(
+                      "flex items-start gap-2.5 rounded-xl border p-3 text-left transition-colors",
+                      item.done
+                        ? "border-emerald-500/30 bg-emerald-500/5"
+                        : "border-border/60 bg-muted/20 hover:bg-muted/40"
+                    );
+                    const inner = (
+                      <>
+                        {item.done ? (
+                          <CheckCircle2 className="h-4 w-4 text-emerald-500 shrink-0 mt-0.5" />
+                        ) : (
+                          <span className="h-4 w-4 rounded-full bg-primary/15 text-primary text-[10px] font-bold flex items-center justify-center shrink-0 mt-0.5">
+                            {item.step}
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          <p className="text-xs font-semibold text-foreground leading-snug">
+                            {item.title}
+                          </p>
+                          <p className="text-xs text-muted-foreground leading-snug mt-0.5">
+                            {item.detail}
+                          </p>
+                        </div>
+                      </>
+                    );
+
+                    if (item.href) {
+                      return (
+                        <NextLink key={item.id} href={item.href} className={cardClass}>
+                          {inner}
+                        </NextLink>
+                      );
+                    }
+                    return (
+                      <button
+                        key={item.id}
+                        type="button"
+                        onClick={item.onClick}
+                        className={cn(cardClass, "cursor-pointer")}
+                      >
+                        {inner}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            )}
+
+            <Tabs value={activeTab} onValueChange={(val: any) => setActiveTab(val)} className="w-full">
             <TabsList className="hidden md:grid w-full lg:w-[750px] grid-cols-4 h-auto gap-1 bg-muted p-1 rounded-2xl mb-4">
               <TabsTrigger
                 value="global"
@@ -973,6 +1180,14 @@ export function CustomPageClient() {
               />
             </TabsContent>
           </Tabs>
+
+          <StickySaveBar
+            visible={(activeTab === "global" || activeTab === "link-bio") && hasUnsavedGlobalOrBio}
+            saving={isSaving}
+            onSave={handleSave}
+            label={activeTab === "global" ? "Salvar Global" : "Salvar Link na Bio"}
+          />
+          </>
         )}
       </div>
 

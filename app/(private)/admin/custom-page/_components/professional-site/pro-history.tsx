@@ -12,6 +12,7 @@ import { toast } from "sonner";
 
 export function ProHistory({ data, onChange, profile }: { data: any, onChange: (data: any) => void, profile?: any }) {
   const [isUploading, setIsUploading] = useState(false);
+  const [showUrlField, setShowUrlField] = useState(false);
 
   const handleHistoryImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -42,7 +43,7 @@ export function ProHistory({ data, onChange, profile }: { data: any, onChange: (
         </p>
       </div>
 
-      <div className="flex items-center gap-3 bg-muted/20 p-4 rounded-full border border-border/50">
+      <div className="flex items-center gap-3 bg-muted/20 p-4 rounded-2xl border border-border/50">
         <Switch
           checked={data.showHistory !== false}
           onCheckedChange={(checked) => onChange({ ...data, showHistory: checked })}
@@ -140,13 +141,13 @@ export function ProHistory({ data, onChange, profile }: { data: any, onChange: (
             </div>
             <div className="flex flex-col gap-2 w-full max-w-sm">
               <div className="flex flex-col">
-                <p className="font-medium text-xs text-foreground">4. Imagem da História (Capa)</p>
-                <p className="text-[11px] text-muted-foreground">Ilustra a seção sobre você ou seu espaço.</p>
+                <p className="font-semibold text-xs text-foreground">4. Imagem da História (Capa)</p>
+                <p className="text-xs text-muted-foreground">Ilustra a seção sobre você ou seu espaço.</p>
               </div>
               <div className="flex flex-col gap-2">
-                <div className="flex gap-2 items-center">
-                  <label className="text-[11px] font-semibold text-primary hover:underline w-fit cursor-pointer">
-                    Fazer upload
+                <div className="flex flex-wrap gap-2 items-center">
+                  <label className="inline-flex items-center justify-center h-9 px-3 rounded-lg bg-primary/10 text-primary hover:bg-primary/15 text-xs font-semibold cursor-pointer transition-colors">
+                    {data?.historyImage ? "Trocar foto" : "Escolher foto"}
                     <input
                       type="file"
                       accept="image/png, image/jpeg"
@@ -155,28 +156,37 @@ export function ProHistory({ data, onChange, profile }: { data: any, onChange: (
                     />
                   </label>
                   {data?.historyImage && (
-                    <button type="button" onClick={() => onChange({ ...data, historyImage: "" })} className="text-[11px] font-semibold text-destructive hover:underline w-fit">
+                    <button type="button" onClick={() => onChange({ ...data, historyImage: "" })} className="h-9 px-2 text-xs font-semibold text-destructive hover:underline cursor-pointer">
                       Remover
                     </button>
                   )}
                   {isPendingDataUrl(data?.historyImage) && (
-                    <span className="text-[10px] font-semibold text-amber-600 dark:text-amber-400">
+                    <span className="text-xs font-semibold text-amber-600 dark:text-amber-400">
                       Será enviada ao salvar
                     </span>
                   )}
                 </div>
-                <Input
-                  value={isPendingDataUrl(data?.historyImage) ? "" : (data?.historyImage || "")}
-                  onChange={(e) => onChange({ ...data, historyImage: normalizeFullUrlInput(e.target.value) })}
-                  className="bg-background h-8 text-xs focus-visible:ring-1"
-                  placeholder={isPendingDataUrl(data?.historyImage) ? "Imagem selecionada (será enviada ao salvar)" : "Ou cole a URL da imagem aqui..."}
-                />
+                <button
+                  type="button"
+                  onClick={() => setShowUrlField((prev) => !prev)}
+                  className="text-xs text-muted-foreground hover:text-foreground hover:underline w-fit cursor-pointer"
+                >
+                  {showUrlField ? "Ocultar campo de link" : "Usar link da internet (avançado)"}
+                </button>
+                {showUrlField && (
+                  <Input
+                    value={isPendingDataUrl(data?.historyImage) ? "" : (data?.historyImage || "")}
+                    onChange={(e) => onChange({ ...data, historyImage: normalizeFullUrlInput(e.target.value) })}
+                    className="bg-background h-9 text-xs focus-visible:ring-1"
+                    placeholder={isPendingDataUrl(data?.historyImage) ? "Imagem selecionada (será enviada ao salvar)" : "Ou cole o link da imagem aqui..."}
+                  />
+                )}
               </div>
             </div>
           </div>
 
           {/* Métricas / Estatísticas */}
-          <div className="flex flex-col gap-4 p-4 border border-border/50 rounded-full bg-muted/10">
+          <div className="flex flex-col gap-4 p-4 border border-border/50 rounded-2xl bg-muted/10">
             <Label className="text-foreground font-medium">5. Métricas / Estatísticas (Opcional)</Label>
             <p className="text-xs text-muted-foreground -mt-2">Números que trazem autoridade para sua história.</p>
 
