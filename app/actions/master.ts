@@ -7,7 +7,11 @@ import { revalidatePath } from "next/cache";
 import { sendVerificationEmail } from "@/lib/email";
 import { randomBytes } from "crypto";
 import bcrypt from "bcryptjs";
-import { normalizePlan, type OfficialPlan } from "@/lib/plans";
+import {
+  computeDueStatus,
+  normalizePlan,
+  type OfficialPlan,
+} from "@/lib/plans";
 
 export interface MasterClinicItem {
   id: string;
@@ -16,6 +20,11 @@ export interface MasterClinicItem {
   plan: OfficialPlan;
   access_plan_override: OfficialPlan | null;
   subscription_status: string;
+  mp_subscription_id: string | null;
+  is_overdue: boolean;
+  is_expiring_soon: boolean;
+  overdue_days: number;
+  grace_days_left: number | null;
   trial_ends_at: string | null;
   trial_days_left: number | null;
   current_period_end: string | null;
@@ -52,6 +61,7 @@ export interface MasterPlatformSummary {
   pendingEmailsCount: number;
   trialCount: number;
   activeCount: number;
+  overdueCount: number;
   basicCount: number;
   mediumCount: number;
   advancedCount: number;
@@ -128,6 +138,12 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
     const respDisplay = settings?.responsible_display_name || owner?.display_name || "";
     const respFull = settings?.responsible_name || [respFirst, respLast].filter(Boolean).join(" ") || "Não informado";
 
+    const due = computeDueStatus(
+      org.current_period_end,
+      org.subscription_status || "TRIAL",
+      false,
+    );
+
     return {
       id: org.id,
       name: org.name,
@@ -137,6 +153,11 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
         ? normalizePlan(org.access_plan_override)
         : null,
       subscription_status: org.subscription_status || "TRIAL",
+      mp_subscription_id: org.mp_subscription_id || null,
+      is_overdue: due.isOverdue,
+      is_expiring_soon: due.isExpiringSoon,
+      overdue_days: due.overdueDays,
+      grace_days_left: due.graceDaysLeft,
       trial_ends_at: org.trial_ends_at ? org.trial_ends_at.toISOString() : null,
       trial_days_left: trialDaysLeft,
       current_period_end: currentPeriodEndStr,
@@ -178,6 +199,13 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
   const advancedCount = clinics.filter((c) => c.plan === "ADVANCED").length;
   const trialCount = clinics.filter((c) => c.subscription_status === "TRIAL").length;
   const activeCount = clinics.filter((c) => c.subscription_status === "ACTIVE").length;
+  const overdueCount = clinics.filter(
+    (c) =>
+      c.is_overdue ||
+      c.subscription_status === "PAST_DUE" ||
+      c.subscription_status === "SUSPENDED" ||
+      c.subscription_status === "CANCELLED",
+  ).length;
 
   return {
     summary: {
@@ -187,6 +215,7 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
       pendingEmailsCount,
       trialCount,
       activeCount,
+      overdueCount,
       basicCount,
       mediumCount,
       advancedCount,

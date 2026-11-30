@@ -202,6 +202,20 @@ function getPlanCtaMeta(
 
   if (isActive && card.officialId === planData.plan) {
     if (billingCycle === planData.billingCycle) {
+      if (planData.isOverdue) {
+        return {
+          label: "Regularizar plano",
+          isCurrent: false,
+          isPrimaryAction: true,
+        };
+      }
+      if (planData.isManagedManually && !planData.isMasterExempt) {
+        return {
+          label: "Assinar pelo Mercado Pago",
+          isCurrent: false,
+          isPrimaryAction: true,
+        };
+      }
       return { label: "Plano atual", isCurrent: true, isPrimaryAction: false };
     }
     return {
@@ -383,16 +397,19 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
       return;
     }
 
-    if (
+    const isAlreadyActiveMpSamePlan =
       isActive &&
+      Boolean(planData.mpSubscriptionId) &&
+      !planData.isOverdue &&
       plan.officialId === planData.plan &&
-      targetCycle === planData.billingCycle
-    ) {
+      targetCycle === planData.billingCycle;
+
+    if (isAlreadyActiveMpSamePlan) {
       toast.info("Este já é o seu plano e ciclo de cobrança atual.");
       return;
     }
 
-    if (isActive) {
+    if (isActive && Boolean(planData.mpSubscriptionId) && !planData.isOverdue) {
       setChangePlanTarget({
         planId: plan.id,
         officialId: plan.officialId,
@@ -452,6 +469,18 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
     if (planData.isMasterExempt) {
       return { dotClass: "bg-lime-500", label: "Acesso vitalício" };
     }
+    if (isActive && planData.isOverdue) {
+      return {
+        dotClass: "bg-orange-500",
+        label: `Vencida há ${planData.overdueDays} ${planData.overdueDays === 1 ? "dia" : "dias"}`,
+      };
+    }
+    if (isActive && planData.isExpiringSoon) {
+      return {
+        dotClass: "bg-amber-500",
+        label: "Vencimento próximo",
+      };
+    }
     if (isActive) {
       return { dotClass: "bg-lime-500", label: "Ativo" };
     }
@@ -493,6 +522,9 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
         return `${cycleText} · Sem vencimento definido`;
       }
       const dateStr = formatDatePtBr(planData.currentPeriodEnd);
+      if (planData.isOverdue) {
+        return `${cycleText} · Venceu em ${dateStr}`;
+      }
       if (planData.isManagedManually) {
         return `${cycleText} · Válido até ${dateStr}`;
       }
@@ -537,8 +569,60 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
   const activeMobilePlan =
     PLANS.find((p) => p.id === mobilePlanId) ?? PLANS[1];
 
+  const supportWhatsappUrl = `https://wa.me/5579998752198?text=${encodeURIComponent(
+    `Olá! Gostaria de regularizar o pagamento da assinatura da ${planData.organizationName} (${currentPlanMeta.name}).`
+  )}`;
+
   return (
     <div className="flex flex-col gap-8 w-full">
+      {isActive && planData.isOverdue && !planData.isMasterExempt && (
+        <div className="rounded-2xl border border-orange-500/35 bg-orange-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          <div className="flex items-start gap-3">
+            <AlertTriangle className="h-5 w-5 text-orange-600 dark:text-orange-400 shrink-0 mt-0.5" />
+            <div className="flex flex-col gap-1">
+              <p className="text-sm font-semibold text-orange-950 dark:text-orange-100">
+                Sua assinatura venceu em {formatDatePtBr(planData.currentPeriodEnd)}
+              </p>
+              <p className="text-xs text-orange-800 dark:text-orange-200/90">
+                {(planData.graceDaysLeft ?? 0) > 0
+                  ? `Você ainda tem ${planData.graceDaysLeft} ${planData.graceDaysLeft === 1 ? "dia" : "dias"} de tolerância antes da suspensão automática do acesso.`
+                  : "O prazo de tolerância está encerrando hoje. Regularize para evitar a suspensão do acesso."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <Button
+              type="button"
+              size="sm"
+              disabled={Boolean(loadingPlanId)}
+              onClick={() =>
+                handleSelectPlan(currentPlanOption, planData.billingCycle)
+              }
+              className="rounded-xl h-9 px-4 text-xs font-semibold bg-lime-300 text-zinc-950 hover:bg-lime-400 cursor-pointer gap-1.5"
+            >
+              {loadingPlanId === currentPlanOption.id && (
+                <Loader2 className="size-3.5 animate-spin" />
+              )}
+              Regularizar agora
+            </Button>
+            {planData.isManagedManually && (
+              <Button
+                asChild
+                type="button"
+                variant="outline"
+                size="sm"
+                className="rounded-xl h-9 px-3 text-xs border-orange-500/30 bg-white/80 dark:bg-background"
+              >
+                <a href={supportWhatsappUrl} target="_blank" rel="noopener noreferrer">
+                  Já paguei / WhatsApp
+                </a>
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
       {/* BLOCO 1: RESUMO MINIMALISTA DA ASSINATURA */}
       <section
         aria-label="Resumo da assinatura"

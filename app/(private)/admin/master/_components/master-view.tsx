@@ -38,7 +38,9 @@ import {
   BarChart3,
   Unlock,
   Loader2,
+  AlertTriangle,
 } from "lucide-react";
+import { Whatsapp } from "@boxicons/react";
 import { toast } from "sonner";
 import { formatPhone } from "@/lib/utils";
 import { OFFICIAL_PLANS, formatSubscriptionStatus } from "@/lib/plans";
@@ -53,10 +55,34 @@ export function MasterView({ initialData }: MasterViewProps) {
   const [data, setData] = useState<MasterPlatformData>(initialData);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "VERIFIED" | "PENDING">("ALL");
+  const [subscriptionFilter, setSubscriptionFilter] = useState<
+    "ALL" | "OVERDUE" | "EXPIRING" | "ACTIVE" | "TRIAL"
+  >("ALL");
   const [planFilter, setPlanFilter] = useState<string>("ALL");
   const [selectedClinic, setSelectedClinic] = useState<MasterClinicItem | null>(null);
 
   const [loadingActionId, setLoadingActionId] = useState<string | null>(null);
+
+  const overdueClinicsCount = useMemo(() => {
+    return data.clinics.filter(
+      (c) =>
+        c.is_overdue ||
+        c.subscription_status === "PAST_DUE" ||
+        c.subscription_status === "SUSPENDED" ||
+        c.subscription_status === "CANCELLED",
+    ).length;
+  }, [data.clinics]);
+
+  const buildBillingWhatsappUrl = (clinic: MasterClinicItem) => {
+    const clean = (clinic.phone_whatsapp || "").replace(/\D/g, "");
+    if (!clean) return null;
+    const phone = clean.startsWith("55") ? clean : `55${clean}`;
+    const planName = OFFICIAL_PLANS[clinic.plan]?.name || "Totten";
+    const text = encodeURIComponent(
+      `Olá ${clinic.responsible_display_name || clinic.responsible_name || ""}! Tudo bem? Passando para lembrar que a mensalidade de ${clinic.name} (${planName}) venceu e está aguardando pagamento para evitar a suspensão do acesso. Me avise por aqui ou regularize direto na aba Meu Plano.`,
+    );
+    return `https://wa.me/${phone}?text=${text}`;
+  };
 
   // Filtros em tempo real
   const filteredClinics = useMemo(() => {
@@ -80,12 +106,27 @@ export function MasterView({ initialData }: MasterViewProps) {
         (statusFilter === "VERIFIED" && isVerified) ||
         (statusFilter === "PENDING" && !isVerified);
 
-      // 3. Filtro de plano (Apenas Básico, Padrão ou Avançado)
+      // 3. Filtro de assinatura
+      const isOverdueOrBlocked =
+        clinic.is_overdue ||
+        clinic.subscription_status === "PAST_DUE" ||
+        clinic.subscription_status === "SUSPENDED" ||
+        clinic.subscription_status === "CANCELLED";
+      const matchSubscription =
+        subscriptionFilter === "ALL" ||
+        (subscriptionFilter === "OVERDUE" && isOverdueOrBlocked) ||
+        (subscriptionFilter === "EXPIRING" && clinic.is_expiring_soon) ||
+        (subscriptionFilter === "ACTIVE" &&
+          clinic.subscription_status === "ACTIVE" &&
+          !clinic.is_overdue) ||
+        (subscriptionFilter === "TRIAL" && clinic.subscription_status === "TRIAL");
+
+      // 4. Filtro de plano (Apenas Básico, Padrão ou Avançado)
       const matchPlan = planFilter === "ALL" || clinic.plan === planFilter;
 
-      return matchSearch && matchStatus && matchPlan;
+      return matchSearch && matchStatus && matchSubscription && matchPlan;
     });
-  }, [data.clinics, search, statusFilter, planFilter]);
+  }, [data.clinics, search, statusFilter, subscriptionFilter, planFilter]);
 
   // Ação: Ativar e-mail manualmente
   const handleVerifyEmail = async (adminId: string, clinicId: string) => {
@@ -201,6 +242,10 @@ export function MasterView({ initialData }: MasterViewProps) {
               return {
                 ...c,
                 subscription_status: "ACTIVE",
+                is_overdue: false,
+                is_expiring_soon: false,
+                overdue_days: 0,
+                grace_days_left: null,
                 current_period_end: res.current_period_end || c.current_period_end,
                 days_until_expiration: res.days_until_expiration ?? c.days_until_expiration,
                 owner: c.owner ? { ...c.owner, active: true } : c.owner,
@@ -215,6 +260,10 @@ export function MasterView({ initialData }: MasterViewProps) {
               ? {
                   ...prev,
                   subscription_status: "ACTIVE",
+                  is_overdue: false,
+                  is_expiring_soon: false,
+                  overdue_days: 0,
+                  grace_days_left: null,
                   current_period_end: res.current_period_end || prev.current_period_end,
                   days_until_expiration: res.days_until_expiration ?? prev.days_until_expiration,
                   owner: prev.owner ? { ...prev.owner, active: true } : prev.owner,
@@ -326,6 +375,36 @@ export function MasterView({ initialData }: MasterViewProps) {
           ) : (
             /* Vista 1: Tabela Simples de Texto e Filtros */
             <>
+              {overdueClinicsCount > 0 && (
+                <div className="rounded-2xl border border-orange-500/35 bg-orange-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 text-sm text-orange-950 dark:text-orange-100">
+                    <AlertTriangle className="h-4 w-4 text-orange-600 dark:text-orange-400 shrink-0" />
+                    <span>
+                      <strong>
+                        {overdueClinicsCount}{" "}
+                        {overdueClinicsCount === 1
+                          ? "empresa com assinatura vencida ou pendente"
+                          : "empresas com assinatura vencida ou pendente"}
+                      </strong>{" "}
+                      aguardando pagamento ou renovação.
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={subscriptionFilter === "OVERDUE" ? "default" : "outline"}
+                    onClick={() =>
+                      setSubscriptionFilter((prev) =>
+                        prev === "OVERDUE" ? "ALL" : "OVERDUE",
+                      )
+                    }
+                    className="rounded-xl text-xs h-8 shrink-0"
+                  >
+                    {subscriptionFilter === "OVERDUE" ? "Mostrar todas" : "Ver vencidas"}
+                  </Button>
+                </div>
+              )}
+
               {/* Filtros e Busca */}
               <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
                 <div className="relative flex-1">
@@ -339,6 +418,23 @@ export function MasterView({ initialData }: MasterViewProps) {
                 </div>
 
                 <div className="flex items-center gap-2 overflow-x-auto pb-1 sm:pb-0">
+                  {/* Filtro de Assinatura */}
+                  <Select
+                    value={subscriptionFilter}
+                    onValueChange={(val) => setSubscriptionFilter(val as any)}
+                  >
+                    <SelectTrigger className="h-11 min-w-[165px] rounded-2xl bg-muted/30 border-border/60 text-xs sm:text-sm">
+                      <SelectValue placeholder="Assinatura" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="ALL">Assinatura: Todas</SelectItem>
+                      <SelectItem value="OVERDUE">Vencidas / Inadimplentes</SelectItem>
+                      <SelectItem value="EXPIRING">Vencendo em breve</SelectItem>
+                      <SelectItem value="ACTIVE">Em dia (Ativas)</SelectItem>
+                      <SelectItem value="TRIAL">Em Teste (Trial)</SelectItem>
+                    </SelectContent>
+                  </Select>
+
                   {/* Filtro de E-mail */}
                   <Select
                     value={statusFilter}
@@ -469,42 +565,62 @@ export function MasterView({ initialData }: MasterViewProps) {
                               </span>
                             </TableCell>
 
-                            {/* Ação (Centralizada com Ativação Rápida em 1 Clique) */}
-                            <TableCell className="py-4 text-center">
-                              <div className="flex items-center justify-center gap-1.5">
-                                {clinic.subscription_status !== "ACTIVE" && (
+                              {/* Ação (Centralizada com Ativação Rápida / Cobrança) */}
+                              <TableCell className="py-4 text-center">
+                                <div className="flex items-center justify-center gap-1.5">
+                                  {(clinic.subscription_status !== "ACTIVE" || clinic.is_overdue) && (
+                                    <Button
+                                      size="sm"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        handleActivateClient(clinic.id, 30);
+                                      }}
+                                      disabled={loadingActionId === `activate-${clinic.id}`}
+                                      className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-xl transition-colors cursor-pointer gap-1"
+                                      title="Liberar / renovar acesso com 1 clique (+30 dias)"
+                                    >
+                                      {loadingActionId === `activate-${clinic.id}` ? (
+                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <Unlock className="h-3.5 w-3.5" />
+                                      )}
+                                      {clinic.is_overdue ? "Renovar" : "Ativar"}
+                                    </Button>
+                                  )}
+
+                                  {clinic.is_overdue && buildBillingWhatsappUrl(clinic) && (
+                                    <Button
+                                      asChild
+                                      variant="outline"
+                                      size="sm"
+                                      onClick={(e) => e.stopPropagation()}
+                                      className="h-8 px-2.5 text-xs border-orange-500/40 text-orange-700 dark:text-orange-300 hover:bg-orange-500/10 font-medium rounded-xl transition-colors gap-1"
+                                      title="Enviar lembrete de pagamento no WhatsApp"
+                                    >
+                                      <a
+                                        href={buildBillingWhatsappUrl(clinic)!}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                      >
+                                        <Whatsapp className="h-3.5 w-3.5" />
+                                        Cobrar
+                                      </a>
+                                    </Button>
+                                  )}
+
                                   <Button
+                                    variant="outline"
                                     size="sm"
                                     onClick={(e) => {
                                       e.stopPropagation();
-                                      handleActivateClient(clinic.id, 30);
+                                      setSelectedClinic(clinic);
                                     }}
-                                    disabled={loadingActionId === `activate-${clinic.id}`}
-                                    className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-xl transition-colors cursor-pointer gap-1"
-                                    title="Liberar acesso com 1 clique (+30 dias)"
+                                    className="h-8 px-3 text-xs text-foreground hover:text-primary hover:border-primary/50 font-medium rounded-xl transition-colors cursor-pointer"
                                   >
-                                    {loadingActionId === `activate-${clinic.id}` ? (
-                                      <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                    ) : (
-                                      <Unlock className="h-3.5 w-3.5" />
-                                    )}
-                                    Ativar
+                                    Gerenciar
                                   </Button>
-                                )}
-
-                                <Button
-                                  variant="outline"
-                                  size="sm"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setSelectedClinic(clinic);
-                                  }}
-                                  className="h-8 px-3 text-xs text-foreground hover:text-primary hover:border-primary/50 font-medium rounded-xl transition-colors cursor-pointer"
-                                >
-                                  Gerenciar
-                                </Button>
-                              </div>
-                            </TableCell>
+                                </div>
+                              </TableCell>
                           </TableRow>
                         );
                       })

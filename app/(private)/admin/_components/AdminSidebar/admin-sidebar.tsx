@@ -51,6 +51,11 @@ interface AdminSidebarProps {
   subscriptionStatus?: string;
   daysRemaining?: number;
   entitlements?: PlanEntitlements;
+  isOverdue?: boolean;
+  isExpiringSoon?: boolean;
+  overdueDays?: number;
+  graceDaysLeft?: number | null;
+  daysUntilDue?: number | null;
 }
 
 export function AdminSidebar({
@@ -59,6 +64,11 @@ export function AdminSidebar({
   subscriptionStatus,
   daysRemaining,
   entitlements,
+  isOverdue,
+  isExpiringSoon,
+  overdueDays,
+  graceDaysLeft,
+  daysUntilDue,
 }: AdminSidebarProps) {
   const pathname = usePathname();
   const { data: session } = useSession();
@@ -480,6 +490,11 @@ export function AdminSidebar({
           subscriptionPlan={subscriptionPlan}
           subscriptionStatus={subscriptionStatus}
           daysRemaining={daysRemaining}
+          isOverdue={isOverdue}
+          isExpiringSoon={isExpiringSoon}
+          overdueDays={overdueDays}
+          graceDaysLeft={graceDaysLeft}
+          daysUntilDue={daysUntilDue}
         />
       )}
 

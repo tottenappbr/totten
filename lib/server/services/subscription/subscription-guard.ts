@@ -1,5 +1,10 @@
 import { prisma } from "@/lib/prisma";
-import { resolvePlanEntitlements, type PlanEntitlements } from "@/lib/plans";
+import {
+  SUBSCRIPTION_GRACE_DAYS,
+  computeDueStatus,
+  resolvePlanEntitlements,
+  type PlanEntitlements,
+} from "@/lib/plans";
 
 export type SubscriptionAccess = {
   isBlocked: boolean;
@@ -9,6 +14,12 @@ export type SubscriptionAccess = {
   daysRemaining?: number;
   isMasterExempt?: boolean;
   entitlements?: PlanEntitlements;
+  currentPeriodEnd?: string | null;
+  isOverdue?: boolean;
+  isExpiringSoon?: boolean;
+  overdueDays?: number;
+  graceDaysLeft?: number | null;
+  daysUntilDue?: number | null;
 };
 
 export async function checkOrganizationSubscription(organizationId: string): Promise<SubscriptionAccess> {
@@ -68,11 +79,17 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
     accessPlanOverride: org.access_plan_override,
   });
 
-  // 1. Assinatura ativa com pagamento confirmado
+  // 1. Assinatura ativa com pagamento confirmado (ou dentro da carência de 3 dias)
   if (status === "ACTIVE") {
-    // Se tiver data de fim de período e já tiver passado de 3 dias de tolerância
+    const due = computeDueStatus(org.current_period_end, status, false);
+    const currentPeriodEndIso = org.current_period_end
+      ? org.current_period_end.toISOString()
+      : null;
+
     if (org.current_period_end) {
-      const gracePeriod = new Date(org.current_period_end.getTime() + 3 * 24 * 60 * 60 * 1000);
+      const gracePeriod = new Date(
+        org.current_period_end.getTime() + SUBSCRIPTION_GRACE_DAYS * 24 * 60 * 60 * 1000,
+      );
       if (now > gracePeriod) {
         return {
           isBlocked: true,
@@ -81,6 +98,12 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
           reason: "Renovação pendente de pagamento.",
           isMasterExempt: false,
           entitlements,
+          currentPeriodEnd: currentPeriodEndIso,
+          isOverdue: due.isOverdue,
+          isExpiringSoon: due.isExpiringSoon,
+          overdueDays: due.overdueDays,
+          graceDaysLeft: 0,
+          daysUntilDue: due.daysUntilDue,
         };
       }
     }
@@ -90,6 +113,12 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
       plan,
       isMasterExempt: false,
       entitlements,
+      currentPeriodEnd: currentPeriodEndIso,
+      isOverdue: due.isOverdue,
+      isExpiringSoon: due.isExpiringSoon,
+      overdueDays: due.overdueDays,
+      graceDaysLeft: due.graceDaysLeft,
+      daysUntilDue: due.daysUntilDue,
     };
   }
 

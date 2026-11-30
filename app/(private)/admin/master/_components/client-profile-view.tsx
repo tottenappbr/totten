@@ -7,7 +7,12 @@ import {
   updateClientPassword,
   updateClientDetails,
 } from "@/app/actions/master";
-import { OFFICIAL_PLANS, formatSubscriptionStatus, type OfficialPlan } from "@/lib/plans";
+import {
+  OFFICIAL_PLANS,
+  computeDueStatus,
+  formatSubscriptionStatus,
+  type OfficialPlan,
+} from "@/lib/plans";
 import { formatDocument, formatPhone } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -170,6 +175,14 @@ export function ClientProfileView({
 
       if (res.success) {
         toast.success(res.message);
+        const nextPeriodEndIso = formData.current_period_end
+          ? new Date(`${formData.current_period_end}T23:59:59.000Z`).toISOString()
+          : null;
+        const nextDue = computeDueStatus(
+          nextPeriodEndIso,
+          formData.subscription_status,
+          false,
+        );
         onUpdateClinic({
           ...clinic,
           name: formData.name.trim(),
@@ -184,9 +197,11 @@ export function ClientProfileView({
           plan: formData.plan,
           access_plan_override: resolvedOverride,
           subscription_status: formData.subscription_status,
-          current_period_end: formData.current_period_end
-            ? new Date(`${formData.current_period_end}T23:59:59.000Z`).toISOString()
-            : null,
+          is_overdue: nextDue.isOverdue,
+          is_expiring_soon: nextDue.isExpiringSoon,
+          overdue_days: nextDue.overdueDays,
+          grace_days_left: nextDue.graceDaysLeft,
+          current_period_end: nextPeriodEndIso,
         });
         setIsEditingDetails(false);
       } else {
@@ -437,7 +452,13 @@ export function ClientProfileView({
 
               <div className="p-3.5 rounded-xl border border-border/40 bg-muted/20 flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground">Vencimento / Renovação</span>
-                <span className="text-sm font-bold text-foreground">
+                <span
+                  className={`text-sm font-bold ${
+                    clinic.is_overdue
+                      ? "text-orange-600 dark:text-orange-400"
+                      : "text-foreground"
+                  }`}
+                >
                   {clinic.current_period_end
                     ? new Date(clinic.current_period_end).toLocaleDateString("pt-BR", {
                       day: "2-digit",
@@ -449,8 +470,20 @@ export function ClientProfileView({
                       ? new Date(clinic.trial_ends_at).toLocaleDateString("pt-BR")
                       : "Não definido"}
                 </span>
-                <span className="text-[11px] text-muted-foreground mt-0.5">
-                  {clinic.days_until_expiration !== null && clinic.days_until_expiration >= 0
+                <span
+                  className={`text-[11px] mt-0.5 ${
+                    clinic.is_overdue
+                      ? "text-orange-700 dark:text-orange-300 font-medium"
+                      : "text-muted-foreground"
+                  }`}
+                >
+                  {clinic.is_overdue
+                    ? `Vencida há ${clinic.overdue_days} ${clinic.overdue_days === 1 ? "dia" : "dias"}${
+                        (clinic.grace_days_left ?? 0) > 0
+                          ? ` (${clinic.grace_days_left}d de carência)`
+                          : " (carência encerrada)"
+                      }`
+                    : clinic.days_until_expiration !== null && clinic.days_until_expiration >= 0
                     ? `Expira em ${clinic.days_until_expiration} dias`
                     : clinic.trial_days_left !== null
                       ? `${clinic.trial_days_left} dias de teste`
@@ -461,7 +494,10 @@ export function ClientProfileView({
               <div className="p-3.5 rounded-xl border border-border/40 bg-muted/20 flex flex-col gap-1">
                 <span className="text-xs text-muted-foreground">Status da Conta</span>
                 <span
-                  className={`text-sm font-bold ${isSubscriptionActive
+                  className={`text-sm font-bold ${
+                    clinic.is_overdue
+                      ? "text-orange-600 dark:text-orange-400"
+                      : isSubscriptionActive
                       ? "text-emerald-600 dark:text-emerald-400"
                       : isBlockedOrInactive
                         ? "text-red-600 dark:text-red-400"
@@ -507,7 +543,13 @@ export function ClientProfileView({
                   </Badge>
                 </div>
                 <span className="text-xs text-muted-foreground">
-                  {isSubscriptionActive
+                  {clinic.is_overdue
+                    ? `Assinatura vencida há ${clinic.overdue_days} ${clinic.overdue_days === 1 ? "dia" : "dias"}. ${
+                        (clinic.grace_days_left ?? 0) > 0
+                          ? `Restam ${clinic.grace_days_left} dia(s) de tolerância antes do bloqueio automático.`
+                          : "Tolerância encerrada — cliente próximo do bloqueio automático."
+                      }`
+                    : isSubscriptionActive
                     ? clinic.days_until_expiration !== null && clinic.days_until_expiration >= 0
                       ? `Assinatura regular ativa, válida por mais ${clinic.days_until_expiration} dias.`
                       : "Assinatura ativa e acesso do cliente liberado."
@@ -516,6 +558,29 @@ export function ClientProfileView({
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
+                {clinic.is_overdue && formData.phone_whatsapp && (
+                  <Button
+                    asChild
+                    variant="outline"
+                    size="sm"
+                    className="rounded-xl text-xs h-8 border-orange-500/40 text-orange-700 dark:text-orange-300 hover:bg-orange-500/10 gap-1"
+                  >
+                    <a
+                      href={`https://wa.me/${(() => {
+                        const clean = formData.phone_whatsapp.replace(/\D/g, "");
+                        return clean.startsWith("55") ? clean : `55${clean}`;
+                      })()}?text=${encodeURIComponent(
+                        `Olá ${formData.responsible_display_name || formData.responsible_name || ""}! Tudo bem? Passando para lembrar que a mensalidade de ${formData.name} (${OFFICIAL_PLANS[formData.plan]?.name || "Totten"}) venceu e está aguardando pagamento. Me avise por aqui ou regularize direto na aba Meu Plano.`,
+                      )}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                    >
+                      <Whatsapp className="h-3.5 w-3.5" />
+                      Cobrar no WhatsApp
+                    </a>
+                  </Button>
+                )}
+
                 <Button
                   size="sm"
                   disabled={loadingActionId === `activate-${clinic.id}`}

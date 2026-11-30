@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { findPlanByPreapprovalId } from "@/lib/mercadopago/plans-config";
+import {
+  findPlanByPreapprovalId,
+  parseSubscriptionExternalReference,
+} from "@/lib/mercadopago/plans-config";
 
 export async function POST(request: NextRequest) {
   try {
@@ -49,7 +52,8 @@ export async function POST(request: NextRequest) {
         console.warn(`[WEBHOOK_SUBSCRIPTION] Não foi possível obter preapproval ${resourceId}`);
       } else {
         const subData = await res.json();
-        const organizationId = subData.external_reference;
+        const parsedRef = parseSubscriptionExternalReference(subData.external_reference);
+        const organizationId = parsedRef?.organizationId;
         const mpStatus = subData.status; // 'authorized', 'paused', 'cancelled', 'pending'
 
         if (organizationId) {
@@ -72,7 +76,14 @@ export async function POST(request: NextRequest) {
             select: { id: true, mp_subscription_id: true },
           });
 
-          const matchedPlan = findPlanByPreapprovalId(subData.preapproval_plan_id);
+          const matchedPlan =
+            findPlanByPreapprovalId(subData.preapproval_plan_id) ||
+            (parsedRef?.plan
+              ? {
+                  plan: parsedRef.plan,
+                  cycle: parsedRef.cycle || "monthly",
+                }
+              : null);
 
           // Ao autorizar uma nova assinatura, cancela a anterior no Mercado Pago para evitar cobrança duplicada
           if (

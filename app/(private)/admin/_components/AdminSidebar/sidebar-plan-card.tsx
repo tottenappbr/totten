@@ -14,6 +14,11 @@ interface SidebarPlanCardProps {
   subscriptionPlan?: string;
   subscriptionStatus?: string;
   daysRemaining?: number;
+  isOverdue?: boolean;
+  isExpiringSoon?: boolean;
+  overdueDays?: number;
+  graceDaysLeft?: number | null;
+  daysUntilDue?: number | null;
 }
 
 const animationProps: MotionProps = {
@@ -43,6 +48,11 @@ export function SidebarPlanCard({
   subscriptionPlan,
   subscriptionStatus,
   daysRemaining,
+  isOverdue = false,
+  isExpiringSoon = false,
+  overdueDays = 0,
+  graceDaysLeft,
+  daysUntilDue,
 }: SidebarPlanCardProps) {
   const pathname = usePathname();
   const { state, isMobile } = useSidebar();
@@ -63,18 +73,29 @@ export function SidebarPlanCard({
     normalizedStatus === "CANCELLED" ||
     normalizedStatus === "INACTIVE";
   const isActive = normalizedStatus === "ACTIVE";
+  const hasAttentionAlert = isBlockedStatus || isOverdue;
 
-  const badgeLabel = isActive
+  const badgeLabel = hasAttentionAlert
+    ? isOverdue
+      ? "Vencido"
+      : "Pendente"
+    : isActive
     ? formatPlanShortName(subscriptionPlan)
     : isTrial
     ? "Teste"
-    : isBlockedStatus
-    ? "Pendente"
     : subscriptionPlan
     ? formatPlanShortName(subscriptionPlan)
     : "Plano";
 
-  const subtitle = isActive
+  const subtitle = isOverdue
+    ? `Venceu há ${overdueDays}d · Regularize`
+    : isBlockedStatus
+    ? "Regularizar assinatura"
+    : isExpiringSoon && isActive
+    ? daysUntilDue === 0
+      ? "Vence hoje · Renove"
+      : `Vence em ${daysUntilDue}d`
+    : isActive
     ? "Plano ativo"
     : isTrial
     ? typeof daysRemaining === "number"
@@ -82,8 +103,6 @@ export function SidebarPlanCard({
         ? `${daysRemaining} dias de teste`
         : "Teste expirado"
       : "Período de teste"
-    : isBlockedStatus
-    ? "Regularizar assinatura"
     : "Gerenciar assinatura";
 
   return (
@@ -92,8 +111,10 @@ export function SidebarPlanCard({
         <motion.div
           className={cn(
             "group relative flex w-full items-center justify-between overflow-hidden rounded-xl p-2.5 backdrop-blur-xl transition-all duration-300 ease-in-out hover:shadow-xs",
-            isBlockedStatus
-              ? "bg-amber-500/10 hover:bg-amber-500/20 border border-amber-500/25"
+            hasAttentionAlert
+              ? "bg-orange-500/10 hover:bg-orange-500/20 border border-orange-500/30"
+              : isExpiringSoon && isActive
+              ? "bg-amber-500/10 hover:bg-amber-500/15 border border-amber-500/25"
               : "bg-muted/40 hover:bg-muted/70",
             "dark:bg-[radial-gradient(circle_at_50%_0%,var(--primary)/12%_0%,transparent_70%)]",
             isPlanPage && "bg-primary/10 shadow-xs",
@@ -111,6 +132,12 @@ export function SidebarPlanCard({
             }}
           >
             <div className="flex items-center gap-2.5 min-w-0">
+              {hasAttentionAlert && (
+                <span className="relative flex h-2.5 w-2.5 shrink-0">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-orange-500 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2.5 w-2.5 bg-orange-500" />
+                </span>
+              )}
               <div className="flex flex-col min-w-0 text-left">
                 <div className="flex items-center gap-1.5">
                   <span className="text-xs font-semibold text-foreground tracking-tight">
@@ -119,7 +146,9 @@ export function SidebarPlanCard({
                   <span
                     className={cn(
                       "rounded-full px-1.5 py-0.2 text-[9px] font-semibold",
-                      isBlockedStatus
+                      hasAttentionAlert
+                        ? "bg-orange-500/20 text-orange-700 dark:text-orange-300"
+                        : isExpiringSoon && isActive
                         ? "bg-amber-500/20 text-amber-700 dark:text-amber-300"
                         : isActive
                         ? "bg-lime-200 text-zinc-950 dark:bg-lime-300/20 dark:text-lime-300"

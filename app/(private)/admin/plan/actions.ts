@@ -6,11 +6,13 @@ import { prisma } from "@/lib/prisma";
 import {
   MP_SUBSCRIPTION_PLANS,
   findPlanByPreapprovalId,
+  parseSubscriptionExternalReference,
   type PlanType,
   type BillingCycle,
 } from "@/lib/mercadopago/plans-config";
 import {
   PLAN_PRICES,
+  computeDueStatus,
   normalizePlan,
   type OfficialPlan,
 } from "@/lib/plans";
@@ -45,6 +47,10 @@ export interface MyPlanData {
   trialDaysLeft: number | null;
   currentPeriodEnd: string | null;
   daysUntilExpiration: number | null;
+  isOverdue: boolean;
+  isExpiringSoon: boolean;
+  overdueDays: number;
+  graceDaysLeft: number | null;
   createdAt: string;
   activeCyclePrice: number;
   activeMonthlySpend: number;
@@ -172,6 +178,8 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
       : prices.monthly
     : 0;
 
+  const due = computeDueStatus(org.current_period_end, subscriptionStatus, isMasterExempt);
+
   const isManagedManually =
     subscriptionStatus === "ACTIVE" && !org.mp_subscription_id && !isMasterExempt;
 
@@ -195,6 +203,10 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
     trialDaysLeft,
     currentPeriodEnd,
     daysUntilExpiration,
+    isOverdue: due.isOverdue,
+    isExpiringSoon: due.isExpiringSoon,
+    overdueDays: due.overdueDays,
+    graceDaysLeft: due.graceDaysLeft,
     createdAt: org.created_at.toISOString(),
     activeCyclePrice,
     activeMonthlySpend,
@@ -228,6 +240,8 @@ export async function createSubscriptionCheckoutAction(
         plan: true,
         billing_cycle: true,
         subscription_status: true,
+        mp_subscription_id: true,
+        current_period_end: true,
       },
     });
 
@@ -238,9 +252,16 @@ export async function createSubscriptionCheckoutAction(
     const currentNormalizedPlan = normalizePlan(currentOrg.plan);
     const currentCycle: BillingCycle =
       currentOrg.billing_cycle === "yearly" ? "yearly" : "monthly";
+    const due = computeDueStatus(
+      currentOrg.current_period_end,
+      currentOrg.subscription_status,
+      false,
+    );
 
     if (
       currentOrg.subscription_status === "ACTIVE" &&
+      Boolean(currentOrg.mp_subscription_id) &&
+      !due.isOverdue &&
       currentNormalizedPlan === planId.toUpperCase() &&
       currentCycle === cycle
     ) {
@@ -258,14 +279,20 @@ export async function createSubscriptionCheckoutAction(
       };
     }
 
-    const appUrl =
+    const rawAppUrl =
       process.env.NEXTAUTH_URL ||
       process.env.NEXT_PUBLIC_APP_URL ||
-      "https://totten.com.br";
+      "https://www.totten.com.br";
+    const safeBaseUrl =
+      rawAppUrl.startsWith("https://") &&
+      !rawAppUrl.includes("localhost") &&
+      !rawAppUrl.includes("127.0.0.1")
+        ? rawAppUrl.replace(/\/$/, "")
+        : "https://www.totten.com.br";
 
-    const backUrl = `${appUrl.replace(/\/$/, "")}/admin/plan?status=success`;
+    const backUrl = `${safeBaseUrl}/admin/plan?status=success`;
 
-    // Chamada oficial à API do Mercado Pago para gerar a assinatura amarrada à organização
+    // Modelo oficial com assinatura pendente e auto_recurring: retorna init_point sem exigir card_token_id
     const response = await fetch("https://api.mercadopago.com/preapproval", {
       method: "POST",
       headers: {
@@ -273,10 +300,15 @@ export async function createSubscriptionCheckoutAction(
         "Content-Type": "application/json",
       },
       body: JSON.stringify({
-        preapproval_plan_id: planConfig.preapprovalPlanId,
         reason: `${planConfig.name} - Totten`,
-        external_reference: admin.organizationId,
+        external_reference: `${admin.organizationId}|${planId.toUpperCase()}|${cycle}`,
         payer_email: admin.email || undefined,
+        auto_recurring: {
+          frequency: cycle === "yearly" ? 12 : 1,
+          frequency_type: "months",
+          transaction_amount: planConfig.price,
+          currency_id: "BRL",
+        },
         back_url: backUrl,
         status: "pending",
       }),
@@ -365,8 +397,10 @@ export async function syncMySubscriptionAction(preapprovalId?: string) {
       if (mpRes.ok) {
         const subData = await mpRes.json();
 
+        const parsedRef = parseSubscriptionExternalReference(subData.external_reference);
+
         // Garante isolamento multi-tenant verificando external_reference
-        if (subData.external_reference === admin.organizationId) {
+        if (parsedRef?.organizationId === admin.organizationId) {
           const mpStatus = subData.status;
           let systemStatus = org.subscription_status;
 
@@ -378,7 +412,14 @@ export async function syncMySubscriptionAction(preapprovalId?: string) {
             systemStatus = "CANCELLED";
           }
 
-          const matchedPlan = findPlanByPreapprovalId(subData.preapproval_plan_id);
+          const matchedPlan =
+            findPlanByPreapprovalId(subData.preapproval_plan_id) ||
+            (parsedRef.plan
+              ? {
+                  plan: parsedRef.plan,
+                  cycle: parsedRef.cycle || "monthly",
+                }
+              : null);
           const nextPaymentDate = subData.next_payment_date
             ? new Date(subData.next_payment_date)
             : null;

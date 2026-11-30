@@ -79,3 +79,30 @@ export function findPlanByPreapprovalId(preapprovalPlanId?: string | null): {
   return null;
 }
 
+/**
+ * Interpreta o external_reference enviado no checkout do Mercado Pago.
+ * Suporta tanto o formato composto "orgId|PLAN|cycle" quanto o formato legado "orgId".
+ */
+export function parseSubscriptionExternalReference(ref?: string | null): {
+  organizationId: string;
+  plan?: "BASIC" | "MEDIUM" | "ADVANCED";
+  cycle?: BillingCycle;
+} | null {
+  if (!ref || typeof ref !== "string") return null;
+  const parts = ref.trim().split("|");
+  const organizationId = parts[0]?.trim();
+  if (!organizationId) return null;
+
+  const rawPlan = parts[1]?.trim().toUpperCase();
+  const plan =
+    rawPlan === "BASIC" || rawPlan === "MEDIUM" || rawPlan === "ADVANCED"
+      ? rawPlan
+      : undefined;
+
+  const rawCycle = parts[2]?.trim().toLowerCase();
+  const cycle: BillingCycle | undefined =
+    rawCycle === "yearly" ? "yearly" : rawCycle === "monthly" ? "monthly" : undefined;
+
+  return { organizationId, plan, cycle };
+}
+

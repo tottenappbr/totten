@@ -230,6 +230,68 @@ export function formatPlanShortName(plan?: string | null): string {
   return OFFICIAL_PLANS[norm].shortName;
 }
 
+export const SUBSCRIPTION_GRACE_DAYS = 3;
+
+export interface DueStatus {
+  isOverdue: boolean;
+  isExpiringSoon: boolean;
+  overdueDays: number;
+  daysUntilDue: number | null;
+  graceDaysLeft: number | null;
+}
+
+/**
+ * Calcula se uma assinatura ACTIVE já passou da data de vencimento (`currentPeriodEnd`),
+ * quantos dias está em atraso e quantos dias restam dentro da carência de 3 dias.
+ */
+export function computeDueStatus(
+  currentPeriodEnd?: Date | string | null,
+  status?: string | null,
+  isMasterExempt?: boolean,
+): DueStatus {
+  const empty: DueStatus = {
+    isOverdue: false,
+    isExpiringSoon: false,
+    overdueDays: 0,
+    daysUntilDue: null,
+    graceDaysLeft: null,
+  };
+
+  if (isMasterExempt || !currentPeriodEnd) return empty;
+  if ((status || "").toUpperCase().trim() !== "ACTIVE") return empty;
+
+  const endDate =
+    currentPeriodEnd instanceof Date ? currentPeriodEnd : new Date(currentPeriodEnd);
+  if (Number.isNaN(endDate.getTime())) return empty;
+
+  const nowMs = Date.now();
+  const dayMs = 24 * 60 * 60 * 1000;
+  const diffMs = endDate.getTime() - nowMs;
+
+  if (diffMs < 0) {
+    const overdueDays = Math.max(1, Math.ceil(Math.abs(diffMs) / dayMs));
+    const graceEndMs = endDate.getTime() + SUBSCRIPTION_GRACE_DAYS * dayMs;
+    const graceDaysLeft = Math.max(0, Math.ceil((graceEndMs - nowMs) / dayMs));
+
+    return {
+      isOverdue: true,
+      isExpiringSoon: false,
+      overdueDays,
+      daysUntilDue: -overdueDays,
+      graceDaysLeft,
+    };
+  }
+
+  const daysUntilDue = Math.floor(diffMs / dayMs);
+  return {
+    isOverdue: false,
+    isExpiringSoon: daysUntilDue <= 3,
+    overdueDays: 0,
+    daysUntilDue,
+    graceDaysLeft: null,
+  };
+}
+
 /**
  * Retorna o status de assinatura formatado em português.
  */
@@ -240,6 +302,30 @@ export function formatSubscriptionStatus(
 ) {
   const s = (status || "TRIAL").toUpperCase().trim();
   if (s === "ACTIVE") {
+    const due = computeDueStatus(currentPeriodEnd, s, false);
+    if (due.isOverdue) {
+      if (due.graceDaysLeft === 0) {
+        return {
+          label: `Inadimplente (${due.overdueDays}d)`,
+          isTrial: false,
+          badgeClass: "border-red-500/30 text-red-700 dark:text-red-300 bg-red-500/10",
+        };
+      }
+      return {
+        label: `Vencida há ${due.overdueDays} ${due.overdueDays === 1 ? "dia" : "dias"}`,
+        isTrial: false,
+        badgeClass: "border-orange-500/40 text-orange-700 dark:text-orange-300 bg-orange-500/15",
+      };
+    }
+
+    if (due.isExpiringSoon && due.daysUntilDue !== null) {
+      return {
+        label: due.daysUntilDue === 0 ? "Vence hoje" : `Vence em ${due.daysUntilDue}d`,
+        isTrial: false,
+        badgeClass: "border-amber-500/30 text-amber-700 dark:text-amber-300 bg-amber-500/10",
+      };
+    }
+
     let label = "Assinatura Ativa";
     if (currentPeriodEnd) {
       const d = new Date(currentPeriodEnd);
