@@ -192,7 +192,12 @@ function getPlanCtaMeta(
   card: PlanOption,
   billingCycle: "monthly" | "yearly",
   planData: MyPlanData
-): { label: string; isCurrent: boolean; isPrimaryAction: boolean } {
+): {
+  label: string;
+  isCurrent: boolean;
+  isPrimaryAction: boolean;
+  isIncludedByCourtesy?: boolean;
+} {
   const isActive =
     planData.subscriptionStatus === "ACTIVE" || planData.isMasterExempt;
   const isBlockedStatus =
@@ -200,6 +205,15 @@ function getPlanCtaMeta(
     planData.subscriptionStatus === "SUSPENDED" ||
     planData.subscriptionStatus === "CANCELLED" ||
     planData.subscriptionStatus === "INACTIVE";
+  const hasCourtesyUpgrade = Boolean(
+    planData.accessPlanOverride &&
+      PLAN_RANK[planData.accessPlanOverride] > PLAN_RANK[planData.plan],
+  );
+  const isCoveredByCourtesy =
+    isActive &&
+    hasCourtesyUpgrade &&
+    card.officialId !== planData.plan &&
+    PLAN_RANK[card.officialId] <= PLAN_RANK[planData.effectivePlan];
 
   if (isActive && card.officialId === planData.plan) {
     if (billingCycle === planData.billingCycle) {
@@ -223,6 +237,15 @@ function getPlanCtaMeta(
       label: billingCycle === "yearly" ? "Mudar para anual" : "Mudar para mensal",
       isCurrent: false,
       isPrimaryAction: true,
+    };
+  }
+
+  if (isCoveredByCourtesy) {
+    return {
+      label: "Incluso por cortesia",
+      isCurrent: false,
+      isPrimaryAction: false,
+      isIncludedByCourtesy: true,
     };
   }
 
@@ -310,6 +333,14 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
   const hasAccessOverride = Boolean(
     planData.accessPlanOverride && planData.accessPlanOverride !== planData.plan,
   );
+  const hasCourtesyUpgrade = Boolean(
+    planData.accessPlanOverride &&
+      PLAN_RANK[planData.accessPlanOverride] > PLAN_RANK[planData.plan],
+  );
+  const courtesyPlanMeta =
+    hasCourtesyUpgrade && planData.accessPlanOverride
+      ? OFFICIAL_PLANS[planData.accessPlanOverride]
+      : null;
   const currentPlanOption =
     PLANS.find((p) => p.officialId === planData.plan) ?? PLANS[0];
 
@@ -407,6 +438,18 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
 
     if (isAlreadyActiveMpSamePlan) {
       toast.info("Este já é o seu plano e ciclo de cobrança atual.");
+      return;
+    }
+
+    if (
+      isActive &&
+      hasCourtesyUpgrade &&
+      plan.officialId !== planData.plan &&
+      PLAN_RANK[plan.officialId] <= PLAN_RANK[planData.effectivePlan]
+    ) {
+      toast.info(
+        `Os recursos do ${plan.name} já estão liberados na sua conta por cortesia.`
+      );
       return;
     }
 
@@ -588,6 +631,11 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                 {(planData.graceDaysLeft ?? 0) > 0
                   ? `Você ainda tem ${planData.graceDaysLeft} ${planData.graceDaysLeft === 1 ? "dia" : "dias"} de tolerância antes da suspensão automática do acesso.`
                   : "O prazo de tolerância está encerrando hoje. Regularize para evitar a suspensão do acesso."}
+                {hasCourtesyUpgrade && courtesyPlanMeta && (
+                  <>
+                    {" "}Ao regularizar o {currentPlanMeta.name}, sua cortesia no {courtesyPlanMeta.name} continua mantida.
+                  </>
+                )}
               </p>
             </div>
           </div>
@@ -650,10 +698,29 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
             <p className="text-sm text-zinc-500 dark:text-muted-foreground">
               {summarySubtitle}
             </p>
-            {hasAccessOverride && planData.accessPlanOverride && (
-              <p className="text-xs font-medium text-lime-700 dark:text-lime-400">
-                Benefício ativo: recursos do {OFFICIAL_PLANS[planData.accessPlanOverride].name} liberados nesta conta.
+            {hasCourtesyUpgrade && courtesyPlanMeta ? (
+              <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
+                Condição especial: você paga o valor do{" "}
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                  {currentPlanMeta.name}
+                </span>{" "}
+                e tem acesso aos recursos do{" "}
+                <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                  {courtesyPlanMeta.name}
+                </span>{" "}
+                por cortesia.
               </p>
+            ) : (
+              hasAccessOverride &&
+              planData.accessPlanOverride && (
+                <p className="text-xs text-zinc-600 dark:text-zinc-400 mt-0.5">
+                  Benefício ativo: recursos do{" "}
+                  <span className="font-medium text-zinc-800 dark:text-zinc-200">
+                    {OFFICIAL_PLANS[planData.accessPlanOverride].name}
+                  </span>{" "}
+                  liberados nesta conta.
+                </p>
+              )
             )}
           </div>
 
@@ -994,11 +1061,15 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                             <span className="text-sm font-semibold text-zinc-950 dark:text-foreground">
                               {plan.name}
                             </span>
-                            {isCurrentColumn && (
+                            {isCurrentColumn ? (
                               <span className="rounded-full bg-lime-200 px-2 py-0.5 text-[10px] font-semibold text-zinc-950">
                                 Atual
                               </span>
-                            )}
+                            ) : cta.isIncludedByCourtesy ? (
+                              <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                                Cortesia
+                              </span>
+                            ) : null}
                           </div>
 
                           <div className="flex items-baseline gap-1">
@@ -1010,9 +1081,16 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                             </span>
                           </div>
 
-                          <p className="text-xs text-zinc-500 dark:text-muted-foreground">
-                            {plan.capacityLabel}
-                          </p>
+                          <div className="flex flex-col gap-0.5">
+                            <p className="text-xs text-zinc-500 dark:text-muted-foreground">
+                              {plan.capacityLabel}
+                            </p>
+                            {isCurrentColumn && hasCourtesyUpgrade && courtesyPlanMeta && (
+                              <p className="text-[11px] text-zinc-500 dark:text-muted-foreground">
+                                Sua cobrança · acesso ao {courtesyPlanMeta.shortName} mantido
+                              </p>
+                            )}
+                          </div>
 
                           {cta.isCurrent ? (
                             <Button
@@ -1024,6 +1102,17 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                             >
                               <Check className="size-3.5" strokeWidth={2.5} />
                               Plano atual
+                            </Button>
+                          ) : cta.isIncludedByCourtesy ? (
+                            <Button
+                              type="button"
+                              disabled
+                              size="sm"
+                              variant="outline"
+                              className="w-full rounded-xl h-9 border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-border dark:bg-muted/40 dark:text-muted-foreground text-xs font-medium gap-1.5"
+                            >
+                              <Check className="size-3.5" strokeWidth={2.5} />
+                              Incluso por cortesia
                             </Button>
                           ) : (
                             <InteractiveHoverButton
@@ -1114,6 +1203,16 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                           >
                             Plano atual
                           </Button>
+                        ) : cta.isIncludedByCourtesy ? (
+                          <Button
+                            type="button"
+                            disabled
+                            variant="outline"
+                            size="sm"
+                            className="w-full rounded-xl h-8 border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-border dark:bg-muted/40 dark:text-muted-foreground text-xs font-medium"
+                          >
+                            Incluso por cortesia
+                          </Button>
                         ) : (
                           <InteractiveHoverButton
                             type="button"
@@ -1196,15 +1295,24 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                       <h3 className="text-base font-semibold text-zinc-950 dark:text-foreground">
                         {activeMobilePlan.name}
                       </h3>
-                      {isCurrentColumn && (
+                      {isCurrentColumn ? (
                         <span className="rounded-full bg-lime-200 px-2 py-0.5 text-[10px] font-semibold text-zinc-950">
                           Atual
                         </span>
-                      )}
+                      ) : cta.isIncludedByCourtesy ? (
+                        <span className="rounded-full bg-zinc-100 px-2 py-0.5 text-[10px] font-medium text-zinc-600 dark:bg-zinc-800 dark:text-zinc-300">
+                          Cortesia
+                        </span>
+                      ) : null}
                     </div>
                     <p className="mt-0.5 text-xs text-zinc-500 dark:text-muted-foreground">
                       {activeMobilePlan.capacityLabel}
                     </p>
+                    {isCurrentColumn && hasCourtesyUpgrade && courtesyPlanMeta && (
+                      <p className="mt-0.5 text-[11px] text-zinc-500 dark:text-muted-foreground">
+                        Sua cobrança · acesso ao {courtesyPlanMeta.shortName} mantido
+                      </p>
+                    )}
                   </div>
 
                   <div className="text-right">
@@ -1265,6 +1373,16 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                   >
                     <Check className="size-4" strokeWidth={2.5} />
                     Plano atual
+                  </Button>
+                ) : cta.isIncludedByCourtesy ? (
+                  <Button
+                    type="button"
+                    disabled
+                    variant="outline"
+                    className="w-full rounded-xl h-11 border-zinc-200 bg-zinc-50 text-zinc-600 dark:border-border dark:bg-muted/40 dark:text-muted-foreground text-sm font-medium gap-1.5"
+                  >
+                    <Check className="size-4" strokeWidth={2.5} />
+                    Incluso por cortesia
                   </Button>
                 ) : (
                   <InteractiveHoverButton
