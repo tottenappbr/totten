@@ -115,19 +115,38 @@ export function SidebarUserFooter({
   const visibleActions = actions.filter((a) => a.show);
 
   const avatar = (
-    <span className="relative flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-full bg-muted ring-2 ring-primary/20">
-      {userImage ? (
-        // eslint-disable-next-line @next/next/no-img-element
-        <img
-          src={userImage}
-          alt={userName || "Usuário"}
-          className="h-full w-full object-cover"
-        />
-      ) : (
-        <span className="flex h-full w-full items-center justify-center bg-primary text-sm font-bold text-primary-foreground">
-          {userName ? userName.charAt(0).toUpperCase() : "U"}
+    <span
+      className="relative flex size-10 shrink-0 items-center justify-center rounded-full p-[2.5px]"
+      style={{
+        background:
+          "conic-gradient(from 210deg, #60a5fa, #a78bfa, #f472b6, #fb923c, #38bdf8, #60a5fa)",
+      }}
+    >
+      {/* Brilho especular de vidro (estilo iOS, sem neon nem sombra) */}
+      <span
+        aria-hidden
+        className="pointer-events-none absolute inset-0 rounded-full ring-1 ring-inset ring-white/55 dark:ring-white/25"
+        style={{
+          background:
+            "linear-gradient(135deg, rgba(255,255,255,0.68) 0%, rgba(255,255,255,0.16) 40%, rgba(255,255,255,0.04) 65%, rgba(255,255,255,0.42) 100%)",
+        }}
+      />
+      <span className="relative flex h-full w-full items-center justify-center rounded-full bg-sidebar p-[1.5px]">
+        <span className="relative flex h-full w-full items-center justify-center overflow-hidden rounded-full bg-muted">
+          {userImage ? (
+            // eslint-disable-next-line @next/next/no-img-element
+            <img
+              src={userImage}
+              alt={userName || "Usuário"}
+              className="h-full w-full object-cover"
+            />
+          ) : (
+            <span className="flex h-full w-full items-center justify-center bg-primary text-sm font-bold text-primary-foreground">
+              {userName ? userName.charAt(0).toUpperCase() : "U"}
+            </span>
+          )}
         </span>
-      )}
+      </span>
     </span>
   );
 
