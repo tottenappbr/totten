@@ -411,7 +411,7 @@ export default function RegisterPage() {
 
   if (state?.success || isRedirecting) {
     return (
-      <div className="relative flex min-h-svh flex-col items-center justify-center bg-background px-4 py-12 sm:px-6">
+      <div className="relative flex min-h-svh flex-col items-center justify-center bg-background text-foreground px-4 py-12 sm:px-6">
         <div className="w-full max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-lg space-y-5">
           <div className="mx-auto flex h-16 w-16 items-center justify-center rounded-full bg-green-500/10">
             <CheckCircle className="h-8 w-8 text-green-500" />
@@ -448,7 +448,7 @@ export default function RegisterPage() {
   }
 
   return (
-    <div className="relative flex min-h-svh flex-col items-center justify-center bg-background px-4 py-12 sm:px-6">
+    <div className="relative flex min-h-svh flex-col items-center justify-center bg-background text-foreground px-4 py-12 sm:px-6">
       <style
         dangerouslySetInnerHTML={{
           __html: `
@@ -494,7 +494,7 @@ export default function RegisterPage() {
                   placeholder="Ex: Totten Tecnologia"
                   required
                   maxLength={80}
-                  className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                  className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
                 />
               </div>
 
@@ -530,7 +530,7 @@ export default function RegisterPage() {
                     placeholder={
                       docType === "CNPJ" ? "00.000.000/0001-00" : "000.000.000-00"
                     }
-                    className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm pr-10"
+                    className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm pr-10"
                   />
                   {docType === "CNPJ" && (
                     <button
@@ -567,7 +567,7 @@ export default function RegisterPage() {
                   onChange={handleWhatsappChange}
                   required
                   placeholder="(00) 00000-0000"
-                  className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                  className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
                 />
               </div>
 
@@ -584,7 +584,7 @@ export default function RegisterPage() {
                   value={contactPhone}
                   onChange={handleContactPhoneChange}
                   placeholder="(00) 0000-0000"
-                  className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                  className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
                 />
               </div>
             </div>
@@ -674,7 +674,7 @@ export default function RegisterPage() {
                   placeholder="Ex: João"
                   required
                   maxLength={30}
-                  className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                  className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
                 />
                 <span className="text-[11px] text-muted-foreground">
                   Apenas o primeiro nome (sem sobrenome ou números).
@@ -694,7 +694,7 @@ export default function RegisterPage() {
                   placeholder="Ex: Silva Ramos"
                   required
                   maxLength={80}
-                  className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                  className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
                 />
                 <span className="text-[11px] text-muted-foreground">
                   Seus sobrenomes (sem números).
@@ -718,7 +718,7 @@ export default function RegisterPage() {
                 placeholder="Ex: João, Dra. Carol, Will"
                 required
                 maxLength={40}
-                className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
               />
               <span className="text-xs text-muted-foreground">
                 Exibido na agenda de atendimentos, nas saudações e nas notificações do sistema.
@@ -749,7 +749,7 @@ export default function RegisterPage() {
                   placeholder="admin@empresa.com"
                   required
                   maxLength={100}
-                  className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                  className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
                 />
               </div>
 
@@ -772,7 +772,7 @@ export default function RegisterPage() {
                   placeholder="admin@empresa.com"
                   required
                   maxLength={100}
-                  className={`h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm ${confirmEmail && email !== confirmEmail
+                  className={`h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm ${confirmEmail && email !== confirmEmail
                     ? "border-destructive focus-visible:border-destructive bg-destructive/5"
                     : ""
                     }`}
@@ -812,7 +812,7 @@ export default function RegisterPage() {
                   required
                   minLength={6}
                   maxLength={64}
-                  className="h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
+                  className="h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm"
                 />
                 {password && (
                   <div className="space-y-1.5 mt-1">
@@ -854,7 +854,7 @@ export default function RegisterPage() {
                   required
                   minLength={6}
                   maxLength={64}
-                  className={`h-12 sm:h-11 bg-muted/50 border-transparent hover:border-border focus-visible:bg-transparent text-base sm:text-sm ${confirmPassword && password !== confirmPassword
+                  className={`h-12 sm:h-11 bg-muted/50 text-foreground border-border/60 hover:border-border focus-visible:bg-transparent text-base sm:text-sm ${confirmPassword && password !== confirmPassword
                     ? "border-destructive focus-visible:border-destructive bg-destructive/5"
                     : ""
                     }`}

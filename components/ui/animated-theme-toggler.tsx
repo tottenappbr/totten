@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { Moon, Sun } from "lucide-react"
 import { flushSync } from "react-dom"
+import { useTheme } from "next-themes"
 
 import { cn } from "@/lib/utils"
 
@@ -15,6 +16,7 @@ export const AnimatedThemeToggler = ({
   duration = 400,
   ...props
 }: AnimatedThemeTogglerProps) => {
+  const { setTheme } = useTheme()
   const [isDark, setIsDark] = useState(false)
   const buttonRef = useRef<HTMLButtonElement>(null)
 
@@ -51,7 +53,8 @@ export const AnimatedThemeToggler = ({
     const applyTheme = () => {
       const newTheme = !isDark
       setIsDark(newTheme)
-      document.documentElement.classList.toggle("dark")
+      setTheme(newTheme ? "dark" : "light")
+      document.documentElement.classList.toggle("dark", newTheme)
       localStorage.setItem("theme", newTheme ? "dark" : "light")
     }
 
@@ -82,7 +85,7 @@ export const AnimatedThemeToggler = ({
         )
       })
     }
-  }, [isDark, duration])
+  }, [isDark, duration, setTheme])
 
   return (
     <button
