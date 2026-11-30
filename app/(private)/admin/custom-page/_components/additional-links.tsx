@@ -51,7 +51,7 @@ export function AdditionalLinks({ data, onChange }: any) {
 
       <div className="flex flex-col gap-4">
         {data.length === 0 ? (
-          <div className="text-center py-6 border-2 border-dashed border-border/50 rounded-full bg-muted/20">
+          <div className="text-center py-6 border-2 border-dashed border-border/50 rounded-2xl bg-muted/20">
             <p className="text-sm text-muted-foreground">
               Nenhum link configurado. Adicione atalhos abaixo!
             </p>
@@ -65,7 +65,7 @@ export function AdditionalLinks({ data, onChange }: any) {
             return (
               <div
                 key={link.id}
-                className="p-4 border border-border/50 bg-muted/10 rounded-full relative group transition-all hover:border-primary/30"
+                className="p-4 border border-border/50 bg-muted/10 rounded-2xl relative group transition-all hover:border-primary/30"
               >
                 <button
                   onClick={() => handleRemoveLink(link.id)}
@@ -117,7 +117,7 @@ export function AdditionalLinks({ data, onChange }: any) {
                             onChange={(e) =>
                               handleChange(link.id, "url", e.target.value)
                             }
-                            className="-l-none bg-background focus-visible:ring-1"
+                            className="rounded-l-none bg-background focus-visible:ring-1"
                           />
                         </>
                       )}

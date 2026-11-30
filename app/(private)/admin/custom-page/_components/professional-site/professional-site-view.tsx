@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { ChevronRight, ChevronLeft, Pin, Star, Briefcase, X, Check, Package, Envelope, Clock, Phone } from "@boxicons/react";
 import { cn } from "@/lib/utils";
@@ -30,7 +30,25 @@ const getYouTubeEmbedUrl = (url: string) => {
   return (match && match[2].length === 11) ? `https://www.youtube.com/embed/${match[2]}` : null;
 };
 
-export function ProfessionalSiteView({ profile, initialData, globalContact }: { profile?: any; initialData?: any; globalContact?: any }) {
+export function ProfessionalSiteView({
+  profile,
+  initialData,
+  globalContact,
+  slug,
+  hasSlugChanged,
+  onSlugSaved,
+  onSaved,
+}: {
+  profile?: any;
+  initialData?: any;
+  globalContact?: any;
+  slug?: string;
+  hasSlugChanged?: boolean;
+  onSlugSaved?: (newSlug: string) => void;
+  onSaved?: (proSiteData: any) => void;
+}) {
+  const draftStorageKey = `totten_pro_site_draft_${profile?.slug || "default"}`;
+  const hasLoadedInitialRef = useRef(false);
   const [activeStepId, setActiveStepId] = useState<string | null>(null);
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
@@ -57,7 +75,7 @@ export function ProfessionalSiteView({ profile, initialData, globalContact }: { 
     }
 
     if (!loaded) {
-      const saved = localStorage.getItem('totten_pro_site_draft');
+      const saved = localStorage.getItem(draftStorageKey);
       if (saved) {
         try {
           const parsed = JSON.parse(saved);
@@ -69,28 +87,42 @@ export function ProfessionalSiteView({ profile, initialData, globalContact }: { 
         } catch (e) { }
       }
     }
-  }, [initialData]);
+    hasLoadedInitialRef.current = true;
+  }, [initialData, draftStorageKey]);
 
-  // Salvar rascunho
+  // Salvar rascunho somente após inicializar os dados
   useEffect(() => {
+    if (!hasLoadedInitialRef.current) return;
     const draft = { presentation, history, services, contact, theme };
-    localStorage.setItem('totten_pro_site_draft', JSON.stringify(draft));
-  }, [presentation, history, services, contact, theme]);
+    localStorage.setItem(draftStorageKey, JSON.stringify(draft));
+  }, [presentation, history, services, contact, theme, draftStorageKey]);
 
   const handleSave = async () => {
     if (!presentation.headline?.trim()) {
       toast.error("O Título Principal na Apresentação é obrigatório para ativar o site.");
       return;
     }
-    if (!presentation.heroImage?.trim()) {
+    const primaryHeroImage =
+      presentation.proHeroImages?.[0] ||
+      presentation.proHeroImage?.trim() ||
+      presentation.heroImage?.trim() ||
+      profile?.bannerImage?.trim() ||
+      "";
+    if (!primaryHeroImage) {
       toast.error("É necessário enviar pelo menos uma Imagem de Capa na Apresentação para ativar o site.");
       return;
     }
 
+    const syncedPresentation = {
+      ...presentation,
+      heroImage: presentation.heroImage?.trim() || primaryHeroImage,
+      proHeroImage: presentation.proHeroImage?.trim() || primaryHeroImage,
+    };
+
     setIsSaving(true);
     try {
       const proSiteData = {
-        presentation,
+        presentation: syncedPresentation,
         history,
         services,
         contact,
@@ -98,10 +130,16 @@ export function ProfessionalSiteView({ profile, initialData, globalContact }: { 
       };
 
       const response = await updateCustomPageAction({
+        ...(hasSlugChanged && slug ? { slug } : {}),
         professionalSiteConfig: proSiteData
       });
 
       if (response.success) {
+        localStorage.removeItem(draftStorageKey);
+        if (hasSlugChanged && slug) {
+          onSlugSaved?.(response.slug || slug);
+        }
+        onSaved?.(proSiteData);
         toast.success("Site Profissional salvo com sucesso!");
       } else {
         toast.error(response.error || "Erro ao salvar Site Profissional.");
@@ -644,7 +682,7 @@ export function ProfessionalSiteView({ profile, initialData, globalContact }: { 
   };
 
   return (
-    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-[1600px] mx-auto animate-in fade-in duration-300">
+    <div className="flex flex-col lg:flex-row gap-8 w-full max-w-400 mx-auto animate-in fade-in duration-300">
       {/* COLUNA ESQUERDA: Formulários do Site */}
       <div className="flex-1 flex flex-col gap-6 w-full max-w-full overflow-hidden">
         <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
@@ -730,7 +768,7 @@ export function ProfessionalSiteView({ profile, initialData, globalContact }: { 
                 <div className="flex flex-col gap-2">
                   <label className="cursor-pointer text-xs font-semibold text-primary/80 hover:text-primary flex items-center gap-1 transition-colors w-fit">
                     <svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"><rect width="18" height="18" x="3" y="3" rx="2" ry="2" /><circle cx="9" cy="9" r="2" /><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21" /></svg>
-                    Anexar Imagem (Até 4)
+                    Anexar Imagem (Até 2)
                     <input type="file" accept="image/*" className="hidden" disabled={isSendingSuggestion} onChange={(e) => {
                       if (e.target.files) {
                         const newFiles = Array.from(e.target.files);

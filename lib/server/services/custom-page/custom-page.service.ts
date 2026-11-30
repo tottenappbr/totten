@@ -1,5 +1,26 @@
 import { getTenantPrisma } from "@/lib/prisma";
 
+const RESERVED_SLUGS = new Set([
+  "admin",
+  "api",
+  "login",
+  "register",
+  "forgot-password",
+  "check-email",
+  "verify-email",
+  "totem",
+  "cliente",
+  "landingpage",
+]);
+
+function normalizeSlugInput(value: string): string {
+  return value
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^a-zA-Z]/g, "")
+    .toLowerCase();
+}
+
 export class CustomPageService {
   /**
    * Busca as configurações da Página Personalizada (Link na Bio + Site Profissional).
@@ -123,6 +144,13 @@ export class CustomPageService {
   static async updateCustomPage(organizationId: string, data: any) {
     const prisma = getTenantPrisma(organizationId);
 
+    const currentOrg = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { slug: true },
+    });
+    const previousSlug = currentOrg?.slug || "";
+    let finalSlug = previousSlug;
+
     const updateData: any = {};
     if (data.is_active !== undefined) updateData.is_active = data.is_active;
     if (data.profileImageUrl !== undefined) updateData.profile_image_url = data.profileImageUrl;
@@ -136,9 +164,31 @@ export class CustomPageService {
     if (data.professionalSiteConfig !== undefined) updateData.professional_site_config = data.professionalSiteConfig;
     if (data.profileConfig !== undefined) updateData.profile_config = data.profileConfig;
 
-    if (data.slug || data.name) {
+    let normalizedSlug: string | undefined;
+    if (data.slug !== undefined) {
+      normalizedSlug = normalizeSlugInput(String(data.slug));
+      if (normalizedSlug.length < 3 || normalizedSlug.length > 30) {
+        throw new Error("O endereço do link deve ter entre 3 e 30 letras.");
+      }
+      if (RESERVED_SLUGS.has(normalizedSlug)) {
+        throw new Error("Este endereço é reservado pelo sistema. Escolha outro.");
+      }
+      const existingOrg = await prisma.organization.findFirst({
+        where: {
+          slug: normalizedSlug,
+          id: { not: organizationId },
+        },
+        select: { id: true },
+      });
+      if (existingOrg) {
+        throw new Error("Este endereço já está em uso por outro estabelecimento.");
+      }
+      finalSlug = normalizedSlug;
+    }
+
+    if (normalizedSlug || data.name) {
       const orgUpdateData: any = {};
-      if (data.slug) orgUpdateData.slug = data.slug;
+      if (normalizedSlug) orgUpdateData.slug = normalizedSlug;
       if (data.name) orgUpdateData.name = data.name;
       await prisma.organization.update({
         where: { id: organizationId },
@@ -167,7 +217,7 @@ export class CustomPageService {
       });
     }
 
-    return await prisma.linkBio.upsert({
+    const linkBio = await prisma.linkBio.upsert({
       where: { organization_id: organizationId },
       update: updateData,
       create: {
@@ -184,5 +234,11 @@ export class CustomPageService {
         profile_config: data.profileConfig || {},
       },
     });
+
+    return {
+      linkBio,
+      slug: finalSlug,
+      previousSlug,
+    };
   }
 }

@@ -98,9 +98,9 @@ export default async function PublicLinkBioPage({
     color: tc.color || linkBio.theme_color_light || "#ffffff",
     css: tc.css || "",
     fontFamily: tc.fontFamily || linkBio.font_family || "Inter, sans-serif",
-    textColor: tc.textColor || linkBio.theme_color_dark || "#0f172a",
+    textColor: tc.textColor || "#0f172a",
     buttonBg: tc.buttonBg || "#ffffff",
-    buttonText: tc.buttonText || tc.textColor || linkBio.theme_color_dark || "#0f172a",
+    buttonText: tc.buttonText || tc.textColor || "#0f172a",
     backgroundImage: tc.backgroundImage || "",
     buttonStyle: tc.buttonStyle || "solid",
     buttonRounding: tc.buttonRounding || "pill",
@@ -108,7 +108,7 @@ export default async function PublicLinkBioPage({
     buttonShadowColor: tc.buttonShadowColor || "#000000",
     bgStyle: tc.bgStyle || "solid",
     bgGradientDirection: tc.bgGradientDirection || "to-b",
-    bgGradientColor2: tc.bgGradientColor2 || "#000000",
+    bgGradientColor2: tc.bgGradientColor2 || linkBio.theme_color_dark || "#000000",
     bgNoise: tc.bgNoise || false,
     bgBlur: tc.bgBlur || "none",
   };
@@ -126,10 +126,10 @@ export default async function PublicLinkBioPage({
   const getButtonClassNames = () => {
     const rounding = theme.buttonRounding || "pill";
     let roundingClass = "rounded-full";
-    if (rounding === "none") roundingClass = "rounded-none";
-    if (rounding === "sm") roundingClass = "rounded-md";
-    if (rounding === "md") roundingClass = "rounded-full";
-    if (rounding === "lg") roundingClass = "rounded-2xl";
+    if (rounding === "none" || rounding === "square") roundingClass = "rounded-none";
+    if (rounding === "sm" || rounding === "round") roundingClass = "rounded-md";
+    if (rounding === "lg" || rounding === "more-round") roundingClass = "rounded-2xl";
+    if (rounding === "md" || rounding === "pill") roundingClass = "rounded-full";
 
     const style = theme.buttonStyle || "solid";
     let styleClass = "";

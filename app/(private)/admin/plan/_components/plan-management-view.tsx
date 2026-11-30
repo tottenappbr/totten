@@ -616,7 +616,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                 className="rounded-xl h-9 px-3 text-xs border-orange-500/30 bg-white/80 dark:bg-background"
               >
                 <a href={supportWhatsappUrl} target="_blank" rel="noopener noreferrer">
-                  Já paguei / WhatsApp
+                  Já paguei!
                 </a>
               </Button>
             )}

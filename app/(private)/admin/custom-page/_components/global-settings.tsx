@@ -2,7 +2,7 @@
 "use client";
 
 import { useState, useEffect } from "react";
-import { Camera, Image as ImageIcon, LoaderLines, Instagram, Facebook, Youtube, Whatsapp, Globe, Capitalize, Pin, Search, Clock } from "@boxicons/react";
+import { LoaderLines, Instagram, Facebook, Youtube, Whatsapp, Globe, Capitalize, Pin, ChevronRight } from "@boxicons/react";
 import { toast } from "sonner";
 import {
   Select,
@@ -16,7 +16,6 @@ import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { getSelfServiceSettingsAction } from "@/app/actions/settings";
 import { GlobalImagesBlock } from "./global-images-block";
-import { ChevronRight, ChevronLeft } from "@boxicons/react";
 
 const StepBadge = ({ step, required }: { step: number; required?: boolean }) => (
   <div className="flex items-center gap-2 mb-2">
@@ -79,6 +78,29 @@ function RulesSummaryPreview({ data, onChange }: any) {
     fetchRules();
   }, []);
 
+  const defaultRule = rulesData?.scheduleRules?.find((r: any) => r.isDefault) || rulesData?.scheduleRules?.[0];
+  const schedule = defaultRule?.schedule;
+
+  const referenceValues = schedule?.find((s: any) => s.isOpen);
+  const openDays = schedule?.filter((s: any) => s.isOpen).map((s: any) => s.dayOfWeek) || [];
+  const dayNames = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
+  const summaryDays = openDays.map((d: number) => dayNames[d]).join(", ");
+  const hasBreak = !!referenceValues?.breakStart;
+
+  const summaryString = !schedule || schedule.length === 0
+    ? ""
+    : openDays.length === 0
+      ? "Fechado todos os dias."
+      : referenceValues
+        ? `Das ${referenceValues.openTime || "--:--"} às ${referenceValues.closeTime || "--:--"}${hasBreak && referenceValues.breakStart ? `, intervalo de ${referenceValues.breakStart} às ${referenceValues.breakEnd}` : ""}, funcionando de ${summaryDays}.`
+        : "Fechado todos os dias.";
+
+  useEffect(() => {
+    if (summaryString && data?.businessHours !== summaryString) {
+      onChange((prev: any) => ({ ...prev, businessHours: summaryString }));
+    }
+  }, [summaryString, data?.businessHours, onChange]);
+
   if (isLoading) {
     return (
       <div className="flex items-center gap-2 text-sm text-muted-foreground">
@@ -86,9 +108,6 @@ function RulesSummaryPreview({ data, onChange }: any) {
       </div>
     );
   }
-
-  const defaultRule = rulesData?.scheduleRules?.find((r: any) => r.isDefault) || rulesData?.scheduleRules?.[0];
-  const schedule = defaultRule?.schedule;
 
   if (!schedule || schedule.length === 0) {
     return (
@@ -98,29 +117,12 @@ function RulesSummaryPreview({ data, onChange }: any) {
     );
   }
 
-  const referenceValues = schedule.find((s: any) => s.isOpen);
-  const openDays = schedule.filter((s: any) => s.isOpen).map((s: any) => s.dayOfWeek);
-
   if (openDays.length === 0) {
     return (
       <div className="text-sm text-muted-foreground">
         Fechado todos os dias configurado em Regras e Horários.
       </div>
     );
-  }
-
-  const dayNames = ["Dom", "Seg", "Ter", "Qua", "Qui", "Sex", "Sáb"];
-  const summaryDays = openDays.map((d: number) => dayNames[d]).join(", ");
-  const hasBreak = !!referenceValues?.breakStart;
-
-  const summaryString = referenceValues
-    ? `Das ${referenceValues.openTime || "--:--"} às ${referenceValues.closeTime || "--:--"}${hasBreak && referenceValues.breakStart ? `, intervalo de ${referenceValues.breakStart} às ${referenceValues.breakEnd}` : ""}, funcionando de ${summaryDays}.`
-    : "Fechado todos os dias.";
-
-  if (data?.businessHours !== summaryString && summaryString) {
-    setTimeout(() => {
-      onChange({ ...data, businessHours: summaryString });
-    }, 0);
   }
 
   return (
@@ -149,12 +151,8 @@ const FONTS = [
   { id: "roboto", name: "Roboto", value: "Roboto, sans-serif" },
   { id: "lora", name: "Lora", value: "Lora, serif" },
 ];
-import { compressImage } from "@/lib/image-utils";
-import { uploadImageAction } from "@/app/actions/upload-image";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-
 
 export function GlobalSettings({
   profile,
@@ -167,8 +165,6 @@ export function GlobalSettings({
   setTheme,
   globalLocation,
   setGlobalLocation,
-  proSiteConfig,
-  setProSiteConfig,
   onSave,
   isSaving,
 }: any) {
@@ -182,76 +178,6 @@ export function GlobalSettings({
       });
     }
   };
-  const [isUploadingAvatar, setIsUploadingAvatar] = useState(false);
-  const [isUploadingBanner, setIsUploadingBanner] = useState(false);
-
-  const [cep, setCep] = useState("");
-  const [isSearchingCep, setIsSearchingCep] = useState(false);
-
-
-
-  const handleSearchCep = async () => {
-    const cleanCep = cep.replace(/\D/g, "");
-    if (cleanCep.length !== 8) return;
-
-    setIsSearchingCep(true);
-    try {
-      const response = await fetch(`https://viacep.com.br/ws/${cleanCep}/json/`);
-      const result = await response.json();
-
-      if (!result.erro && setGlobalLocation && globalLocation) {
-        const fullAddress = `${result.logradouro}, Número, ${result.bairro}, ${result.localidade} - ${result.uf}, ${result.cep}`;
-        setGlobalLocation({ ...globalLocation, address: fullAddress });
-      }
-    } catch (error) {
-      console.error("Erro ao buscar CEP", error);
-    } finally {
-      setIsSearchingCep(false);
-    }
-  };
-
-  const handleAvatarUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setIsUploadingAvatar(true);
-      try {
-        const compressedBase64 = await compressImage(file, 500);
-        const res = await uploadImageAction(compressedBase64, "avatar");
-        if (res.success && res.url) {
-          setProfile({ ...profile, image: res.url });
-        } else {
-          toast.error(res.error || "Erro ao fazer upload da imagem");
-        }
-      } catch (error) {
-        console.error("Erro ao processar imagem de perfil:", error);
-        toast.error("Erro inesperado ao processar imagem.");
-      } finally {
-        setIsUploadingAvatar(false);
-      }
-    }
-  };
-
-  const handleBannerUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (file) {
-      setIsUploadingBanner(true);
-      try {
-        const compressedBase64 = await compressImage(file, 1200);
-        const res = await uploadImageAction(compressedBase64, "banner");
-        if (res.success && res.url) {
-          setProfile({ ...profile, bannerImage: res.url });
-        } else {
-          toast.error(res.error || "Erro ao fazer upload da imagem");
-        }
-      } catch (error) {
-        console.error("Erro ao processar imagem de banner:", error);
-        toast.error("Erro inesperado ao processar banner.");
-      } finally {
-        setIsUploadingBanner(false);
-      }
-    }
-  };
-  const isGlobalValid = profile.name && profile.name.trim().length >= 3 && (profile.image || profile.logo);
 
   const handleSave = () => {
     if (!profile.name || profile.name.trim().length < 3) {
@@ -405,14 +331,14 @@ export function GlobalSettings({
                 <div className="flex flex-col sm:flex-row sm:items-center gap-6 pt-4 mt-2 border-t border-border/50">
                   <div className="flex items-center gap-3">
                     <Switch
-                      checked={globalLocation.showBusinessHoursSite !== false}
+                      checked={Boolean(globalLocation.showBusinessHoursSite)}
                       onCheckedChange={(c) => setGlobalLocation({ ...globalLocation, showBusinessHoursSite: c })}
                     />
                     <span className="text-xs text-foreground font-medium">Exibir no Site Profissional?</span>
                   </div>
                   <div className="flex items-center gap-3">
                     <Switch
-                      checked={globalLocation.showBusinessHoursBooking !== false}
+                      checked={Boolean(globalLocation.showBusinessHoursBooking)}
                       onCheckedChange={(c) => setGlobalLocation({ ...globalLocation, showBusinessHoursBooking: c })}
                     />
                     <span className="text-xs text-foreground font-medium">Exibir na Agenda?</span>

@@ -82,7 +82,7 @@ export function GlobalImagesBlock({ profile, setProfile, children }: GlobalImage
   };
 
   return (
-    <div className="flex flex-col p-5 border border-border/50 bg-card rounded-2xl w-full max-w-[1600px] mx-auto shadow-sm">
+    <div className="flex flex-col p-5 border border-border/50 bg-card rounded-2xl w-full max-w-400 mx-auto shadow-sm">
       {children}
       <div className="flex items-center gap-2 mb-4">
         <h3 className="font-semibold text-foreground text-sm">

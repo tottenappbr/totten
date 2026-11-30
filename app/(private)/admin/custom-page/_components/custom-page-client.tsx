@@ -35,13 +35,37 @@ import { GlobalSettings } from "./global-settings";
 import { getCustomPageAction, updateCustomPageAction } from "@/app/actions/custom-page";
 import { toast } from "sonner";
 
-let cachedCustomPageData: any = null;
-
 export function CustomPageClient() {
   const [activeTab, setActiveTab] = useState<"global" | "link-bio" | "professional-site" | "booking-site">("global");
 
   const [showMobilePreview, setShowMobilePreview] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [savedSlug, setSavedSlug] = useState("");
+  const [isSavingSlug, setIsSavingSlug] = useState(false);
+
+  const handleSaveSlugOnly = async () => {
+    if (!profile.slug || profile.slug.trim().length < 3) {
+      toast.error("O endereço do link deve ter no mínimo 3 letras.");
+      return;
+    }
+    setIsSavingSlug(true);
+    try {
+      const response = await updateCustomPageAction({ slug: profile.slug });
+      if (response.success) {
+        const finalSlug = response.slug || profile.slug;
+        setSavedSlug(finalSlug);
+        setProfile((prev) => ({ ...prev, slug: finalSlug }));
+        toast.success("Endereço do link atualizado!");
+        setPreviewKey((k) => k + 1);
+      } else {
+        toast.error(response.error || "Erro ao salvar endereço.");
+      }
+    } catch {
+      toast.error("Erro inesperado ao salvar endereço.");
+    } finally {
+      setIsSavingSlug(false);
+    }
+  };
 
   const renderCopyLinkBox = (tab: "link-bio" | "professional-site" | "booking-site") => {
     let suffix = "";
@@ -60,7 +84,11 @@ export function CustomPageClient() {
       }
     } else if (tab === "professional-site") {
       const hasHeadline = proSiteConfig?.presentation?.headline?.trim();
-      const hasImage = proSiteConfig?.presentation?.heroImage?.trim();
+      const hasImage =
+        (proSiteConfig?.presentation?.proHeroImages?.length > 0) ||
+        !!proSiteConfig?.presentation?.proHeroImage?.trim() ||
+        !!proSiteConfig?.presentation?.heroImage?.trim() ||
+        !!profile.bannerImage?.trim();
       if (!hasHeadline || !hasImage) {
         isLocked = true;
       }
@@ -70,55 +98,75 @@ export function CustomPageClient() {
       return null;
     }
 
-    return (
-      <div className="flex flex-col gap-2 mb-6 w-full max-w-[1600px] mx-auto">
-        <span className="text-sm font-medium text-foreground">{title}</span>
-        <div className="flex items-center">
-          <span className="bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-r-0 rounded-l-md text-sm h-11 flex items-center shrink-0">
-            totten.com.br/
-          </span>
-          <Input
-            value={profile.slug}
-            onChange={(e) => handleSlugChange(e.target.value)}
-            maxLength={30}
-            disabled={isLocked}
-            className={cn("rounded-none bg-background border-border/50 h-11 focus-visible:ring-1 max-w-[140px]",
-              tab !== "link-bio" ? "border-r-0" : ""
-            )}
-            placeholder="seunome"
-          />
-          {tab !== "link-bio" && (
-            <span className={cn("bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-l-0 text-sm h-11 flex items-center shrink-0")}>
-              {suffix}
-            </span>
-          )}
+    const hasUnsavedSlug = profile.slug !== savedSlug && profile.slug.trim().length >= 3;
+    const publicSlug = savedSlug || profile.slug;
 
-          {/* Copiar */}
-          <button
-            onClick={() => {
-              const origin = typeof window !== 'undefined' && window.location.origin.includes('localhost') ? window.location.origin : 'https://www.totten.com.br';
-              navigator.clipboard.writeText(`${origin}/${profile.slug}${suffix}`);
-              setCopied(true);
-              setTimeout(() => setCopied(false), 2000);
-            }}
-            className="bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-l-0 text-sm h-11 flex items-center hover:bg-muted/80 hover:text-foreground transition-colors shrink-0 outline-none"
-            title="Copiar link"
-          >
-            {copied ? <Check className="h-5 w-5 text-emerald-500" /> : <Copy className="h-5 w-5" />}
-          </button>
-          {/* Abrir em nova aba */}
-          <a
-            href={`/${profile.slug}${suffix}`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-l-0 rounded-r-md text-sm h-11 flex items-center hover:bg-muted/80 hover:text-foreground transition-colors shrink-0"
-            title="Abrir página"
-          >
-            <ArrowOutUpLeftStrokeSquare flip="horizontal" className="h-5 w-5" />
-          </a>
+    return (
+      <div className="flex flex-col gap-2 mb-6 w-full max-w-400 mx-auto">
+        <span className="text-sm font-medium text-foreground">{title}</span>
+        <div className="flex flex-wrap items-center gap-y-2">
+          <div className="flex items-center">
+            <span className="bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-r-0 rounded-l-md text-sm h-11 flex items-center shrink-0">
+              totten.com.br/
+            </span>
+            <Input
+              value={profile.slug}
+              onChange={(e) => handleSlugChange(e.target.value)}
+              maxLength={30}
+              disabled={isLocked}
+              className={cn("rounded-none bg-background border-border/50 h-11 focus-visible:ring-1 max-w-[140px]",
+                tab !== "link-bio" ? "border-r-0" : ""
+              )}
+              placeholder="seunome"
+            />
+            {tab !== "link-bio" && (
+              <span className={cn("bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-l-0 text-sm h-11 flex items-center shrink-0")}>
+                {suffix}
+              </span>
+            )}
+
+            {/* Copiar */}
+            <button
+              type="button"
+              onClick={() => {
+                const origin = typeof window !== 'undefined' && window.location.origin.includes('localhost') ? window.location.origin : 'https://www.totten.com.br';
+                navigator.clipboard.writeText(`${origin}/${publicSlug}${suffix}`);
+                setCopied(true);
+                setTimeout(() => setCopied(false), 2000);
+              }}
+              className="bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-l-0 text-sm h-11 flex items-center hover:bg-muted/80 hover:text-foreground transition-colors shrink-0 outline-none"
+              title="Copiar link"
+            >
+              {copied ? <Check className="h-5 w-5 text-emerald-500" /> : <Copy className="h-5 w-5" />}
+            </button>
+            {/* Abrir em nova aba */}
+            <a
+              href={`/${publicSlug}${suffix}`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="bg-muted text-muted-foreground px-3 py-2 border border-border/50 border-l-0 rounded-r-md text-sm h-11 flex items-center hover:bg-muted/80 hover:text-foreground transition-colors shrink-0"
+              title="Abrir página"
+            >
+              <ArrowOutUpLeftStrokeSquare flip="horizontal" className="h-5 w-5" />
+            </a>
+          </div>
+
+          {hasUnsavedSlug && (
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              onClick={handleSaveSlugOnly}
+              disabled={isSavingSlug}
+              className="ml-0 sm:ml-3 h-11 px-4 rounded-md font-semibold"
+            >
+              {isSavingSlug ? "Salvando link..." : "Salvar link"}
+            </Button>
+          )}
         </div>
         <p className="text-[11px] text-muted-foreground">
           Apenas letras minúsculas. Sem espaços ou números.
+          {hasUnsavedSlug && " Clique em \"Salvar link\" ou em Salvar para aplicar o novo endereço."}
         </p>
       </div>
     );
@@ -191,18 +239,14 @@ export function CustomPageClient() {
   useEffect(() => {
     async function loadData() {
       try {
-        let response;
-        if (cachedCustomPageData) {
-          response = { success: true, data: cachedCustomPageData };
-        } else {
-          response = await getCustomPageAction();
-          if (response.success && response.data) {
-            cachedCustomPageData = response.data;
-          }
-        }
+        const response = await getCustomPageAction();
 
         if (response.success && response.data) {
           const data = response.data;
+
+          if (data.organization_slug) {
+            setSavedSlug(data.organization_slug);
+          }
 
           if (data.organization_name !== undefined || data.profile_image_url !== undefined) {
             setProfile(prev => ({
@@ -246,7 +290,7 @@ export function CustomPageClient() {
 
           if (loadedContact) {
             setGlobalLocation({
-              address: loadedContact.address || "",
+              address: loadedContact.address || data.global_location || "",
               mapUrl: loadedContact.mapUrl || "",
               businessHours: loadedContact.businessHours || "",
               showBusinessHoursSite: loadedContact.showBusinessHoursSite ?? loadedContact.showBusinessHours ?? false,
@@ -269,14 +313,18 @@ export function CustomPageClient() {
               buttonStyle: tc.buttonStyle || prev.buttonStyle,
               buttonRounding: tc.buttonRounding || prev.buttonRounding,
               buttonShadow: tc.buttonShadow || prev.buttonShadow,
+              buttonShadowColor: tc.buttonShadowColor || prev.buttonShadowColor,
               bgStyle: tc.bgStyle || prev.bgStyle,
               bgGradientDirection: tc.bgGradientDirection || prev.bgGradientDirection,
+              bgGradientColor2: tc.bgGradientColor2 || data.theme_color_dark || prev.bgGradientColor2,
+              bgNoise: tc.bgNoise ?? prev.bgNoise,
               bgBlur: tc.bgBlur || prev.bgBlur
             }));
-          } else if (data.theme_color_light) {
+          } else if (data.theme_color_light || data.theme_color_dark) {
             setTheme(prev => ({
               ...prev,
-              color: data.theme_color_light,
+              color: data.theme_color_light || prev.color,
+              bgGradientColor2: data.theme_color_dark || prev.bgGradientColor2,
               fontFamily: data.font_family || prev.fontFamily
             }));
           }
@@ -317,12 +365,8 @@ export function CustomPageClient() {
         toast.error("O Nome de exibição deve ter entre 3 e 30 caracteres.");
         return;
       }
-      if (!profile.bio || profile.bio.trim().length < 32) {
-        toast.error("A descrição do seu negócio deve ter no mínimo 32 caracteres.");
-        return;
-      }
-      if (!globalLocation.address || globalLocation.address.trim() === "") {
-        toast.error("O Endereço completo é obrigatório.");
+      if (!profile.image && !profile.logo) {
+        toast.error("É obrigatório enviar pelo menos a Foto de Perfil (Avatar) ou a Logomarca.");
         return;
       }
     }
@@ -341,7 +385,9 @@ export function CustomPageClient() {
         fontFamily: theme.fontFamily,
         themeConfig: {
           id: theme.id,
+          color: theme.color,
           css: theme.css,
+          fontFamily: theme.fontFamily,
           textColor: theme.textColor,
           buttonBg: theme.buttonBg,
           buttonText: theme.buttonText,
@@ -349,8 +395,11 @@ export function CustomPageClient() {
           buttonStyle: theme.buttonStyle,
           buttonRounding: theme.buttonRounding,
           buttonShadow: theme.buttonShadow,
+          buttonShadowColor: theme.buttonShadowColor,
           bgStyle: theme.bgStyle,
           bgGradientDirection: theme.bgGradientDirection,
+          bgGradientColor2: theme.bgGradientColor2,
+          bgNoise: theme.bgNoise,
           bgBlur: theme.bgBlur
         },
         profileConfig: {
@@ -373,7 +422,10 @@ export function CustomPageClient() {
       });
 
       if (response.success) {
-        cachedCustomPageData = null; // Invalidate cache after saving
+        if (response.slug) {
+          setSavedSlug(response.slug);
+          setProfile((prev) => ({ ...prev, slug: response.slug || prev.slug }));
+        }
         toast.success(
           activeTab === "global"
             ? "Configurações Globais salvas com sucesso!"
@@ -463,23 +515,6 @@ export function CustomPageClient() {
               </TabsTrigger>
             </TabsList>
 
-            <MobileBottomNav
-              items={[
-                { id: "global", label: "Global", icon: MobileGlobe },
-                { id: "booking-site", label: "Agendamento", icon: MobileCalendar },
-                { id: "link-bio", label: "Link na Bio", icon: MobileLink },
-                { id: "professional-site", label: "Site", icon: MobileSite },
-              ]}
-              activeId={activeTab}
-              onChange={(id) => {
-                if (id !== "global" && !globalValid) {
-                  toast.error("Preencha as configurações globais obrigatórias (Nome e Imagens) primeiro.");
-                  return;
-                }
-                setActiveTab(id as any);
-              }}
-            />
-
             <TabsContent value="global" className="mt-0">
               <GlobalSettings
                 profile={profile} setProfile={setProfile}
@@ -495,12 +530,17 @@ export function CustomPageClient() {
 
             <TabsContent value="booking-site" className="mt-0">
               {renderCopyLinkBox("booking-site")}
-              <BookingSiteView profile={profile} />
+              <BookingSiteView
+                profile={profile}
+                slug={profile.slug}
+                hasSlugChanged={profile.slug !== savedSlug}
+                onSlugSaved={(newSlug) => setSavedSlug(newSlug)}
+              />
             </TabsContent>
 
             <TabsContent value="link-bio" className="mt-0">
               {renderCopyLinkBox("link-bio")}
-              <div className="flex flex-col lg:flex-row gap-8 w-full max-w-[1600px] mx-auto">
+              <div className="flex flex-col lg:flex-row gap-8 w-full max-w-400 mx-auto">
                 <div className="flex-1 flex flex-col gap-6 w-full max-w-full overflow-hidden">
                   <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
                     <div>
@@ -563,11 +603,42 @@ export function CustomPageClient() {
 
             <TabsContent value="professional-site" className="mt-0">
               {renderCopyLinkBox("professional-site")}
-              <ProfessionalSiteView profile={profile} initialData={proSiteConfig} globalContact={globalContact} />
+              <ProfessionalSiteView
+                profile={profile}
+                initialData={proSiteConfig}
+                globalContact={globalContact}
+                slug={profile.slug}
+                hasSlugChanged={profile.slug !== savedSlug}
+                onSlugSaved={(newSlug) => setSavedSlug(newSlug)}
+                onSaved={(updatedProSite) => {
+                  setProSiteConfig(updatedProSite);
+                  setPreviewKey((k) => k + 1);
+                }}
+              />
             </TabsContent>
           </Tabs>
         )}
       </div>
+
+      {/* Menu Mobile Fixo: fora do container com animate-in para preservar position: fixed */}
+      {!isLoading && (
+        <MobileBottomNav
+          items={[
+            { id: "global", label: "Global", icon: MobileGlobe },
+            { id: "booking-site", label: "Agendamento", icon: MobileCalendar },
+            { id: "link-bio", label: "Link na Bio", icon: MobileLink },
+            { id: "professional-site", label: "Site", icon: MobileSite },
+          ]}
+          activeId={activeTab}
+          onChange={(id) => {
+            if (id !== "global" && !globalValid) {
+              toast.error("Preencha as configurações globais obrigatórias (Nome e Imagens) primeiro.");
+              return;
+            }
+            setActiveTab(id as any);
+          }}
+        />
+      )}
 
       {/* MODAL DE PREVIEW MOBILE */}
       <Dialog open={showMobilePreview} onOpenChange={setShowMobilePreview}>

@@ -12,6 +12,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { BookingAppearanceSettings } from "@/app/(private)/admin/self-service/_components/booking-appearance-settings";
 import { getSelfServiceSettingsAction, updateSelfServiceSettingsAction } from "@/app/actions/settings";
+import { updateCustomPageAction } from "@/app/actions/custom-page";
+import { Skeleton } from "@/components/ui/skeleton";
 import { detectAndFormatPixKey } from "@/lib/pix";
 import { Key, CheckCircle, ArrowOutUpLeftStrokeSquare, Shield, AlertCircle, AlertTriangle, InfoCircle } from "@boxicons/react";
 import {
@@ -46,8 +48,19 @@ const StepBadge = ({ step, tag, required }: { step: number; tag?: string; requir
   </div>
 );
 
-export function BookingSiteView({ profile }: { profile?: any }) {
+export function BookingSiteView({
+  profile,
+  slug,
+  hasSlugChanged,
+  onSlugSaved,
+}: {
+  profile?: any;
+  slug?: string;
+  hasSlugChanged?: boolean;
+  onSlugSaved?: (newSlug: string) => void;
+}) {
   const isMobile = useIsMobile();
+  const [isLoadingSettings, setIsLoadingSettings] = useState(true);
   const [isSaving, setIsSaving] = useState(false);
 
   const [bookingTheme, setBookingTheme] = useState("light");
@@ -79,29 +92,33 @@ export function BookingSiteView({ profile }: { profile?: any }) {
       }
     }
 
-    getSelfServiceSettingsAction().then(res => {
-      if (res.success && res.data) {
-        setBookingTheme(res.data.bookingTheme || "light");
-        setBookingPrimaryColor(res.data.bookingPrimaryColor || "#0f172a");
+    getSelfServiceSettingsAction()
+      .then(res => {
+        if (res.success && res.data) {
+          setBookingTheme(res.data.bookingTheme || "light");
+          setBookingPrimaryColor(res.data.bookingPrimaryColor || "#0f172a");
 
-        setPixMode((res.data.pixPaymentType as "MANUAL" | "MERCADO_PAGO") || "MANUAL");
-        setMercadoPagoConnected(!!res.data.mercadoPagoConnected);
+          setPixMode((res.data.pixPaymentType as "MANUAL" | "MERCADO_PAGO") || "MANUAL");
+          setMercadoPagoConnected(!!res.data.mercadoPagoConnected);
 
-        setGeneral({
-          requirePrepayment: res.data.requirePrepayment ?? true,
-          termsText: res.data.termsOfUse || DEFAULT_TERMS_OF_USE,
-          pixKey: res.data.pixKey || "",
-          paymentInstructions: res.data.paymentInstructions || "Agendamento confirmado com sucesso!\n\nRecebi seu pagamento e seu horário está oficialmente reservado.\n\nPeço, por gentileza, que chegue no horário agendado. Para manter a organização da agenda e não prejudicar os atendimentos seguintes, não tolero atrasos.\n\nEm caso de atraso, o atendimento poderá ser reduzido, remarcado ou cancelado, conforme a disponibilidade do dia.\n\nAgradeço pela compreensão e estou ansiosa para atender você!",
-        });
+          setGeneral({
+            requirePrepayment: res.data.requirePrepayment ?? true,
+            termsText: res.data.termsOfUse || DEFAULT_TERMS_OF_USE,
+            pixKey: res.data.pixKey || "",
+            paymentInstructions: res.data.paymentInstructions || "Agendamento confirmado com sucesso!\n\nRecebi seu pagamento e seu horário está oficialmente reservado.\n\nPeço, por gentileza, que chegue no horário agendado. Para manter a organização da agenda e não prejudicar os atendimentos seguintes, não tolero atrasos.\n\nEm caso de atraso, o atendimento poderá ser reduzido, remarcado ou cancelado, conforme a disponibilidade do dia.\n\nAgradeço pela compreensão e estou ansiosa para atender você!",
+          });
 
-        setFeatures({
-          showPackages: res.data.showPackages ?? true,
-          showMostBooked: res.data.showMostBooked ?? true,
-          showTeam: res.data.showTeam ?? true,
-          showTeamLikes: res.data.showTeamLikes ?? true,
-        });
-      }
-    });
+          setFeatures({
+            showPackages: res.data.showPackages ?? true,
+            showMostBooked: res.data.showMostBooked ?? true,
+            showTeam: res.data.showTeam ?? true,
+            showTeamLikes: res.data.showTeamLikes ?? true,
+          });
+        }
+      })
+      .finally(() => {
+        setIsLoadingSettings(false);
+      });
   }, []);
 
   const [general, setGeneral] = useState({
@@ -127,6 +144,18 @@ export function BookingSiteView({ profile }: { profile?: any }) {
 
     setIsSaving(true);
     try {
+      if (hasSlugChanged && slug) {
+        const slugRes = await updateCustomPageAction({ slug });
+        if (!slugRes.success) {
+          toast.error("Erro ao salvar endereço do link", {
+            description: slugRes.error,
+          });
+          setIsSaving(false);
+          return;
+        }
+        onSlugSaved?.(slugRes.slug || slug);
+      }
+
       const response = await updateSelfServiceSettingsAction({
         bookingTheme,
         bookingPrimaryColor,
@@ -153,7 +182,24 @@ export function BookingSiteView({ profile }: { profile?: any }) {
     } finally {
       setIsSaving(false);
     }
-  }, [general, bookingTheme, bookingPrimaryColor, pixMode, features]);
+  }, [general, bookingTheme, bookingPrimaryColor, pixMode, features, hasSlugChanged, slug, onSlugSaved]);
+
+  if (isLoadingSettings) {
+    return (
+      <div className="w-full flex flex-col gap-6 pb-16">
+        <div className="flex flex-col md:flex-row md:items-end justify-between gap-4 border-b border-border/50 pb-6">
+          <div className="space-y-2">
+            <Skeleton className="h-7 w-64 rounded-xl" />
+            <Skeleton className="h-4 w-96 max-w-full rounded-xl" />
+          </div>
+          <Skeleton className="h-10 w-full md:w-32 rounded-xl" />
+        </div>
+        <Skeleton className="h-56 w-full rounded-2xl" />
+        <Skeleton className="h-48 w-full rounded-2xl" />
+        <Skeleton className="h-56 w-full rounded-2xl" />
+      </div>
+    );
+  }
 
   return (
     <div className="w-full flex flex-col gap-8 animate-in fade-in duration-300 relative pb-16">
@@ -260,6 +306,7 @@ export function BookingSiteView({ profile }: { profile?: any }) {
               <Switch
                 className="shrink-0"
                 checked={features.showPackages}
+                onClick={(e) => e.stopPropagation()}
                 onCheckedChange={(val) => setFeatures((f) => ({ ...f, showPackages: val }))}
               />
             </div>
@@ -275,6 +322,7 @@ export function BookingSiteView({ profile }: { profile?: any }) {
               <Switch
                 className="shrink-0"
                 checked={features.showMostBooked}
+                onClick={(e) => e.stopPropagation()}
                 onCheckedChange={(val) => setFeatures((f) => ({ ...f, showMostBooked: val }))}
               />
             </div>
@@ -290,6 +338,7 @@ export function BookingSiteView({ profile }: { profile?: any }) {
               <Switch
                 className="shrink-0"
                 checked={features.showTeam}
+                onClick={(e) => e.stopPropagation()}
                 onCheckedChange={(val) => setFeatures((f) => ({ ...f, showTeam: val }))}
               />
             </div>
@@ -306,6 +355,7 @@ export function BookingSiteView({ profile }: { profile?: any }) {
                 <Switch
                   className="shrink-0"
                   checked={features.showTeamLikes}
+                  onClick={(e) => e.stopPropagation()}
                   onCheckedChange={(val) => setFeatures((f) => ({ ...f, showTeamLikes: val }))}
                 />
               </div>
@@ -375,6 +425,7 @@ export function BookingSiteView({ profile }: { profile?: any }) {
             <Switch
               className="shrink-0"
               checked={general.requirePrepayment}
+              onClick={(e) => e.stopPropagation()}
               onCheckedChange={(val) => setGeneral({ ...general, requirePrepayment: val })}
             />
           </div>

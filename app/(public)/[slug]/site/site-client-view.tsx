@@ -30,9 +30,11 @@ const getYouTubeEmbedUrl = (url: string) => {
 const SOCIAL_ICONS: Record<string, any> = {
   instagram: Instagram,
   facebook: Facebook,
+  youtube: Youtube,
   twitter: Twitter,
   tiktok: Tiktok,
   whatsapp: Whatsapp,
+  website: Globe,
 };
 
 export function SiteClientView({ org, proSiteData, theme, presentation, contact, socialProof, servicesConfig, socialLinks = [], profileConfig = {}, globalBio }: any) {
@@ -111,11 +113,14 @@ export function SiteClientView({ org, proSiteData, theme, presentation, contact,
 
   // WhatsApp do contato (preferência: global settings, fallback: campo whatsapp, fallback: phone)
   const whatsappRaw = org.settings?.phone_whatsapp || contact.whatsapp || contact.phone || "";
-  const whatsappNumber = whatsappRaw.replace(/\D/g, "");
-  const whatsappUrl = whatsappNumber ? `https://wa.me/55${whatsappNumber}` : "#";
+  const whatsappDigits = whatsappRaw.replace(/\D/g, "");
+  const whatsappNumber = whatsappDigits
+    ? (whatsappDigits.startsWith("55") && whatsappDigits.length >= 12 ? whatsappDigits : `55${whatsappDigits}`)
+    : "";
+  const whatsappUrl = whatsappNumber ? `https://wa.me/${whatsappNumber}` : "#";
 
   // Link para agendar
-  const bookingUrl = `/${org.slug}`;
+  const bookingUrl = `/${org.slug}/agendar`;
 
   // Dados do banco
   const professionals = org.admins || [];
@@ -161,7 +166,7 @@ export function SiteClientView({ org, proSiteData, theme, presentation, contact,
       formData.email ? `E-mail: ${formData.email}` : "",
     ].filter(Boolean).join("\n\n");
     const encoded = encodeURIComponent(msg);
-    window.open(`https://wa.me/55${whatsappNumber}?text=${encoded}`, "_blank");
+    window.open(`https://wa.me/${whatsappNumber}?text=${encoded}`, "_blank");
     setFormSent(true);
     setTimeout(() => setFormSent(false), 4000);
   };
@@ -339,11 +344,22 @@ export function SiteClientView({ org, proSiteData, theme, presentation, contact,
                     Agendar Sessão
                   </a>
                 )}
-                {dbServices.length > 0 && servicesConfig.showServices !== false && presentation.ctaSecondaryText !== false && (
-                  <a href="#servicos" className={cn("w-full px-8 py-4 rounded-full text-base font-bold border hover:scale-105 transition-transform flex items-center justify-center text-center gap-2", isDark ? "border-white/20 text-white hover:bg-white/10" : "border-black/15 text-current hover:bg-black/5")}>
-                    Conhecer Serviços
-                  </a>
-                )}
+                {presentation.ctaSecondaryText !== false && (() => {
+                  const showSecondary =
+                    ctaSecondaryType === "services"
+                      ? dbServices.length > 0 && servicesConfig.showServices !== false
+                      : ctaSecondaryType === "packages"
+                        ? dbPackages.length > 0 && servicesConfig.showPackages !== false
+                        : ctaSecondaryType === "team"
+                          ? professionals.length > 0
+                          : true;
+                  if (!showSecondary) return null;
+                  return (
+                    <a href={secondaryCtaInfo.href} className={cn("w-full px-8 py-4 rounded-full text-base font-bold border hover:scale-105 transition-transform flex items-center justify-center text-center gap-2", isDark ? "border-white/20 text-white hover:bg-white/10" : "border-black/15 text-current hover:bg-black/5")}>
+                      {secondaryCtaInfo.label}
+                    </a>
+                  );
+                })()}
               </div>
 
               {/* Highlights */}
@@ -929,13 +945,14 @@ export function SiteClientView({ org, proSiteData, theme, presentation, contact,
                     <div className="flex gap-3 flex-wrap">
                       {(socialLinks.activePlatforms || []).filter((platform: string) => socialLinks.visibility?.[platform]?.site).map((platform: string, i: number) => {
                         const Icon = SOCIAL_ICONS[platform] || Globe;
-                        const val = platform === "whatsapp" ? (contact?.phone || socialLinks.values?.[platform]) : socialLinks.values?.[platform];
+                        const val = platform === "whatsapp" ? (org.settings?.phone_whatsapp || contact?.whatsapp || contact?.phone || socialLinks.values?.[platform]) : socialLinks.values?.[platform];
 
                         const getHref = (p: string, v: string) => {
                           if (!v) return "#";
                           if (p === "whatsapp") {
                             let number = v.replace(/\D/g, "");
-                            if (number.length === 10 || number.length === 11) number = `55${number}`;
+                            if (!number) return "#";
+                            if (!number.startsWith("55") || number.length < 12) number = `55${number}`;
                             return `https://wa.me/${number}`;
                           }
                           if (p === "instagram") return v.includes("instagram.com") ? v : `https://instagram.com/${v.replace("@", "")}`;
@@ -964,7 +981,7 @@ export function SiteClientView({ org, proSiteData, theme, presentation, contact,
                 <div>
                   <h4 className="font-bold text-lg mb-4">Links Rápidos</h4>
                   <div className="flex flex-col gap-2 text-sm opacity-70">
-                    <a href="#sobre" className="hover:opacity-100 hover:translate-x-1 transition-all w-fit">Sobre</a>
+                    {hasHistory && <a href={sobreHref} className="hover:opacity-100 hover:translate-x-1 transition-all w-fit">Sobre</a>}
                     <a href="#servicos" className="hover:opacity-100 hover:translate-x-1 transition-all w-fit">Serviços</a>
                     {dbPackages.length > 0 && <a href="#pacotes" className="hover:opacity-100 hover:translate-x-1 transition-all w-fit">Pacotes</a>}
                     {professionals.length > 0 && <a href="#profissionais" className="hover:opacity-100 hover:translate-x-1 transition-all w-fit">Nossa Equipe</a>}

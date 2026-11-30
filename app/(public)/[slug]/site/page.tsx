@@ -60,8 +60,8 @@ export default async function ProfessionalSitePage({
   const socialLinks = (linkBio.social_links as any) || [];
 
   const presentation = proSiteData.presentation || {};
-  // Reutilizar banner do link na bio caso não exista hero próprio
-  presentation.heroImage = profileConfig.bannerImage || presentation.heroImage;
+  // Usa capa própria do site primeiro, com fallback para o banner global
+  presentation.heroImage = presentation.heroImage || profileConfig.bannerImage;
 
   const services = proSiteData.services || { servicesList: [] };
 

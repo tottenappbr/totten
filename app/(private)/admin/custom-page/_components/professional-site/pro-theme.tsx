@@ -44,7 +44,7 @@ export function ProTheme({ data, onChange }: any) {
           <Label className="text-foreground font-medium">1. Formato do Cabeçalho</Label>
           <p className="text-xs text-muted-foreground -mt-1 mb-1">Escolha o alinhamento principal do topo do seu site.</p>
           <div className="flex flex-col gap-3 w-full md:w-2/3">
-            <label className={cn("flex items-center justify-between p-3 border rounded-full cursor-pointer transition-colors", (data.headerStyle || "center") === "center" ? "border-foreground bg-foreground/5" : "border-border/50 hover:border-foreground/30")}>
+            <label className={cn("flex items-center justify-between p-3 border rounded-xl cursor-pointer transition-colors", (data.headerStyle || "center") === "center" ? "border-foreground bg-foreground/5" : "border-border/50 hover:border-foreground/30")}>
               <span className="text-sm font-medium text-foreground">Centralizado</span>
               <input
                 type="radio"
@@ -54,7 +54,7 @@ export function ProTheme({ data, onChange }: any) {
                 className="w-4 h-4 cursor-pointer accent-foreground"
               />
             </label>
-            <label className={cn("flex items-center justify-between p-3 border rounded-full cursor-pointer transition-colors", data.headerStyle === "left" ? "border-foreground bg-foreground/5" : "border-border/50 hover:border-foreground/30")}>
+            <label className={cn("flex items-center justify-between p-3 border rounded-xl cursor-pointer transition-colors", data.headerStyle === "left" ? "border-foreground bg-foreground/5" : "border-border/50 hover:border-foreground/30")}>
               <span className="text-sm font-medium text-foreground">Alinhado à Esquerda</span>
               <input
                 type="radio"
@@ -78,7 +78,7 @@ export function ProTheme({ data, onChange }: any) {
                 key={theme.id}
                 onClick={() => handleThemeChange(theme)}
                 className={cn(
-                  "relative flex flex-col items-center gap-2 rounded-full border-2 p-2 transition-all outline-none",
+                  "relative flex flex-col items-center gap-2 rounded-2xl border-2 p-2 transition-all outline-none",
                   data.id === theme.id
                     ? "border-primary bg-primary/5"
                     : "border-border/50 bg-card hover:border-primary/50",

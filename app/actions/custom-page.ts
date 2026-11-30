@@ -78,15 +78,34 @@ export async function updateCustomPageAction(data: {
     if (!allowed) {
       return { success: false, error: CUSTOM_PAGE_PLAN_ERROR };
     }
-    await CustomPageService.updateCustomPage(admin.organizationId, data);
-    
-    // Revalida a rota para atualizar na UI e no site público futuramente
-    revalidatePath("/admin/custom-page");
+    const { slug, previousSlug } = await CustomPageService.updateCustomPage(
+      admin.organizationId,
+      data,
+    );
 
-    return { success: true };
+    // Revalida o painel e as rotas públicas atuais/anteriores
+    revalidatePath("/admin/custom-page");
+    if (slug) {
+      revalidatePath(`/${slug}`);
+      revalidatePath(`/${slug}/site`);
+      revalidatePath(`/${slug}/agendar`);
+    }
+    if (previousSlug && previousSlug !== slug) {
+      revalidatePath(`/${previousSlug}`);
+      revalidatePath(`/${previousSlug}/site`);
+      revalidatePath(`/${previousSlug}/agendar`);
+    }
+
+    return { success: true, slug };
   } catch (error: any) {
     if (error.name === "AuthError" || error.message === "Não autorizado") {
       return { success: false, error: "Sessão expirada. Faça login novamente." };
+    }
+    if (
+      typeof error?.message === "string" &&
+      (error.message.includes("endereço") || error.message.includes("slug"))
+    ) {
+      return { success: false, error: error.message };
     }
     console.error("[ACTION updateCustomPageAction]", error);
     return { success: false, error: "Erro interno ao atualizar página personalizada." };
