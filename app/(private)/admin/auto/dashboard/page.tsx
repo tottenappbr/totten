@@ -1,10 +1,18 @@
 import { requireAuth } from "@/lib/auth";
-import { getTenantPrisma } from "@/lib/prisma";
+import { getTenantPrisma, prisma as basePrisma } from "@/lib/prisma";
 import { AdminHeader } from "@/app/(private)/admin/_components/admin-header";
 import { AutoDashboardClient } from "./auto-dashboard-client";
 import { AppointmentStatus } from "@prisma/client";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import { PlanUpgradeGate } from "@/app/(private)/admin/_components/plan-upgrade-gate";
+import { runAppointmentLifecycleChecks } from "@/lib/server/services/appointments/appointment-lifecycle.service";
+import {
+  mergeWhatsAppAutomationConfig,
+  type WhatsAppAutomationConfig,
+} from "@/lib/server/integrations/whatsapp/types";
+import { hasValidBioLinks, hasValidProSite } from "@/lib/custom-page-utils";
+
+export const dynamic = "force-dynamic";
 
 export const metadata = {
   title: "Dashboard de Autoatendimento | Totten",
@@ -27,18 +35,14 @@ export default async function AutoDashboardPage() {
     );
   }
 
-  const prisma = getTenantPrisma(admin.organizationId);
+  await runAppointmentLifecycleChecks(admin.organizationId).catch((err) =>
+    console.error("[AutoDashboardPage] Erro ao executar lifecycle:", err)
+  );
 
-  // Timezone São Paulo
+  const prisma = getTenantPrisma(admin.organizationId);
   const now = new Date();
-  const todayStr = now.toLocaleDateString("en-US", {
-    timeZone: "America/Sao_Paulo",
-  });
-  const startOfDay = new Date(`${todayStr} 00:00:00 GMT-0300`);
-  const tomorrow = new Date(startOfDay.getTime() + 24 * 60 * 60 * 1000);
   const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1);
 
-  // Buscas no banco
   const [
     totalSelfService,
     pendingRequests,
@@ -46,8 +50,12 @@ export default async function AutoDashboardPage() {
     paidPixAppointments,
     recentPending,
     orgSettings,
+    organization,
+    onlineServicesCount,
+    onlinePackagesCount,
+    openWorkingHoursCount,
+    activeProfessionalsCount,
   ] = await Promise.all([
-    // Total de agendamentos criados via Autoatendimento
     prisma.appointment.count({
       where: {
         organization_id: admin.organizationId,
@@ -56,14 +64,12 @@ export default async function AutoDashboardPage() {
         },
       },
     }),
-    // Solicitações pendentes
     prisma.appointment.count({
       where: {
         organization_id: admin.organizationId,
         status: AppointmentStatus.SOLICITADO,
       },
     }),
-    // Confirmados / Realizados vindos de autoatendimento
     prisma.appointment.count({
       where: {
         organization_id: admin.organizationId,
@@ -73,7 +79,6 @@ export default async function AutoDashboardPage() {
         status: { in: [AppointmentStatus.CONFIRMADO, AppointmentStatus.REALIZADO] },
       },
     }),
-    // Agendamentos pagos com Pix Mercado Pago neste mês (Agregação nativa)
     prisma.appointment.aggregate({
       where: {
         organization_id: admin.organizationId,
@@ -84,28 +89,75 @@ export default async function AutoDashboardPage() {
         snapshot_service_price: true,
       },
     }),
-    // Lista de solicitações pendentes recentes para ação rápida
     prisma.appointment.findMany({
       where: {
         organization_id: admin.organizationId,
         status: AppointmentStatus.SOLICITADO,
       },
       include: {
-        client: true,
-        service: true,
-        professional: true,
+        client: {
+          select: {
+            id: true,
+            name: true,
+            phone_whatsapp: true,
+          },
+        },
+        service: {
+          select: {
+            name: true,
+          },
+        },
+        professional: {
+          select: {
+            display_name: true,
+          },
+        },
       },
       orderBy: { date_time: "asc" },
       take: 6,
     }),
-    // Configurações do autoatendimento (Mercado Pago, Pix, etc.)
     prisma.settings.findUnique({
       where: { organization_id: admin.organizationId },
       select: {
         pix_payment_type: true,
         mp_user_id: true,
+        mp_access_token: true,
         require_prepayment: true,
         pix_key: true,
+        pix_expiration_minutes: true,
+        show_packages: true,
+        whatsapp_automation_config: true,
+      },
+    }),
+    basePrisma.organization.findUnique({
+      where: { id: admin.organizationId },
+      select: {
+        slug: true,
+        name: true,
+        link_bio: {
+          select: {
+            profile_image_url: true,
+            logo_url: true,
+            profile_config: true,
+            social_links: true,
+            professional_site_config: true,
+          },
+        },
+      },
+    }),
+    prisma.service.count({
+      where: { active: true, available_online: true },
+    }),
+    prisma.packageTemplate.count({
+      where: { active: true, available_online: true },
+    }),
+    prisma.workingHour.count({
+      where: { is_open: true },
+    }),
+    basePrisma.admin.count({
+      where: {
+        active: true,
+        organizations: { some: { id: admin.organizationId } },
       },
     }),
   ]);
@@ -113,9 +165,36 @@ export default async function AutoDashboardPage() {
   const totalPixDepositsMonth =
     Number(paidPixAppointments._sum.snapshot_service_price || 0) / 2;
 
-  const conversionRate = totalSelfService > 0
-    ? Math.round((approvedSelfService / totalSelfService) * 100)
-    : 0;
+  const conversionRate =
+    totalSelfService > 0
+      ? Math.round((approvedSelfService / totalSelfService) * 100)
+      : 0;
+
+  const linkBio = organization?.link_bio;
+  const profileConfig = (linkBio?.profile_config as any) || {};
+  const socialLinks = (linkBio?.social_links as any) || {};
+  const proSiteConfig = (linkBio?.professional_site_config as any) || {};
+
+  const globalReady = Boolean(
+    organization?.name &&
+      organization.name.trim().length >= 3 &&
+      (linkBio?.profile_image_url?.trim() || linkBio?.logo_url?.trim())
+  );
+  const showPackages = orgSettings?.show_packages ?? true;
+  const bookingReady =
+    globalReady &&
+    onlineServicesCount > 0 &&
+    !(showPackages && onlinePackagesCount === 0) &&
+    activeProfessionalsCount > 0;
+  const bioReady = globalReady && hasValidBioLinks(socialLinks?.links);
+  const siteReady =
+    globalReady && hasValidProSite(proSiteConfig, profileConfig?.bannerImage);
+
+  const waConfig = mergeWhatsAppAutomationConfig(
+    (orgSettings?.whatsapp_automation_config as Partial<WhatsAppAutomationConfig> | null) || null
+  );
+  const clientRules = Object.values(waConfig.client);
+  const proRules = Object.values(waConfig.professional);
 
   const data = {
     metrics: {
@@ -126,9 +205,34 @@ export default async function AutoDashboardPage() {
       totalPixDepositsMonth,
     },
     settings: {
-      isMercadoPagoActive: !!(orgSettings?.mp_user_id && orgSettings?.pix_payment_type === "MERCADO_PAGO"),
+      isMercadoPagoActive: Boolean(
+        (orgSettings?.mp_user_id || orgSettings?.mp_access_token) &&
+          orgSettings?.pix_payment_type === "MERCADO_PAGO"
+      ),
       requirePrepayment: orgSettings?.require_prepayment ?? true,
       pixKey: orgSettings?.pix_key || "",
+      pixExpirationMinutes: orgSettings?.pix_expiration_minutes ?? 20,
+    },
+    channels: {
+      slug: organization?.slug || "",
+      globalReady,
+      bookingReady,
+      bioReady,
+      siteReady,
+      hasOpenSchedule: openWorkingHoursCount > 0,
+      onlineServicesCount,
+      onlinePackagesCount,
+    },
+    whatsappAuto: {
+      connectionStatus: waConfig.connection.status,
+      clientActiveCount: clientRules.filter((r) => r.enabled).length,
+      clientTotalCount: clientRules.length,
+      professionalActiveCount: proRules.filter((r) => r.enabled).length,
+      professionalTotalCount: proRules.length,
+      reminderEnabled: waConfig.client.reminder.enabled,
+      reminderHoursBefore: waConfig.client.reminder.hoursBefore,
+      confirmationEnabled: waConfig.client.confirmation.enabled,
+      birthdayEnabled: waConfig.client.birthday.enabled,
     },
     recentPending: JSON.parse(JSON.stringify(recentPending)),
   };
@@ -136,7 +240,7 @@ export default async function AutoDashboardPage() {
   return (
     <>
       <AdminHeader title="Dashboard de Autoatendimento" />
-      <div className="flex-1 overflow-y-auto p-4 md:p-6 lg:p-8 bg-background">
+      <div className="flex flex-col gap-6 p-4 md:p-6 max-w-400 mx-auto w-full pb-24 md:pb-6 relative animate-in fade-in duration-500 min-h-[calc(100vh-100px)]">
         <AutoDashboardClient initialData={data} />
       </div>
     </>

@@ -26,8 +26,8 @@ export default async function WhatsAppAutoPage() {
   return (
     <>
       <AdminHeader title="WhatsApp Automático" />
-      <div className="flex flex-col gap-6 p-4 md:p-6 max-w-400 mx-auto w-full pb-24 md:pb-6 relative animate-in fade-in duration-500 min-h-[calc(100vh-100px)]">
-        <WhatsAppAutomationView />
+      <div className="flex flex-col gap-6 p-4 md:p-6 max-w-400 mx-auto w-full pb-36 md:pb-12 relative animate-in fade-in duration-500 min-h-[calc(100vh-100px)]">
+        <WhatsAppAutomationView useMobileBottomNav />
       </div>
     </>
   );

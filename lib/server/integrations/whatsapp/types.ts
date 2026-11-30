@@ -59,61 +59,61 @@ export const DEFAULT_WHATSAPP_AUTOMATION_CONFIG: WhatsAppAutomationConfig = {
     confirmation: {
       enabled: false,
       template:
-        "Olá [nome_cliente]! Seu agendamento de [nome_servicos] foi confirmado para [data_agendamento] às [hora_agendamento] com [nome_profissional] em [nome_empresa].",
+        "Olá {nome_cliente}! Seu agendamento de {nome_servicos} foi confirmado para {data_agendamento} às {hora_agendamento} com {nome_profissional} em {nome_empresa}.",
     },
     rescheduled: {
       enabled: false,
       template:
-        "Olá [nome_cliente], seu agendamento de [nome_servicos] foi remarcado para [data_agendamento] às [hora_agendamento] com [nome_profissional].",
+        "Olá {nome_cliente}, seu agendamento de {nome_servicos} foi remarcado para {data_agendamento} às {hora_agendamento} com {nome_profissional}.",
     },
     cancelled: {
       enabled: false,
       template:
-        "Olá [nome_cliente], informamos que seu agendamento do dia [data_agendamento] às [hora_agendamento] em [nome_empresa] foi cancelado.",
+        "Olá {nome_cliente}, informamos que seu agendamento do dia {data_agendamento} às {hora_agendamento} em {nome_empresa} foi cancelado.",
     },
     reminder: {
       enabled: false,
       hoursBefore: 2,
       template:
-        "Olá [nome_cliente]! Lembramos do seu atendimento de [nome_servicos] hoje às [hora_agendamento] com [nome_profissional]. Endereço: [endereco_empresa].",
+        "Olá {nome_cliente}! Lembramos do seu atendimento de {nome_servicos} hoje às {hora_agendamento} com {nome_profissional}. Endereço: {endereco_empresa}.",
     },
     noShow: {
       enabled: false,
       template:
-        "Olá [nome_cliente], notamos que você não pôde comparecer ao atendimento de [nome_servicos] em [data_agendamento]. Caso queira remarcar, estamos à disposição!",
+        "Olá {nome_cliente}, notamos que você não pôde comparecer ao atendimento de {nome_servicos} em {data_agendamento}. Caso queira remarcar, estamos à disposição!",
     },
     completed: {
       enabled: false,
       template:
-        "Obrigado pela visita, [nome_cliente]! Esperamos que tenha gostado do atendimento de [nome_servicos] em [nome_empresa].",
+        "Obrigado pela visita, {nome_cliente}! Esperamos que tenha gostado do atendimento de {nome_servicos} em {nome_empresa}.",
     },
     reactivationInvite: {
       enabled: false,
       daysAfterLastAppointment: 15,
       template:
-        "Olá [nome_cliente], sentimos sua falta em [nome_empresa]! Que tal agendar seu próximo horário? Acesse: [link_agendamento]",
+        "Olá {nome_cliente}, sentimos sua falta em {nome_empresa}! Que tal agendar seu próximo horário? Acesse: {link_agendamento}",
     },
     birthday: {
       enabled: false,
       template:
-        "Olá [nome_cliente]! Hoje é um dia especial, e não poderíamos deixar de desejar um *Feliz Aniversário!* — [nome_empresa]",
+        "Olá {nome_cliente}! Hoje é um dia especial, e não poderíamos deixar de desejar um *Feliz Aniversário!* — {nome_empresa}",
     },
   },
   professional: {
     newBooking: {
       enabled: false,
       template:
-        "Novo agendamento: [nome_cliente] ([whatsapp_cliente]) marcou [nome_servicos] para [data_agendamento] às [hora_agendamento].",
+        "Novo agendamento: {nome_cliente} ({whatsapp_cliente}) marcou {nome_servicos} para {data_agendamento} às {hora_agendamento}.",
     },
     rescheduled: {
       enabled: false,
       template:
-        "Agendamento remarcado: [nome_cliente] alterou [nome_servicos] para [data_agendamento] às [hora_agendamento].",
+        "Agendamento remarcado: {nome_cliente} alterou {nome_servicos} para {data_agendamento} às {hora_agendamento}.",
     },
     cancelled: {
       enabled: false,
       template:
-        "Agendamento cancelado: [nome_cliente] cancelou o horário de [data_agendamento] às [hora_agendamento].",
+        "Agendamento cancelado: {nome_cliente} cancelou o horário de {data_agendamento} às {hora_agendamento}.",
     },
   },
 };
