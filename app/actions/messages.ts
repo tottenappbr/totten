@@ -121,6 +121,7 @@ export async function updateWhatsAppAutomationConfigAction(
     }
 
     revalidatePath("/admin/settings");
+    revalidatePath("/admin/whatsapp-auto");
     return {
       success: true,
       config: normalized,

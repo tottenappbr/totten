@@ -8,6 +8,7 @@ export type WhatsAppAutomationEventKey =
   | "client_no_show"
   | "client_completed"
   | "client_reactivation"
+  | "client_birthday"
   | "pro_new_booking"
   | "pro_rescheduled"
   | "pro_cancelled";
@@ -39,6 +40,7 @@ export interface WhatsAppAutomationConfig {
     noShow: WhatsAppClientRuleConfig;
     completed: WhatsAppClientRuleConfig;
     reactivationInvite: WhatsAppClientReactivationConfig;
+    birthday: WhatsAppClientRuleConfig;
   };
   professional: {
     newBooking: WhatsAppClientRuleConfig;
@@ -90,6 +92,11 @@ export const DEFAULT_WHATSAPP_AUTOMATION_CONFIG: WhatsAppAutomationConfig = {
       daysAfterLastAppointment: 15,
       template:
         "Olá [nome_cliente], sentimos sua falta em [nome_empresa]! Que tal agendar seu próximo horário? Acesse: [link_agendamento]",
+    },
+    birthday: {
+      enabled: false,
+      template:
+        "Olá [nome_cliente]! Hoje é um dia especial, e não poderíamos deixar de desejar um *Feliz Aniversário!* — [nome_empresa]",
     },
   },
   professional: {
@@ -165,6 +172,10 @@ export function mergeWhatsAppAutomationConfig(
       reactivationInvite: {
         ...DEFAULT_WHATSAPP_AUTOMATION_CONFIG.client.reactivationInvite,
         ...(raw.client?.reactivationInvite || {}),
+      },
+      birthday: {
+        ...DEFAULT_WHATSAPP_AUTOMATION_CONFIG.client.birthday,
+        ...(raw.client?.birthday || {}),
       },
     },
     professional: {

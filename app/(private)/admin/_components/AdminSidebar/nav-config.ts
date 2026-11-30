@@ -130,7 +130,7 @@ export const autoatendimentoSubItems: SubNavItem[] = [
     icon: LinkAlt as BoxIcon,
     active: true,
   },
-  { title: "WhatsApp Automático", href: "/admin/whatsapp-auto", active: false },
+  { title: "WhatsApp Automático", href: "/admin/whatsapp-auto", active: true },
 ];
 
 /** Financeiro — visão geral → movimentações → contas a receber → relatórios → projeção → configuração. */
