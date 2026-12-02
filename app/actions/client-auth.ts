@@ -5,20 +5,9 @@ import { cookies } from "next/headers";
 import * as jose from "jose";
 import { normalizeBrazilPhone, normalizeCpf } from "@/lib/phone-utils";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
-import nodemailer from "nodemailer";
+import { Resend } from "resend";
 
 const JWT_SECRET = process.env.JWT_SECRET || "totten-super-secret-key-123";
-
-// Conexão do SMTP (use os dados do seu provedor de email)
-const transporter = nodemailer.createTransport({
-  host: process.env.SMTP_HOST || "smtp.resend.com",
-  port: parseInt(process.env.SMTP_PORT || "465"),
-  secure: process.env.SMTP_SECURE === "true", // true para 465, false para outras portas
-  auth: {
-    user: process.env.SMTP_USER || "resend",
-    pass: process.env.SMTP_PASS || "re_...", // Substituir no .env
-  },
-});
 
 export async function sendClientOtp(email: string, orgSlug: string) {
   try {
@@ -76,14 +65,23 @@ export async function sendClientOtp(email: string, orgSlug: string) {
     }
 
     try {
-      await transporter.sendMail(mailOptions);
+      const resend = new Resend(process.env.RESEND_API_KEY);
+      const { error } = await resend.emails.send({
+        from: process.env.SMTP_FROM || "Totten <noreply@totten.com.br>",
+        to: mailOptions.to,
+        subject: mailOptions.subject,
+        html: mailOptions.html,
+      });
+      if (error) {
+        throw new Error(error.message || "Falha no envio via Resend");
+      }
     } catch (err: any) {
-      console.error("[sendClientOtp] Erro ao enviar email via SMTP:", err);
+      console.error("[sendClientOtp] Erro ao enviar email via Resend:", err);
       const isDev = process.env.NODE_ENV !== "production";
       return {
         success: false,
         message: isDev
-          ? `Falha no envio de e-mail (SMTP): ${err?.message || "Verifique o serviço e as credenciais no .env"}`
+          ? `Falha no envio de e-mail (Resend): ${err?.message || "Verifique a RESEND_API_KEY no .env"}`
           : "Não foi possível enviar o código por e-mail no momento. Verifique se o endereço está correto ou tente novamente em instantes.",
       };
     }

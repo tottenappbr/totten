@@ -7,7 +7,11 @@
     "build": "prisma generate && next build --webpack",
     "start": "next start",
     "lint": "eslint .",
-    "postinstall": "prisma generate"
+    "postinstall": "prisma generate",
+    "cf:build": "opennextjs-cloudflare build",
+    "cf:preview": "opennextjs-cloudflare build && opennextjs-cloudflare preview",
+    "cf:deploy": "opennextjs-cloudflare build && opennextjs-cloudflare deploy",
+    "cf:typegen": "wrangler types --env-interface CloudflareEnv cloudflare-env.d.ts"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1106.0",
@@ -26,6 +30,9 @@
     "@fullcalendar/timegrid": "^6.1.21",
     "@hookform/resolvers": "^3.10.0",
     "@lottiefiles/dotlottie-react": "^0.19.16",
+    "@neondatabase/serverless": "^1.2.2",
+    "@opennextjs/cloudflare": "^1.20.19",
+    "@prisma/adapter-neon": "6.19.3",
     "@prisma/client": "^6.19.3",
     "@radix-ui/react-accordion": "1.2.12",
     "@radix-ui/react-alert-dialog": "1.1.15",
@@ -101,9 +108,10 @@
     "@types/react": "19.2.14",
     "@types/react-dom": "19.2.3",
     "postcss": "^8.5.19",
-    "prisma": "6.4.1",
+    "prisma": "6.19.3",
     "tailwindcss": "^4.3.3",
     "tw-animate-css": "1.3.3",
-    "typescript": "5.7.3"
+    "typescript": "5.7.3",
+    "wrangler": "^4.169.1"
   }
 }
