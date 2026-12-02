@@ -88,6 +88,7 @@ export function NavCollapsibleGroup({
                   {subItem.active ? (
                     <Link
                       href={subItem.href}
+                      prefetch={false}
                       onClick={onNavigate}
                       className={cn(
                         "flex items-center gap-2.5 px-2.5 py-2 rounded-lg text-xs font-medium cursor-pointer transition-colors",
@@ -158,7 +159,7 @@ export function NavCollapsibleGroup({
                   )}
                 >
                   {subItem.active ? (
-                    <Link href={subItem.href} onClick={onNavigate}>
+                    <Link href={subItem.href} prefetch={false} onClick={onNavigate}>
                       <span className="text-xs">{subItem.title}</span>
                     </Link>
                   ) : (

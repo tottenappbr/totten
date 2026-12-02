@@ -48,7 +48,7 @@ export function AgendaFilters({ filters, onFiltersChange }: AgendaFiltersProps) 
   const { data: servicesResponse } = useSWR<any>("services?active=true", apiClient);
   const services = Array.isArray(servicesResponse) ? servicesResponse : servicesResponse?.data || [];
 
-  const { data: clientsResponse } = useSWR<any>("clients?limit=1000&active=true", apiClient);
+  const { data: clientsResponse } = useSWR<any>("clients?active=true&limit=1000", apiClient);
   const clients = Array.isArray(clientsResponse) ? clientsResponse : clientsResponse?.data || [];
 
   const { data: settings } = useSWR<any>("settings", apiClient);

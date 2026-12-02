@@ -107,7 +107,7 @@ export function SidebarPlanCard({
 
   return (
     <div className="px-3 py-1.5 w-full">
-      <Link href="/admin/plan" onClick={onNavigate} className="block w-full">
+      <Link href="/admin/plan" prefetch={false} onClick={onNavigate} className="block w-full">
         <motion.div
           className={cn(
             "group relative flex w-full items-center justify-between overflow-hidden rounded-xl p-2.5 backdrop-blur-xl transition-all duration-300 ease-in-out hover:shadow-xs",

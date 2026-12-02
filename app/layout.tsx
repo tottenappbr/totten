@@ -1,7 +1,6 @@
 // app/layout.tsx
 import type { Metadata, Viewport } from "next";
 import { Inter, Playfair_Display, Philosopher } from "next/font/google";
-import { Analytics } from "@vercel/analytics/next";
 import { Toaster } from "sonner";
 import { ThemeProvider } from "@/components/theme-provider";
 import { SessionProvider } from "@/components/session-provider";
@@ -95,8 +94,6 @@ export default function RootLayout({
               {children}
               {/* Toaster é um componente para exibir notificações ao usuário */}
               <Toaster position="top-right" richColors />
-              {/* Analytics é um componente para rastreamento de análises, como o Vercel Analytics */}
-              <Analytics />
               {/* ThemeProvider é um componente para gerenciar o tema da aplicação */}
             </ThemeProvider>
             {/* SWRProvider é um componente para gerenciar o estado da aplicação */}

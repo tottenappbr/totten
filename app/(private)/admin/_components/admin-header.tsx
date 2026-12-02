@@ -60,7 +60,7 @@ export function AdminHeader({
           size="sm"
           className="group h-8 sm:h-9 gap-2 font-medium text-xs sm:text-sm shadow-sm border border-border/50 bg-primary/5 hover:bg-primary/10 text-primary transition-all"
         >
-          <Link href={slug ? `/totem/idle?slug=${slug}` : "/totem/idle"}>
+          <Link href={slug ? `/totem/idle?slug=${slug}` : "/totem/idle"} prefetch={false}>
             <span className="relative flex items-center justify-center w-4 h-4">
               <CheckShield
                 size="base"

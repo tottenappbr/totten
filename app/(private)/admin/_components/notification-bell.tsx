@@ -96,13 +96,13 @@ export function NotificationBell() {
     }
   }, [readIdsKey, lastReadKey, prefsKey]);
 
-  // Polling leve a cada 30 segundos
+  // Polling leve a cada 60 segundos
   const { data: response, isLoading } = useSWR(
     "admin/notifications",
     getNotificationsAction,
     {
-      refreshInterval: 30000,
-      dedupingInterval: 15000,
+      refreshInterval: 60000,
+      dedupingInterval: 30000,
       revalidateOnFocus: true,
     },
   );
@@ -359,6 +359,7 @@ export function NotificationBell() {
                     <div className="mt-2 flex items-center justify-between">
                       <Link
                         href={item.actionUrl}
+                        prefetch={false}
                         onClick={(e) => {
                           e.stopPropagation();
                           handleMarkAsRead(item.id);
@@ -392,6 +393,7 @@ export function NotificationBell() {
       >
         <Link
           href="/admin/settings"
+          prefetch={false}
           onClick={() => setOpen(false)}
           className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground hover:text-foreground transition-colors"
         >

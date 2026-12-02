@@ -171,6 +171,7 @@ export function AdminSidebar({
       <SidebarHeader className="py-4 group-data-[collapsible=icon]:py-4 px-4 group-data-[collapsible=icon]:px-0 border-none">
         <Link
           href="/admin/dashboard"
+          prefetch={false}
           className="flex items-center gap-3 group-data-[collapsible=icon]:justify-center"
           onClick={closeMobile}
         >
@@ -229,6 +230,7 @@ export function AdminSidebar({
                       >
                         <Link
                           href="/admin/master"
+                          prefetch={false}
                           onClick={closeMobile}
                           className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
                         >
@@ -260,6 +262,7 @@ export function AdminSidebar({
                     >
                       <Link
                         href="/admin/dashboard"
+                        prefetch={false}
                         onClick={closeMobile}
                         className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
                       >
@@ -292,6 +295,7 @@ export function AdminSidebar({
                           {item.active ? (
                             <Link
                               href={item.href}
+                              prefetch={false}
                               onClick={closeMobile}
                               className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
                             >
@@ -373,6 +377,7 @@ export function AdminSidebar({
                           >
                             <Link
                               href="/admin/finance/dashboard"
+                              prefetch={false}
                               onClick={closeMobile}
                               className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
                             >
@@ -419,6 +424,7 @@ export function AdminSidebar({
                         >
                           <Link
                             href="/admin/loyalty"
+                            prefetch={false}
                             onClick={closeMobile}
                             className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
                           >
@@ -452,6 +458,7 @@ export function AdminSidebar({
                           >
                             <Link
                               href="/admin/auto/dashboard"
+                              prefetch={false}
                               onClick={closeMobile}
                               className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
                             >
