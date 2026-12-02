@@ -40,7 +40,7 @@ export async function sendClientOtp(email: string, orgSlug: string) {
       },
     });
 
-    // Disparar e-mail
+    // Dispara e-mail
     const mailOptions = {
       from: process.env.SMTP_FROM || '"Sistema de Agendamento" <no-reply@seu-dominio.com>',
       to: email,
