@@ -1,12 +1,19 @@
 import { Resend } from "resend";
 import crypto from "crypto";
 
-const resend = new Resend(process.env.RESEND_API_KEY);
+function getResendClient(): Resend {
+  const apiKey = process.env.RESEND_API_KEY;
+  if (!apiKey) {
+    throw new Error("RESEND_API_KEY não configurada");
+  }
+  return new Resend(apiKey);
+}
 
 export async function sendVerificationEmail(email: string, token: string) {
   const verificationUrl = `${process.env.NEXTAUTH_URL}/verify-email?token=${token}`;
 
   try {
+    const resend = getResendClient();
     await resend.emails.send({
       from: "Totten <noreply@totten.com.br>",
       to: email,
@@ -46,6 +53,7 @@ export async function sendPasswordResetEmail(
   tempPassword: string,
 ) {
   try {
+    const resend = getResendClient();
     await resend.emails.send({
       from: "Totten <noreply@totten.com.br>",
       to: email,
@@ -106,6 +114,7 @@ export async function sendClosingReportEmail(
   const colorSaldo = data.saldo >= 0 ? "#10b981" : "#ef4444"; // Verde se positivo, Vermelho se negativo
 
   try {
+    const resend = getResendClient();
     await resend.emails.send({
       from: "Totten <noreply@totten.com.br>", // Dica: use o e-mail verificado no Resend
       to: email,
