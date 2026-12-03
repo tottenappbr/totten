@@ -4,6 +4,7 @@ import { ClientAgendarView } from "./client-agendar-view";
 import { getClientSession } from "@/app/actions/client-auth";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import { PublicPageConfiguring } from "@/components/public-page-configuring";
+import { isValidPublicSlug } from "@/lib/custom-page-utils";
 
 export const dynamic = "force-dynamic";
 
@@ -14,7 +15,7 @@ export default async function AgendarPage({
 }) {
   const { slug } = await params;
 
-  if (!slug) return notFound();
+  if (!isValidPublicSlug(slug)) return notFound();
 
   const clientId = await getClientSession(slug);
 

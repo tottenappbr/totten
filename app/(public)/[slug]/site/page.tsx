@@ -4,7 +4,7 @@ import { SiteClientView } from "./site-client-view";
 import { getClientSession } from "@/app/actions/client-auth";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import { PublicPageConfiguring } from "@/components/public-page-configuring";
-import { hasValidProSite, normalizeFontFamily } from "@/lib/custom-page-utils";
+import { hasValidProSite, isValidPublicSlug, normalizeFontFamily } from "@/lib/custom-page-utils";
 
 export default async function ProfessionalSitePage({
   params,
@@ -13,7 +13,7 @@ export default async function ProfessionalSitePage({
 }) {
   const { slug } = await params;
 
-  if (!slug) return notFound();
+  if (!isValidPublicSlug(slug)) return notFound();
 
   // Find organization by slug with all required nested data for the site
   const org = await prisma.organization.findUnique({

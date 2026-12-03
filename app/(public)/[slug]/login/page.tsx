@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import { ClientLoginView } from "./client-login-view";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
+import { isValidPublicSlug } from "@/lib/custom-page-utils";
 
 export default async function ClientLoginPage({
   params,
@@ -11,7 +12,7 @@ export default async function ClientLoginPage({
 }) {
   const { slug } = await params;
 
-  if (!slug) return notFound();
+  if (!isValidPublicSlug(slug)) return notFound();
 
   // Busca a organização
   const org = await prisma.organization.findUnique({

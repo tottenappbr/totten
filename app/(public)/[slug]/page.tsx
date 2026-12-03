@@ -6,6 +6,7 @@ import { getOrganizationEntitlements } from "@/lib/server/services/subscription/
 import { PublicPageConfiguring } from "@/components/public-page-configuring";
 import {
   hasValidBioLinks,
+  isValidPublicSlug,
   normalizeExternalUrl,
   normalizeFontFamily,
   stripSocialHandle,
@@ -25,7 +26,7 @@ export default async function PublicLinkBioPage({
 }) {
   const { slug } = await params;
 
-  if (!slug) return notFound();
+  if (!isValidPublicSlug(slug)) return notFound();
 
   // Find organization by slug
   const org = await prisma.organization.findUnique({

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { ClientAreaView } from "./client-area-view";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
+import { isValidPublicSlug } from "@/lib/custom-page-utils";
 
 export default async function ClientAreaPage({
   params,
@@ -10,7 +11,7 @@ export default async function ClientAreaPage({
 }) {
   const { slug } = await params;
 
-  if (!slug) return notFound();
+  if (!isValidPublicSlug(slug)) return notFound();
 
   const org = await prisma.organization.findUnique({
     where: { slug },

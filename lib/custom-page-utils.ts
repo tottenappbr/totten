@@ -17,6 +17,20 @@ export const CUSTOM_PAGE_FONTS: CustomPageFontOption[] = [
 
 export const DEFAULT_FONT_FAMILY = "Inter, sans-serif";
 
+const PUBLIC_SLUG_REGEX = /^[a-z0-9-]+$/;
+
+/**
+ * Valida se o slug possui formato permitido antes de consultar o banco.
+ */
+export function isValidPublicSlug(slug?: string | null): slug is string {
+  return (
+    typeof slug === "string" &&
+    slug.length > 0 &&
+    slug.length <= 100 &&
+    PUBLIC_SLUG_REGEX.test(slug)
+  );
+}
+
 /**
  * Normaliza valores legados de fonte (ex: "Inter", "Noto Sans") para o valor completo usado pelo Select.
  */
