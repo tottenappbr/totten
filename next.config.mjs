@@ -69,6 +69,16 @@ const nextConfig = {
   images: {
     unoptimized: true,
   },
+  webpack: (config, { isServer }) => {
+    if (isServer) {
+      config.resolve.alias = {
+        ...config.resolve.alias,
+        "@react-pdf/renderer": false,
+        xlsx: false,
+      };
+    }
+    return config;
+  },
   async headers() {
     return [
       {

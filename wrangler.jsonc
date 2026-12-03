@@ -2,6 +2,7 @@
   "$schema": "./node_modules/wrangler/config-schema.json",
   "name": "totten",
   "main": ".open-next/worker.js",
+  "minify": true,
   "compatibility_date": "2026-11-27",
   "compatibility_flags": [
     "nodejs_compat",
