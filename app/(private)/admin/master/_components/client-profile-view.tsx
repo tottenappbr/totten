@@ -888,7 +888,7 @@ export function ClientProfileView({
                     </Select>
                   </div>
 
-                  {/* Nível de Acesso Liberado (Cortesia / Exceção) */}
+                  {/* Nível de Acesso Liberado (Exceção) */}
                   <div className="flex flex-col gap-1.5">
                     <label className="font-medium text-foreground">
                       Nível de Acesso Liberado (Exceção)

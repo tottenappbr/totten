@@ -35,7 +35,6 @@ export interface MyPlanData {
   adminRole: string;
   rawPlan: string | null;
   plan: OfficialPlan;
-  accessPlanOverride: OfficialPlan | null;
   effectivePlan: OfficialPlan;
   billingCycle: BillingCycle;
   subscriptionStatus: MyPlanStatus;
@@ -78,7 +77,6 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
           id: true,
           name: true,
           plan: true,
-          access_plan_override: true,
           billing_cycle: true,
           subscription_status: true,
           mp_subscription_id: true,
@@ -136,12 +134,8 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
     : subscriptionStatus === "TRIAL"
       ? "MEDIUM"
       : normalizePlan(org.plan);
-  const accessPlanOverride: OfficialPlan | null =
-    !isMasterExempt && org.access_plan_override
-      ? normalizePlan(org.access_plan_override)
-      : null;
   const effectivePlan: OfficialPlan =
-    subAccess.entitlements?.effectivePlan ?? accessPlanOverride ?? plan;
+    subAccess.entitlements?.effectivePlan ?? plan;
   const billingCycle: BillingCycle =
     org.billing_cycle === "yearly" ? "yearly" : "monthly";
 
@@ -191,7 +185,6 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
     adminRole: admin.role,
     rawPlan: org.plan,
     plan,
-    accessPlanOverride,
     effectivePlan,
     billingCycle,
     subscriptionStatus,
