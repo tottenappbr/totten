@@ -17,6 +17,15 @@ import {
   type OfficialPlan,
 } from "@/lib/plans";
 import {
+  ensureStripeCustomer,
+  getAppBaseUrl,
+  getStripeClient,
+  recordStripeInvoice,
+  syncStripeCheckoutSession,
+  syncStripeSubscriptionObject,
+  type StripeCheckoutPaymentMethod,
+} from "@/lib/stripe";
+import {
   checkOrganizationSubscription,
   type SubscriptionAccess,
 } from "@/lib/server/services/subscription/subscription-guard";
@@ -41,6 +50,15 @@ export interface MyPlanData {
   isBlocked: boolean;
   blockReason?: string;
   mpSubscriptionId: string | null;
+  stripeCustomerId: string | null;
+  stripeSubscriptionId: string | null;
+  billingProvider:
+    | "stripe_subscription"
+    | "stripe_pix"
+    | "mercadopago"
+    | "manual"
+    | "exempt"
+    | "none";
   isManagedManually: boolean;
   trialEndsAt: string | null;
   trialDaysLeft: number | null;
@@ -80,6 +98,8 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
           billing_cycle: true,
           subscription_status: true,
           mp_subscription_id: true,
+          stripe_customer_id: true,
+          stripe_subscription_id: true,
           trial_ends_at: true,
           current_period_end: true,
           created_at: true,
@@ -175,7 +195,23 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
   const due = computeDueStatus(org.current_period_end, subscriptionStatus, isMasterExempt);
 
   const isManagedManually =
-    subscriptionStatus === "ACTIVE" && !org.mp_subscription_id && !isMasterExempt;
+    subscriptionStatus === "ACTIVE" &&
+    !org.mp_subscription_id &&
+    !org.stripe_subscription_id &&
+    !org.stripe_customer_id &&
+    !isMasterExempt;
+
+  const billingProvider: MyPlanData["billingProvider"] = isMasterExempt
+    ? "exempt"
+    : org.stripe_subscription_id
+      ? "stripe_subscription"
+      : org.mp_subscription_id
+        ? "mercadopago"
+        : org.stripe_customer_id && subscriptionStatus === "ACTIVE"
+          ? "stripe_pix"
+          : isManagedManually
+            ? "manual"
+            : "none";
 
   return {
     organizationId: org.id,
@@ -191,6 +227,9 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
     isBlocked: subAccess.isBlocked,
     blockReason: subAccess.reason,
     mpSubscriptionId: org.mp_subscription_id,
+    stripeCustomerId: org.stripe_customer_id,
+    stripeSubscriptionId: org.stripe_subscription_id,
+    billingProvider,
     isManagedManually,
     trialEndsAt,
     trialDaysLeft,
@@ -213,7 +252,8 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
 
 export async function createSubscriptionCheckoutAction(
   planId: PlanType,
-  cycle: BillingCycle
+  cycle: BillingCycle,
+  paymentMethod: StripeCheckoutPaymentMethod = "subscription",
 ) {
   try {
     const admin = await getCurrentAdmin();
@@ -226,14 +266,23 @@ export async function createSubscriptionCheckoutAction(
       return { success: false, error: "Plano inválido selecionado." };
     }
 
+    const officialPlan = planId.toUpperCase() as OfficialPlan;
+    const priceAmount = PLAN_PRICES[officialPlan]?.[cycle];
+    if (!priceAmount || priceAmount <= 0) {
+      return { success: false, error: "Valor do plano inválido." };
+    }
+
     const currentOrg = await prisma.organization.findUnique({
       where: { id: admin.organizationId },
       select: {
         id: true,
+        name: true,
         plan: true,
         billing_cycle: true,
         subscription_status: true,
         mp_subscription_id: true,
+        stripe_customer_id: true,
+        stripe_subscription_id: true,
         current_period_end: true,
       },
     });
@@ -251,11 +300,15 @@ export async function createSubscriptionCheckoutAction(
       false,
     );
 
+    const hasRecurring = Boolean(
+      currentOrg.stripe_subscription_id || currentOrg.mp_subscription_id,
+    );
     if (
+      paymentMethod === "subscription" &&
       currentOrg.subscription_status === "ACTIVE" &&
-      Boolean(currentOrg.mp_subscription_id) &&
+      hasRecurring &&
       !due.isOverdue &&
-      currentNormalizedPlan === planId.toUpperCase() &&
+      currentNormalizedPlan === officialPlan &&
       currentCycle === cycle
     ) {
       return {
@@ -264,82 +317,99 @@ export async function createSubscriptionCheckoutAction(
       };
     }
 
-    const token = process.env.MP_PLATFORM_ACCESS_TOKEN;
-    if (!token) {
-      return {
-        success: false,
-        error: "Configuração do Mercado Pago da plataforma ausente (MP_PLATFORM_ACCESS_TOKEN).",
-      };
-    }
+    const stripe = getStripeClient();
+    const customerId = await ensureStripeCustomer(currentOrg, admin.email);
+    const baseUrl = getAppBaseUrl();
+    const unitAmount = Math.round(priceAmount * 100);
 
-    const rawAppUrl =
-      process.env.NEXTAUTH_URL ||
-      process.env.NEXT_PUBLIC_APP_URL ||
-      "https://www.totten.com.br";
-    const safeBaseUrl =
-      rawAppUrl.startsWith("https://") &&
-      !rawAppUrl.includes("localhost") &&
-      !rawAppUrl.includes("127.0.0.1")
-        ? rawAppUrl.replace(/\/$/, "")
-        : "https://www.totten.com.br";
+    const successUrl = `${baseUrl}/admin/plan?status=success&session_id={CHECKOUT_SESSION_ID}`;
+    const cancelUrl = `${baseUrl}/admin/plan?status=cancelled`;
 
-    const backUrl = `${safeBaseUrl}/admin/plan?status=success`;
+    const metadata = {
+      organizationId: currentOrg.id,
+      plan: officialPlan,
+      billingCycle: cycle,
+      paymentMethod,
+    };
 
-    // Modelo oficial com assinatura pendente e auto_recurring: retorna init_point sem exigir card_token_id
-    const response = await fetch("https://api.mercadopago.com/preapproval", {
-      method: "POST",
-      headers: {
-        Authorization: `Bearer ${token}`,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        reason: `${planConfig.name} - Totten`,
-        external_reference: `${admin.organizationId}|${planId.toUpperCase()}|${cycle}`,
-        payer_email: admin.email || undefined,
-        auto_recurring: {
-          frequency: cycle === "yearly" ? 12 : 1,
-          frequency_type: "months",
-          transaction_amount: planConfig.price,
-          currency_id: "BRL",
-        },
-        back_url: backUrl,
-        status: "pending",
-      }),
-    });
-
-    const data = await response.json();
-
-    if (!response.ok) {
-      console.error("[MP_SUBSCRIPTION_ERROR]", data);
-      return {
-        success: false,
-        error:
-          data.message ||
-          data.error ||
-          "Não foi possível iniciar o checkout de assinatura.",
-      };
-    }
+    const session =
+      paymentMethod === "pix"
+        ? await stripe.checkout.sessions.create({
+            mode: "payment",
+            customer: customerId,
+            locale: "pt-BR",
+            allowed_payment_method_types: ["pix"],
+            payment_method_options: {
+              pix: {
+                expires_after_seconds: 86400,
+              },
+            },
+            line_items: [
+              {
+                price_data: {
+                  currency: "brl",
+                  unit_amount: unitAmount,
+                  product_data: {
+                    name: `${planConfig.name} (${cycle === "yearly" ? "1 ano" : "30 dias"}) - Totten`,
+                  },
+                },
+                quantity: 1,
+              },
+            ],
+            payment_intent_data: {
+              metadata,
+            },
+            metadata,
+            success_url: successUrl,
+            cancel_url: cancelUrl,
+          })
+        : await stripe.checkout.sessions.create({
+            mode: "subscription",
+            customer: customerId,
+            locale: "pt-BR",
+            allow_promotion_codes: true,
+            line_items: [
+              {
+                price_data: {
+                  currency: "brl",
+                  unit_amount: unitAmount,
+                  recurring: {
+                    interval: cycle === "yearly" ? "year" : "month",
+                  },
+                  product_data: {
+                    name: `${planConfig.name} - Totten`,
+                  },
+                },
+                quantity: 1,
+              },
+            ],
+            subscription_data: {
+              metadata,
+            },
+            metadata,
+            success_url: successUrl,
+            cancel_url: cancelUrl,
+          });
 
     // Só atualiza a intenção imediatamente quando a conta ainda não está ACTIVE;
-    // se já está ativa, mantém o plano atual no banco até o Mercado Pago confirmar a nova assinatura.
+    // se já está ativa, mantém o plano atual no banco até a Stripe confirmar o pagamento.
     if (currentOrg.subscription_status !== "ACTIVE") {
       await prisma.organization.update({
         where: { id: admin.organizationId },
         data: {
-          plan: planId.toUpperCase(),
+          plan: officialPlan,
           billing_cycle: cycle,
         },
       });
     }
 
-    const initPoint = data.init_point;
-    if (!initPoint) {
-      return { success: false, error: "URL de checkout não retornada pelo Mercado Pago." };
+    if (!session.url) {
+      return { success: false, error: "URL de checkout não retornada pela Stripe." };
     }
 
     return {
       success: true,
-      initPoint,
+      initPoint: session.url,
     };
   } catch (error: any) {
     console.error("[CREATE_SUBSCRIPTION_CHECKOUT_EXCEPTION]", error);
@@ -351,20 +421,87 @@ export async function createSubscriptionCheckoutAction(
 }
 
 /**
- * Sincroniza manualmente ou após retorno do checkout o status da assinatura com o Mercado Pago.
+ * Abre o Portal do Cliente da Stripe para gerenciar cartão, faturas e assinatura.
  */
-export async function syncMySubscriptionAction(preapprovalId?: string) {
+export async function createBillingPortalSessionAction(): Promise<{
+  success: boolean;
+  url?: string;
+  error?: string;
+}> {
   try {
     const admin = await getCurrentAdmin();
     if (!admin || !admin.organizationId) {
-      return { success: false, synced: false, error: "Usuário não autenticado." };
+      return { success: false, error: "Usuário não autenticado ou sem organização." };
     }
 
     const org = await prisma.organization.findUnique({
       where: { id: admin.organizationId },
       select: {
         id: true,
+        stripe_customer_id: true,
+      },
+    });
+
+    if (!org?.stripe_customer_id) {
+      return {
+        success: false,
+        error: "Nenhum histórico de cobrança na Stripe encontrado para esta organização.",
+      };
+    }
+
+    const stripe = getStripeClient();
+    const portalSession = await stripe.billingPortal.sessions.create({
+      customer: org.stripe_customer_id,
+      return_url: `${getAppBaseUrl()}/admin/plan`,
+    });
+
+    return {
+      success: true,
+      url: portalSession.url,
+    };
+  } catch (error: any) {
+    console.error("[CREATE_BILLING_PORTAL_ERROR]", error);
+    const rawMsg = String(error?.message || "");
+    if (
+      rawMsg.includes("No configuration provided") ||
+      rawMsg.toLowerCase().includes("portal configuration")
+    ) {
+      return {
+        success: false,
+        error:
+          "O Portal do Cliente ainda não foi ativado no modo de teste da Stripe. Ative-o em Configurações → Cobrança → Portal do Cliente.",
+      };
+    }
+    return {
+      success: false,
+      error: rawMsg || "Não foi possível abrir o portal de cobrança da Stripe.",
+    };
+  }
+}
+
+/**
+ * Sincroniza manualmente ou após retorno do checkout o status da assinatura (Stripe ou Mercado Pago legado).
+ */
+export async function syncMySubscriptionAction(
+  arg?: string | { preapprovalId?: string; sessionId?: string },
+) {
+  try {
+    const admin = await getCurrentAdmin();
+    if (!admin || !admin.organizationId) {
+      return { success: false, synced: false, error: "Usuário não autenticado." };
+    }
+
+    const sessionId = typeof arg === "object" ? arg?.sessionId?.trim() : undefined;
+    const preapprovalId =
+      typeof arg === "string" ? arg.trim() : arg?.preapprovalId?.trim();
+
+    const org = await prisma.organization.findUnique({
+      where: { id: admin.organizationId },
+      select: {
+        id: true,
         mp_subscription_id: true,
+        stripe_customer_id: true,
+        stripe_subscription_id: true,
         subscription_status: true,
       },
     });
@@ -373,16 +510,55 @@ export async function syncMySubscriptionAction(preapprovalId?: string) {
       return { success: false, synced: false, error: "Organização não encontrada." };
     }
 
-    const targetId = preapprovalId?.trim() || org.mp_subscription_id;
-    const token = process.env.MP_PLATFORM_ACCESS_TOKEN;
-
     let synced = false;
     let message = "Dados do plano atualizados.";
 
-    if (targetId && targetId !== "MASTER_EXEMPT_LIFETIME" && token) {
-      const mpRes = await fetch(`https://api.mercadopago.com/preapproval/${targetId}`, {
+    if (sessionId) {
+      const res = await syncStripeCheckoutSession(sessionId, admin.organizationId);
+      synced = res.synced;
+      if (res.message) message = res.message;
+    } else if (org.stripe_subscription_id && process.env.STRIPE_SECRET_KEY) {
+      const stripe = getStripeClient();
+      const sub = await stripe.subscriptions.retrieve(org.stripe_subscription_id);
+      const res = await syncStripeSubscriptionObject(sub);
+      synced = res.synced;
+      if (synced) {
+        message =
+          sub.status === "active" || sub.status === "trialing"
+            ? "Assinatura Stripe confirmada e atualizada!"
+            : "Status sincronizado com a Stripe.";
+      }
+    } else if (org.stripe_customer_id && process.env.STRIPE_SECRET_KEY) {
+      const stripe = getStripeClient();
+      const sessions = await stripe.checkout.sessions.list({
+        customer: org.stripe_customer_id,
+        limit: 5,
+      });
+      const paidSession = sessions.data.find(
+        (s) =>
+          s.payment_status === "paid" &&
+          s.metadata?.organizationId === admin.organizationId,
+      );
+      if (paidSession) {
+        const res = await syncStripeCheckoutSession(paidSession.id, admin.organizationId);
+        synced = res.synced;
+        if (res.message) message = res.message;
+      }
+    }
+
+    const targetMpId = preapprovalId || org.mp_subscription_id;
+    const mpToken = process.env.MP_PLATFORM_ACCESS_TOKEN;
+
+    if (
+      !synced &&
+      !sessionId &&
+      targetMpId &&
+      targetMpId !== "MASTER_EXEMPT_LIFETIME" &&
+      mpToken
+    ) {
+      const mpRes = await fetch(`https://api.mercadopago.com/preapproval/${targetMpId}`, {
         headers: {
-          Authorization: `Bearer ${token}`,
+          Authorization: `Bearer ${mpToken}`,
         },
         cache: "no-store",
       });
@@ -421,7 +597,7 @@ export async function syncMySubscriptionAction(preapprovalId?: string) {
           if (
             mpStatus === "authorized" &&
             org.mp_subscription_id &&
-            org.mp_subscription_id !== String(targetId) &&
+            org.mp_subscription_id !== String(targetMpId) &&
             org.mp_subscription_id !== "MASTER_EXEMPT_LIFETIME"
           ) {
             try {
@@ -430,16 +606,16 @@ export async function syncMySubscriptionAction(preapprovalId?: string) {
                 {
                   method: "PUT",
                   headers: {
-                    Authorization: `Bearer ${token}`,
+                    Authorization: `Bearer ${mpToken}`,
                     "Content-Type": "application/json",
                   },
                   body: JSON.stringify({ status: "cancelled" }),
-                }
+                },
               );
             } catch (cancelErr) {
               console.warn(
                 "[SYNC_SUBSCRIPTION] Falha ao cancelar assinatura anterior no Mercado Pago:",
-                cancelErr
+                cancelErr,
               );
             }
           }
@@ -448,13 +624,13 @@ export async function syncMySubscriptionAction(preapprovalId?: string) {
             where: { id: admin.organizationId },
             data: {
               subscription_status: systemStatus,
-              mp_subscription_id: String(targetId),
+              mp_subscription_id: String(targetMpId),
               ...(nextPaymentDate ? { current_period_end: nextPaymentDate } : {}),
               ...(mpStatus === "authorized" && matchedPlan
                 ? {
-                  plan: matchedPlan.plan,
-                  billing_cycle: matchedPlan.cycle,
-                }
+                    plan: matchedPlan.plan,
+                    billing_cycle: matchedPlan.cycle,
+                  }
                 : {}),
             },
           });
@@ -511,6 +687,7 @@ export async function cancelMySubscriptionAction() {
       select: {
         id: true,
         mp_subscription_id: true,
+        stripe_subscription_id: true,
       },
     });
 
@@ -526,6 +703,26 @@ export async function cancelMySubscriptionAction() {
         success: false,
         error: "A conta administrativa master possui isenção vitalícia e não pode ser cancelada.",
       };
+    }
+
+    if (org.stripe_subscription_id) {
+      const stripe = getStripeClient();
+      try {
+        await stripe.subscriptions.cancel(org.stripe_subscription_id);
+      } catch (stripeErr: any) {
+        if (
+          stripeErr?.code !== "resource_missing" &&
+          stripeErr?.statusCode !== 404
+        ) {
+          console.error("[CANCEL_STRIPE_SUBSCRIPTION_ERROR]", stripeErr);
+          return {
+            success: false,
+            error:
+              stripeErr?.message ||
+              "Não foi possível cancelar a assinatura na Stripe. Tente novamente.",
+          };
+        }
+      }
     }
 
     if (org.mp_subscription_id && org.mp_subscription_id !== "MASTER_EXEMPT_LIFETIME") {
@@ -570,6 +767,7 @@ export async function cancelMySubscriptionAction() {
       where: { id: admin.organizationId },
       data: {
         subscription_status: "CANCELLED",
+        stripe_subscription_id: null,
       },
     });
 
@@ -596,6 +794,7 @@ export interface SubscriptionInvoiceItem {
   id: string;
   mpPaymentId: string | null;
   mpSubscriptionId: string | null;
+  stripeInvoiceId: string | null;
   plan: string;
   billingCycle: string;
   amount: number;
@@ -628,12 +827,29 @@ export async function getMySubscriptionInvoicesAction(): Promise<{
         plan: true,
         billing_cycle: true,
         mp_subscription_id: true,
+        stripe_customer_id: true,
         current_period_end: true,
       },
     });
 
     if (!org) {
       return { success: false, invoices: [], error: "Organização não encontrada." };
+    }
+
+    // Sincronização não-bloqueante de faturas na Stripe
+    if (org.stripe_customer_id && process.env.STRIPE_SECRET_KEY) {
+      try {
+        const stripe = getStripeClient();
+        const stripeInvoices = await stripe.invoices.list({
+          customer: org.stripe_customer_id,
+          limit: 20,
+        });
+        for (const inv of stripeInvoices.data) {
+          await recordStripeInvoice(inv, { fallbackOrgId: org.id });
+        }
+      } catch (stripeInvErr) {
+        console.warn("[GET_INVOICES_STRIPE_SYNC]", stripeInvErr);
+      }
     }
 
     // Sincronização não-bloqueante de pagamentos autorizados no Mercado Pago
@@ -715,6 +931,7 @@ export async function getMySubscriptionInvoicesAction(): Promise<{
         id: row.id,
         mpPaymentId: row.mp_payment_id,
         mpSubscriptionId: row.mp_subscription_id,
+        stripeInvoiceId: row.stripe_invoice_id,
         plan: row.plan,
         billingCycle: row.billing_cycle,
         amount: Number(row.amount),

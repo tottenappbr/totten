@@ -7,8 +7,10 @@ import { Check, Minus } from "@boxicons/react";
 import {
   AlertTriangle,
   ChevronDown,
+  CreditCard,
   ExternalLink,
   Loader2,
+  QrCode,
   Receipt,
   RefreshCw,
   XCircle,
@@ -46,12 +48,14 @@ import {
 } from "@/lib/plans";
 import {
   cancelMySubscriptionAction,
+  createBillingPortalSessionAction,
   createSubscriptionCheckoutAction,
   getMySubscriptionInvoicesAction,
   syncMySubscriptionAction,
   type MyPlanData,
   type SubscriptionInvoiceItem,
 } from "../actions";
+import type { StripeCheckoutPaymentMethod } from "@/lib/stripe";
 
 type PlanId = "basic" | "medium" | "advanced";
 type ComparisonValue = string | boolean;
@@ -292,14 +296,18 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
     (initialData.plan.toLowerCase() as PlanId) || "medium"
   );
   const [loadingPlanId, setLoadingPlanId] = useState<string | null>(null);
+  const [selectedCheckoutMethod, setSelectedCheckoutMethod] =
+    useState<StripeCheckoutPaymentMethod | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
+  const [isOpeningPortal, setIsOpeningPortal] = useState(false);
   const [isCancelling, setIsCancelling] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
-  const [changePlanTarget, setChangePlanTarget] = useState<{
+  const [checkoutTarget, setCheckoutTarget] = useState<{
     planId: PlanId;
     officialId: OfficialPlan;
     name: string;
     cycle: "monthly" | "yearly";
+    isPlanOrCycleSwitch: boolean;
   } | null>(null);
   const [, startTransition] = useTransition();
 
@@ -318,17 +326,30 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
   const currentPlanOption =
     PLANS.find((p) => p.officialId === planData.plan) ?? PLANS[0];
 
-  // Sincronização automática no retorno do checkout do Mercado Pago
+  // Sincronização automática no retorno do checkout (Stripe ou Mercado Pago legado)
   useEffect(() => {
     if (hasSyncedFromQuery.current) return;
     const statusParam = searchParams.get("status");
+    const sessionIdParam = searchParams.get("session_id");
     const preapprovalIdParam = searchParams.get("preapproval_id");
 
-    if (statusParam === "success" || preapprovalIdParam) {
+    if (statusParam === "cancelled") {
+      hasSyncedFromQuery.current = true;
+      toast.info("Checkout cancelado. Seu plano atual permanece inalterado.");
+      if (typeof window !== "undefined") {
+        window.history.replaceState({}, "", "/admin/plan");
+      }
+      return;
+    }
+
+    if (statusParam === "success" || sessionIdParam || preapprovalIdParam) {
       hasSyncedFromQuery.current = true;
       setIsSyncing(true);
 
-      syncMySubscriptionAction(preapprovalIdParam || undefined)
+      syncMySubscriptionAction({
+        sessionId: sessionIdParam || undefined,
+        preapprovalId: preapprovalIdParam || undefined,
+      })
         .then((res) => {
           if (res.data) {
             setPlanData(res.data);
@@ -336,6 +357,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
             setMobilePlanId(res.data.plan.toLowerCase() as PlanId);
           }
           if (res.success && res.synced) {
+            setInvoicesLoaded(false);
             toast.success(res.message || "Assinatura sincronizada com sucesso!");
           } else if (res.success) {
             toast.info(
@@ -362,15 +384,29 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
     el?.scrollIntoView({ behavior: "smooth", block: "start" });
   };
 
-  const startCheckout = (planId: PlanId, cycle: "monthly" | "yearly") => {
+  const startCheckout = (
+    planId: PlanId,
+    cycle: "monthly" | "yearly",
+    paymentMethod: StripeCheckoutPaymentMethod = "subscription"
+  ) => {
     setLoadingPlanId(planId);
-    toast.loading("Iniciando assinatura segura...", { id: "sub-loading" });
+    setSelectedCheckoutMethod(paymentMethod);
+    toast.loading(
+      paymentMethod === "pix"
+        ? "Gerando pagamento Pix seguro..."
+        : "Iniciando checkout seguro na Stripe...",
+      { id: "sub-loading" }
+    );
 
     startTransition(async () => {
       try {
-        const res = await createSubscriptionCheckoutAction(planId, cycle);
+        const res = await createSubscriptionCheckoutAction(
+          planId,
+          cycle,
+          paymentMethod
+        );
         if (res.success && res.initPoint) {
-          toast.success("Redirecionando para o Mercado Pago...", {
+          toast.success("Redirecionando para a Stripe...", {
             id: "sub-loading",
           });
           window.location.href = res.initPoint;
@@ -379,13 +415,15 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
             id: "sub-loading",
           });
           setLoadingPlanId(null);
+          setSelectedCheckoutMethod(null);
         }
       } catch {
         toast.error(
-          "Ocorreu um erro inesperado ao conectar ao Mercado Pago.",
+          "Ocorreu um erro inesperado ao conectar à Stripe.",
           { id: "sub-loading" }
         );
         setLoadingPlanId(null);
+        setSelectedCheckoutMethod(null);
       }
     });
   };
@@ -414,17 +452,33 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
       return;
     }
 
-    if (isActive && Boolean(planData.mpSubscriptionId) && !planData.isOverdue) {
-      setChangePlanTarget({
-        planId: plan.id,
-        officialId: plan.officialId,
-        name: plan.name,
-        cycle: targetCycle,
-      });
-      return;
-    }
+    const hasActiveRecurring = Boolean(
+      planData.stripeSubscriptionId || planData.mpSubscriptionId
+    );
 
-    startCheckout(plan.id, targetCycle);
+    setCheckoutTarget({
+      planId: plan.id,
+      officialId: plan.officialId,
+      name: plan.name,
+      cycle: targetCycle,
+      isPlanOrCycleSwitch: isActive && hasActiveRecurring && !planData.isOverdue,
+    });
+  };
+
+  const handleOpenBillingPortal = async () => {
+    setIsOpeningPortal(true);
+    try {
+      const res = await createBillingPortalSessionAction();
+      if (res.success && res.url) {
+        window.location.href = res.url;
+      } else {
+        toast.error(res.error || "Não foi possível abrir o portal de cobrança.");
+        setIsOpeningPortal(false);
+      }
+    } catch {
+      toast.error("Erro inesperado ao abrir o portal de cobrança.");
+      setIsOpeningPortal(false);
+    }
   };
 
   const handleManualSync = async () => {
@@ -550,13 +604,22 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
       : baseMsg;
   })();
 
-  const originLabel = planData.isMasterExempt
-    ? "Conta administrativa"
-    : planData.mpSubscriptionId
-      ? "Cobrança via Mercado Pago"
-      : planData.isManagedManually
-        ? "Liberação manual pela equipe Totten"
-        : "Nenhuma assinatura ativa";
+  const originLabel = (() => {
+    switch (planData.billingProvider) {
+      case "exempt":
+        return "Conta administrativa";
+      case "stripe_subscription":
+        return "Cobrança recorrente via Stripe";
+      case "stripe_pix":
+        return "Pagamento via Pix (Stripe)";
+      case "mercadopago":
+        return "Cobrança via Mercado Pago";
+      case "manual":
+        return "Liberação manual pela equipe Totten";
+      default:
+        return "Nenhuma assinatura ativa";
+    }
+  })();
 
   const profPercent = Math.min(
     100,
@@ -861,7 +924,21 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                           <ChevronDown className="size-3.5 text-muted-foreground" />
                         </Button>
                       </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-56">
+                      <DropdownMenuContent align="end" className="w-60">
+                        {planData.stripeCustomerId && (
+                          <DropdownMenuItem
+                            onClick={handleOpenBillingPortal}
+                            disabled={isOpeningPortal}
+                            className="cursor-pointer text-xs"
+                          >
+                            {isOpeningPortal ? (
+                              <Loader2 className="size-3.5 animate-spin" />
+                            ) : (
+                              <ExternalLink className="size-3.5" />
+                            )}
+                            Portal de cobrança e faturas
+                          </DropdownMenuItem>
+                        )}
                         <DropdownMenuItem
                           onClick={handleManualSync}
                           disabled={isSyncing}
@@ -870,19 +947,22 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                           <RefreshCw className="size-3.5" />
                           Verificar status do pagamento
                         </DropdownMenuItem>
-                        {planData.adminRole === "OWNER" && (
-                          <>
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant="destructive"
-                              onClick={() => setCancelDialogOpen(true)}
-                              className="cursor-pointer text-xs"
-                            >
-                              <XCircle className="size-3.5" />
-                              Cancelar assinatura
-                            </DropdownMenuItem>
-                          </>
-                        )}
+                        {planData.adminRole === "OWNER" &&
+                          Boolean(
+                            planData.stripeSubscriptionId || planData.mpSubscriptionId
+                          ) && (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
+                                onClick={() => setCancelDialogOpen(true)}
+                                className="cursor-pointer text-xs"
+                              >
+                                <XCircle className="size-3.5" />
+                                Cancelar assinatura
+                              </DropdownMenuItem>
+                            </>
+                          )}
                       </DropdownMenuContent>
                     </DropdownMenu>
                   </>
@@ -1335,36 +1415,52 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
             </div>
           </section>
 
-          {/* Modal de Confirmação de Troca de Plano / Ciclo */}
+          {/* Modal de Escolha de Forma de Pagamento / Confirmação de Troca */}
           <AlertDialog
-            open={Boolean(changePlanTarget)}
+            open={Boolean(checkoutTarget)}
             onOpenChange={(open) => {
-              if (!open) setChangePlanTarget(null);
+              if (!open && !loadingPlanId) setCheckoutTarget(null);
             }}
           >
-            <AlertDialogContent>
+            <AlertDialogContent className="sm:max-w-md">
               <AlertDialogHeader>
-                <AlertDialogTitle>Confirmar alteração de plano</AlertDialogTitle>
+                <AlertDialogTitle>
+                  {checkoutTarget?.isPlanOrCycleSwitch
+                    ? "Confirmar alteração de plano"
+                    : "Como você deseja pagar?"}
+                </AlertDialogTitle>
                 <AlertDialogDescription asChild>
-                  <div className="space-y-3 text-sm text-muted-foreground">
-                    {changePlanTarget && (
+                  <div className="space-y-4 text-sm text-muted-foreground">
+                    {checkoutTarget && (
                       <>
                         <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs space-y-1.5">
+                          {checkoutTarget.isPlanOrCycleSwitch && (
+                            <div className="flex items-center justify-between">
+                              <span>Plano atual:</span>
+                              <span className="font-semibold text-foreground">
+                                {currentPlanMeta.name} (
+                                {planData.billingCycle === "yearly"
+                                  ? "Anual"
+                                  : "Mensal"}
+                                )
+                              </span>
+                            </div>
+                          )}
                           <div className="flex items-center justify-between">
-                            <span>Plano atual:</span>
-                            <span className="font-semibold text-foreground">
-                              {currentPlanMeta.name} (
-                              {planData.billingCycle === "yearly" ? "Anual" : "Mensal"})
+                            <span>
+                              {checkoutTarget.isPlanOrCycleSwitch
+                                ? "Novo plano:"
+                                : "Plano selecionado:"}
                             </span>
-                          </div>
-                          <div className="flex items-center justify-between">
-                            <span>Novo plano:</span>
                             <span className="font-semibold text-foreground">
-                              {changePlanTarget.name} (
-                              {changePlanTarget.cycle === "yearly" ? "Anual" : "Mensal"} —{" "}
+                              {checkoutTarget.name} (
+                              {checkoutTarget.cycle === "yearly"
+                                ? "Anual"
+                                : "Mensal"}{" "}
+                              —{" "}
                               {formatBRL(
-                                PLAN_PRICES[changePlanTarget.officialId][
-                                changePlanTarget.cycle
+                                PLAN_PRICES[checkoutTarget.officialId][
+                                  checkoutTarget.cycle
                                 ]
                               )}
                               )
@@ -1373,49 +1469,112 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                         </div>
 
                         {planData.usage.activeProfessionals >
-                          PLAN_LIMITS[changePlanTarget.officialId].maxProfessionals && (
-                            <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                              <AlertTriangle className="size-4 shrink-0 mt-0.5" />
-                              <span>
-                                Você possui{" "}
-                                <strong>{planData.usage.activeProfessionals}</strong>{" "}
-                                profissionais ativos, mas o {changePlanTarget.name} permite
-                                até{" "}
-                                <strong>
-                                  {
-                                    PLAN_LIMITS[changePlanTarget.officialId]
-                                      .maxProfessionals
-                                  }
-                                </strong>
-                                . Ajuste sua equipe antes de concluir a mudança.
-                              </span>
-                            </div>
-                          )}
+                          PLAN_LIMITS[checkoutTarget.officialId]
+                            .maxProfessionals && (
+                          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                            <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                            <span>
+                              Você possui{" "}
+                              <strong>
+                                {planData.usage.activeProfessionals}
+                              </strong>{" "}
+                              profissionais ativos, mas o {checkoutTarget.name}{" "}
+                              permite até{" "}
+                              <strong>
+                                {
+                                  PLAN_LIMITS[checkoutTarget.officialId]
+                                    .maxProfessionals
+                                }
+                              </strong>
+                              . Ajuste sua equipe antes de concluir a mudança.
+                            </span>
+                          </div>
+                        )}
 
-                        <p>
-                          Ao confirmar o pagamento da nova assinatura no Mercado Pago, a
-                          assinatura anterior será substituída automaticamente para evitar
-                          cobrança duplicada. Se você desistir no checkout, seu plano
-                          atual permanece inalterado.
-                        </p>
+                        <div className="grid gap-2.5 pt-1">
+                          <button
+                            type="button"
+                            disabled={Boolean(loadingPlanId)}
+                            onClick={() => {
+                              const target = checkoutTarget;
+                              setCheckoutTarget(null);
+                              startCheckout(
+                                target.planId,
+                                target.cycle,
+                                "subscription"
+                              );
+                            }}
+                            className="w-full text-left rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:border-zinc-900 dark:hover:border-lime-400 p-3.5 transition-colors cursor-pointer disabled:opacity-60 flex items-start gap-3"
+                          >
+                            <div className="mt-0.5 rounded-lg bg-lime-200 text-zinc-950 p-2 shrink-0">
+                              {loadingPlanId === checkoutTarget.planId &&
+                              selectedCheckoutMethod === "subscription" ? (
+                                <Loader2 className="size-4 animate-spin" />
+                              ) : (
+                                <CreditCard className="size-4" />
+                              )}
+                            </div>
+                            <div className="space-y-0.5">
+                              <p className="text-xs font-semibold text-zinc-950 dark:text-foreground">
+                                Assinatura automática (Cartão / Recorrente)
+                              </p>
+                              <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
+                                Cartão de crédito, Apple Pay, Google Pay ou Pix
+                                Automático com renovação automática.
+                              </p>
+                            </div>
+                          </button>
+
+                          <button
+                            type="button"
+                            disabled={Boolean(loadingPlanId)}
+                            onClick={() => {
+                              const target = checkoutTarget;
+                              setCheckoutTarget(null);
+                              startCheckout(target.planId, target.cycle, "pix");
+                            }}
+                            className="w-full text-left rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:border-zinc-900 dark:hover:border-lime-400 p-3.5 transition-colors cursor-pointer disabled:opacity-60 flex items-start gap-3"
+                          >
+                            <div className="mt-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 p-2 shrink-0">
+                              {loadingPlanId === checkoutTarget.planId &&
+                              selectedCheckoutMethod === "pix" ? (
+                                <Loader2 className="size-4 animate-spin" />
+                              ) : (
+                                <QrCode className="size-4" />
+                              )}
+                            </div>
+                            <div className="space-y-0.5">
+                              <p className="text-xs font-semibold text-zinc-950 dark:text-foreground">
+                                Pix avulso (
+                                {checkoutTarget.cycle === "yearly"
+                                  ? "1 ano de acesso"
+                                  : "30 dias de acesso"}
+                                )
+                              </p>
+                              <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
+                                Gere o QR Code na hora em qualquer banco, sem
+                                cobrança recorrente no cartão.
+                              </p>
+                            </div>
+                          </button>
+                        </div>
+
+                        {checkoutTarget.isPlanOrCycleSwitch && (
+                          <p className="text-[11px] leading-relaxed">
+                            Ao confirmar o novo pagamento na Stripe, a
+                            assinatura recorrente anterior é substituída
+                            automaticamente para evitar cobrança duplicada.
+                          </p>
+                        )}
                       </>
                     )}
                   </div>
                 </AlertDialogDescription>
               </AlertDialogHeader>
               <AlertDialogFooter>
-                <AlertDialogCancel>Voltar</AlertDialogCancel>
-                <AlertDialogAction
-                  onClick={() => {
-                    if (!changePlanTarget) return;
-                    const target = changePlanTarget;
-                    setChangePlanTarget(null);
-                    startCheckout(target.planId, target.cycle);
-                  }}
-                  className="bg-lime-300 text-zinc-950 hover:bg-lime-400"
-                >
-                  Continuar para o Mercado Pago
-                </AlertDialogAction>
+                <AlertDialogCancel disabled={Boolean(loadingPlanId)}>
+                  Voltar
+                </AlertDialogCancel>
               </AlertDialogFooter>
             </AlertDialogContent>
           </AlertDialog>
@@ -1560,13 +1719,18 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                                   Ver recibo
                                   <ExternalLink className="size-3" />
                                 </a>
-                              ) : inv.mpPaymentId?.startsWith("PIX-") ? (
+                              ) : inv.mpPaymentId?.startsWith("PIX-") ||
+                                inv.stripeInvoiceId?.startsWith("cs_") ? (
                                 <span className="text-xs text-muted-foreground">
                                   Pix
                                 </span>
                               ) : (
                                 <span className="text-xs text-muted-foreground font-mono">
-                                  {inv.mpPaymentId ? `#${inv.mpPaymentId}` : "—"}
+                                  {inv.mpPaymentId
+                                    ? `#${inv.mpPaymentId}`
+                                    : inv.stripeInvoiceId
+                                      ? `#${inv.stripeInvoiceId.slice(-8)}`
+                                      : "—"}
                                 </span>
                               )}
                             </td>

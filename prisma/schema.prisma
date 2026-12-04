@@ -47,7 +47,9 @@ model Organization {
   access_plan_override String?                     // Opcional: BASIC, MEDIUM, ADVANCED (libera recursos de outro plano sem alterar cobrança)
   billing_cycle        String?                     @default("monthly") // monthly, yearly
   subscription_status String                      @default("TRIAL") // TRIAL, ACTIVE, PAST_DUE, SUSPENDED, CANCELLED
-  mp_subscription_id  String?                     // ID da assinatura no Mercado Pago
+  mp_subscription_id     String?                     // ID da assinatura no Mercado Pago
+  stripe_customer_id     String?                     @unique // ID do cliente na Stripe
+  stripe_subscription_id String?                     @unique // ID da assinatura na Stripe
   trial_ends_at       DateTime?
   current_period_end  DateTime?
 
@@ -847,6 +849,7 @@ model SubscriptionInvoice {
   organization_id    String
   mp_payment_id      String?      @unique
   mp_subscription_id String?
+  stripe_invoice_id  String?      @unique
   plan               String
   billing_cycle      String       @default("monthly")
   amount             Decimal      @db.Decimal(10, 2)
