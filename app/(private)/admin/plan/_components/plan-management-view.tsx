@@ -6,10 +6,12 @@ import { useSearchParams } from "next/navigation";
 import { Check, Minus } from "@boxicons/react";
 import {
   AlertTriangle,
+  ArrowRight,
   ChevronDown,
   CreditCard,
   ExternalLink,
   Loader2,
+  Lock,
   QrCode,
   Receipt,
   RefreshCw,
@@ -39,6 +41,13 @@ import {
   AlertDialogHeader,
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import {
   OFFICIAL_PLANS,
   PLAN_LIMITS,
@@ -296,6 +305,8 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
     (initialData.plan.toLowerCase() as PlanId) || "medium"
   );
   const [loadingPlanId, setLoadingPlanId] = useState<string | null>(null);
+  const [chosenMethod, setChosenMethod] =
+    useState<StripeCheckoutPaymentMethod>("subscription");
   const [selectedCheckoutMethod, setSelectedCheckoutMethod] =
     useState<StripeCheckoutPaymentMethod | null>(null);
   const [isSyncing, setIsSyncing] = useState(false);
@@ -456,6 +467,7 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
       planData.stripeSubscriptionId || planData.mpSubscriptionId
     );
 
+    setChosenMethod("subscription");
     setCheckoutTarget({
       planId: plan.id,
       officialId: plan.officialId,
@@ -1416,168 +1428,233 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
           </section>
 
           {/* Modal de Escolha de Forma de Pagamento / Confirmação de Troca */}
-          <AlertDialog
+          <Dialog
             open={Boolean(checkoutTarget)}
             onOpenChange={(open) => {
               if (!open && !loadingPlanId) setCheckoutTarget(null);
             }}
           >
-            <AlertDialogContent className="sm:max-w-md">
-              <AlertDialogHeader>
-                <AlertDialogTitle>
-                  {checkoutTarget?.isPlanOrCycleSwitch
-                    ? "Confirmar alteração de plano"
-                    : "Como você deseja pagar?"}
-                </AlertDialogTitle>
-                <AlertDialogDescription asChild>
-                  <div className="space-y-4 text-sm text-muted-foreground">
-                    {checkoutTarget && (
-                      <>
-                        <div className="rounded-xl border border-border bg-muted/40 p-3 text-xs space-y-1.5">
-                          {checkoutTarget.isPlanOrCycleSwitch && (
-                            <div className="flex items-center justify-between">
-                              <span>Plano atual:</span>
-                              <span className="font-semibold text-foreground">
-                                {currentPlanMeta.name} (
-                                {planData.billingCycle === "yearly"
-                                  ? "Anual"
-                                  : "Mensal"}
-                                )
-                              </span>
-                            </div>
-                          )}
-                          <div className="flex items-center justify-between">
-                            <span>
-                              {checkoutTarget.isPlanOrCycleSwitch
-                                ? "Novo plano:"
-                                : "Plano selecionado:"}
-                            </span>
-                            <span className="font-semibold text-foreground">
-                              {checkoutTarget.name} (
-                              {checkoutTarget.cycle === "yearly"
-                                ? "Anual"
-                                : "Mensal"}{" "}
-                              —{" "}
-                              {formatBRL(
-                                PLAN_PRICES[checkoutTarget.officialId][
-                                  checkoutTarget.cycle
-                                ]
-                              )}
-                              )
-                            </span>
-                          </div>
-                        </div>
+            <DialogContent className="p-0 overflow-hidden rounded-2xl sm:max-w-[460px] gap-0 border-zinc-200 dark:border-border">
+              {checkoutTarget && (
+                <>
+                  <DialogHeader className="bg-zinc-50/90 dark:bg-muted/30 border-b border-zinc-100 dark:border-border/60 p-5 sm:p-6 text-left">
+                    <span className="text-[11px] font-semibold uppercase tracking-[0.12em] text-zinc-500 dark:text-muted-foreground">
+                      {checkoutTarget.isPlanOrCycleSwitch
+                        ? "Alteração de plano"
+                        : "Assinatura Totten"}
+                    </span>
+                    <DialogTitle className="text-lg font-semibold tracking-tight text-zinc-950 dark:text-foreground">
+                      Escolha como pagar
+                    </DialogTitle>
+                    <DialogDescription className="sr-only">
+                      Selecione a forma de pagamento para continuar para a Stripe.
+                    </DialogDescription>
 
-                        {planData.usage.activeProfessionals >
-                          PLAN_LIMITS[checkoutTarget.officialId]
-                            .maxProfessionals && (
-                          <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
-                            <AlertTriangle className="size-4 shrink-0 mt-0.5" />
-                            <span>
-                              Você possui{" "}
-                              <strong>
-                                {planData.usage.activeProfessionals}
-                              </strong>{" "}
-                              profissionais ativos, mas o {checkoutTarget.name}{" "}
-                              permite até{" "}
-                              <strong>
-                                {
-                                  PLAN_LIMITS[checkoutTarget.officialId]
-                                    .maxProfessionals
-                                }
-                              </strong>
-                              . Ajuste sua equipe antes de concluir a mudança.
-                            </span>
-                          </div>
-                        )}
-
-                        <div className="grid gap-2.5 pt-1">
-                          <button
-                            type="button"
-                            disabled={Boolean(loadingPlanId)}
-                            onClick={() => {
-                              const target = checkoutTarget;
-                              setCheckoutTarget(null);
-                              startCheckout(
-                                target.planId,
-                                target.cycle,
-                                "subscription"
-                              );
-                            }}
-                            className="w-full text-left rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:border-zinc-900 dark:hover:border-lime-400 p-3.5 transition-colors cursor-pointer disabled:opacity-60 flex items-start gap-3"
-                          >
-                            <div className="mt-0.5 rounded-lg bg-lime-200 text-zinc-950 p-2 shrink-0">
-                              {loadingPlanId === checkoutTarget.planId &&
-                              selectedCheckoutMethod === "subscription" ? (
-                                <Loader2 className="size-4 animate-spin" />
-                              ) : (
-                                <CreditCard className="size-4" />
-                              )}
-                            </div>
-                            <div className="space-y-0.5">
-                              <p className="text-xs font-semibold text-zinc-950 dark:text-foreground">
-                                Assinatura automática (Cartão / Recorrente)
-                              </p>
-                              <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
-                                Cartão de crédito, Apple Pay, Google Pay ou Pix
-                                Automático com renovação automática.
-                              </p>
-                            </div>
-                          </button>
-
-                          <button
-                            type="button"
-                            disabled={Boolean(loadingPlanId)}
-                            onClick={() => {
-                              const target = checkoutTarget;
-                              setCheckoutTarget(null);
-                              startCheckout(target.planId, target.cycle, "pix");
-                            }}
-                            className="w-full text-left rounded-xl border border-zinc-200 dark:border-border bg-white dark:bg-card hover:border-zinc-900 dark:hover:border-lime-400 p-3.5 transition-colors cursor-pointer disabled:opacity-60 flex items-start gap-3"
-                          >
-                            <div className="mt-0.5 rounded-lg bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 p-2 shrink-0">
-                              {loadingPlanId === checkoutTarget.planId &&
-                              selectedCheckoutMethod === "pix" ? (
-                                <Loader2 className="size-4 animate-spin" />
-                              ) : (
-                                <QrCode className="size-4" />
-                              )}
-                            </div>
-                            <div className="space-y-0.5">
-                              <p className="text-xs font-semibold text-zinc-950 dark:text-foreground">
-                                Pix avulso (
-                                {checkoutTarget.cycle === "yearly"
-                                  ? "1 ano de acesso"
-                                  : "30 dias de acesso"}
-                                )
-                              </p>
-                              <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
-                                Gere o QR Code na hora em qualquer banco, sem
-                                cobrança recorrente no cartão.
-                              </p>
-                            </div>
-                          </button>
-                        </div>
-
+                    <div className="mt-3 rounded-xl border border-zinc-200/80 dark:border-border bg-white dark:bg-card p-3.5 flex items-center justify-between gap-3">
+                      <div className="min-w-0 space-y-0.5">
                         {checkoutTarget.isPlanOrCycleSwitch && (
-                          <p className="text-[11px] leading-relaxed">
-                            Ao confirmar o novo pagamento na Stripe, a
-                            assinatura recorrente anterior é substituída
-                            automaticamente para evitar cobrança duplicada.
+                          <p className="text-[11px] text-zinc-500 dark:text-muted-foreground truncate">
+                            {currentPlanMeta.name} →{" "}
+                            <span className="font-medium text-zinc-900 dark:text-foreground">
+                              {checkoutTarget.name}
+                            </span>
                           </p>
                         )}
-                      </>
+                        {!checkoutTarget.isPlanOrCycleSwitch && (
+                          <p className="text-sm font-semibold text-zinc-950 dark:text-foreground truncate">
+                            {checkoutTarget.name}
+                          </p>
+                        )}
+                        <p className="text-xs text-zinc-500 dark:text-muted-foreground">
+                          {checkoutTarget.cycle === "yearly"
+                            ? "Anual · 2 meses grátis"
+                            : "Mensal"}
+                        </p>
+                      </div>
+
+                      <div className="text-right shrink-0">
+                        <span className="text-lg font-semibold tracking-tight tabular-nums text-zinc-950 dark:text-foreground">
+                          {formatBRL(
+                            PLAN_PRICES[checkoutTarget.officialId][
+                              checkoutTarget.cycle
+                            ]
+                          )}
+                        </span>
+                        <span className="block text-[11px] text-zinc-500 dark:text-muted-foreground">
+                          /{checkoutTarget.cycle === "yearly" ? "ano" : "mês"}
+                        </span>
+                      </div>
+                    </div>
+                  </DialogHeader>
+
+                  <div className="p-5 sm:p-6 space-y-4">
+                    {planData.usage.activeProfessionals >
+                      PLAN_LIMITS[checkoutTarget.officialId]
+                        .maxProfessionals && (
+                      <div className="rounded-xl border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200 flex items-start gap-2">
+                        <AlertTriangle className="size-4 shrink-0 mt-0.5" />
+                        <span>
+                          Você possui{" "}
+                          <strong>
+                            {planData.usage.activeProfessionals}
+                          </strong>{" "}
+                          profissionais ativos, mas o {checkoutTarget.name}{" "}
+                          permite até{" "}
+                          <strong>
+                            {
+                              PLAN_LIMITS[checkoutTarget.officialId]
+                                .maxProfessionals
+                            }
+                          </strong>
+                          . Ajuste sua equipe antes de concluir a mudança.
+                        </span>
+                      </div>
+                    )}
+
+                    <div
+                      role="radiogroup"
+                      aria-label="Forma de pagamento"
+                      className="grid gap-2.5"
+                    >
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={chosenMethod === "subscription"}
+                        disabled={Boolean(loadingPlanId)}
+                        onClick={() => setChosenMethod("subscription")}
+                        className={cn(
+                          "w-full text-left rounded-xl border p-3.5 transition-all cursor-pointer disabled:opacity-60 flex items-start gap-3",
+                          chosenMethod === "subscription"
+                            ? "border-zinc-950 dark:border-lime-400 bg-zinc-50/70 dark:bg-lime-400/[0.06] ring-1 ring-zinc-950/10 dark:ring-lime-400/30"
+                            : "border-zinc-200 dark:border-border bg-white dark:bg-card hover:border-zinc-300 dark:hover:border-zinc-700"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "mt-1 size-4 rounded-full border flex items-center justify-center shrink-0 transition-colors",
+                            chosenMethod === "subscription"
+                              ? "border-zinc-950 dark:border-lime-400"
+                              : "border-zinc-300 dark:border-zinc-600"
+                          )}
+                          aria-hidden="true"
+                        >
+                          {chosenMethod === "subscription" && (
+                            <span className="size-2 rounded-full bg-zinc-950 dark:bg-lime-400" />
+                          )}
+                        </span>
+
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-950 dark:text-foreground">
+                              <CreditCard className="size-4 text-zinc-700 dark:text-zinc-300" />
+                              Cartão de crédito
+                            </span>
+                            <span className="rounded-full bg-lime-200 px-2 py-0.5 text-[10px] font-semibold text-zinc-950 shrink-0">
+                              Recomendado
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-500 dark:text-muted-foreground leading-relaxed">
+                            Renovação automática · Aceita Apple Pay e Google Pay
+                          </p>
+                        </div>
+                      </button>
+
+                      <button
+                        type="button"
+                        role="radio"
+                        aria-checked={chosenMethod === "pix"}
+                        disabled={Boolean(loadingPlanId)}
+                        onClick={() => setChosenMethod("pix")}
+                        className={cn(
+                          "w-full text-left rounded-xl border p-3.5 transition-all cursor-pointer disabled:opacity-60 flex items-start gap-3",
+                          chosenMethod === "pix"
+                            ? "border-zinc-950 dark:border-lime-400 bg-zinc-50/70 dark:bg-lime-400/[0.06] ring-1 ring-zinc-950/10 dark:ring-lime-400/30"
+                            : "border-zinc-200 dark:border-border bg-white dark:bg-card hover:border-zinc-300 dark:hover:border-zinc-700"
+                        )}
+                      >
+                        <span
+                          className={cn(
+                            "mt-1 size-4 rounded-full border flex items-center justify-center shrink-0 transition-colors",
+                            chosenMethod === "pix"
+                              ? "border-zinc-950 dark:border-lime-400"
+                              : "border-zinc-300 dark:border-zinc-600"
+                          )}
+                          aria-hidden="true"
+                        >
+                          {chosenMethod === "pix" && (
+                            <span className="size-2 rounded-full bg-zinc-950 dark:bg-lime-400" />
+                          )}
+                        </span>
+
+                        <div className="flex-1 min-w-0 space-y-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-zinc-950 dark:text-foreground">
+                              <QrCode className="size-4 text-emerald-600 dark:text-emerald-400" />
+                              Pix
+                            </span>
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-700 dark:text-emerald-300 shrink-0">
+                              Instantâneo
+                            </span>
+                          </div>
+                          <p className="text-xs text-zinc-500 dark:text-muted-foreground leading-relaxed">
+                            QR Code na hora · Libera{" "}
+                            {checkoutTarget.cycle === "yearly"
+                              ? "1 ano"
+                              : "30 dias"}{" "}
+                            sem renovação automática
+                          </p>
+                        </div>
+                      </button>
+                    </div>
+
+                    {checkoutTarget.isPlanOrCycleSwitch && (
+                      <p className="text-[11px] text-zinc-500 dark:text-muted-foreground leading-relaxed">
+                        Ao confirmar o novo pagamento, a assinatura anterior é
+                        substituída automaticamente para evitar cobrança
+                        duplicada.
+                      </p>
                     )}
                   </div>
-                </AlertDialogDescription>
-              </AlertDialogHeader>
-              <AlertDialogFooter>
-                <AlertDialogCancel disabled={Boolean(loadingPlanId)}>
-                  Voltar
-                </AlertDialogCancel>
-              </AlertDialogFooter>
-            </AlertDialogContent>
-          </AlertDialog>
+
+                  <div className="px-5 pb-5 sm:px-6 sm:pb-6 space-y-3">
+                    <Button
+                      type="button"
+                      disabled={Boolean(loadingPlanId)}
+                      onClick={() => {
+                        const target = checkoutTarget;
+                        const method = chosenMethod;
+                        setCheckoutTarget(null);
+                        startCheckout(target.planId, target.cycle, method);
+                      }}
+                      className="w-full h-11 rounded-xl bg-zinc-950 text-white hover:bg-zinc-800 dark:bg-lime-300 dark:text-zinc-950 dark:hover:bg-lime-400 font-semibold text-sm gap-2 cursor-pointer"
+                    >
+                      {loadingPlanId === checkoutTarget.planId ? (
+                        <>
+                          <Loader2 className="size-4 animate-spin" />
+                          Redirecionando...
+                        </>
+                      ) : chosenMethod === "pix" ? (
+                        <>
+                          Gerar QR Code Pix
+                          <ArrowRight className="size-4" />
+                        </>
+                      ) : (
+                        <>
+                          Continuar com Cartão
+                          <ArrowRight className="size-4" />
+                        </>
+                      )}
+                    </Button>
+
+                    <div className="flex items-center justify-center gap-1.5 text-[11px] text-zinc-500 dark:text-muted-foreground">
+                      <Lock className="size-3 shrink-0" />
+                      <span>Pagamento seguro processado pela Stripe</span>
+                    </div>
+                  </div>
+                </>
+              )}
+            </DialogContent>
+          </Dialog>
 
           {/* Modal de Confirmação de Cancelamento */}
           <AlertDialog open={cancelDialogOpen} onOpenChange={setCancelDialogOpen}>
@@ -1629,19 +1706,38 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                   Consulte cobranças e comprovantes da assinatura da sua organização.
                 </p>
               </div>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                disabled={loadingInvoices}
-                onClick={() => {
-                  setInvoicesLoaded(false);
-                }}
-                className="rounded-xl h-9 px-3 text-xs gap-1.5 w-fit cursor-pointer"
-              >
-                <RefreshCw className={cn("size-3.5", loadingInvoices && "animate-spin")} />
-                Atualizar faturas
-              </Button>
+              <div className="flex flex-wrap items-center gap-2">
+                {planData.stripeCustomerId && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isOpeningPortal}
+                    onClick={handleOpenBillingPortal}
+                    className="rounded-xl h-9 px-3 text-xs gap-1.5 w-fit cursor-pointer"
+                  >
+                    {isOpeningPortal ? (
+                      <Loader2 className="size-3.5 animate-spin" />
+                    ) : (
+                      <ExternalLink className="size-3.5" />
+                    )}
+                    Portal de cobrança
+                  </Button>
+                )}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loadingInvoices}
+                  onClick={() => {
+                    setInvoicesLoaded(false);
+                  }}
+                  className="rounded-xl h-9 px-3 text-xs gap-1.5 w-fit cursor-pointer"
+                >
+                  <RefreshCw className={cn("size-3.5", loadingInvoices && "animate-spin")} />
+                  Atualizar faturas
+                </Button>
+              </div>
             </div>
 
             {loadingInvoices ? (
@@ -1755,20 +1851,33 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                             {inv.billingCycle === "yearly" ? "Anual" : "Mensal"}
                           </p>
                         </div>
-                        <div className="text-right space-y-1">
+                        <div className="text-right space-y-1 flex flex-col items-end">
                           <p className="text-sm font-bold text-foreground">
                             {formatBRL(inv.amount)}
                           </p>
-                          <Badge
-                            variant="outline"
-                            className={
-                              isPaid
-                                ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[10px]"
-                                : "bg-amber-500/10 text-amber-600 border-amber-500/20 text-[10px]"
-                            }
-                          >
-                            {isPaid ? "Pago" : inv.status}
-                          </Badge>
+                          <div className="flex items-center gap-2">
+                            {inv.receiptUrl && (
+                              <a
+                                href={inv.receiptUrl}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1 text-[11px] font-medium text-primary hover:underline"
+                              >
+                                Ver recibo
+                                <ExternalLink className="size-2.5" />
+                              </a>
+                            )}
+                            <Badge
+                              variant="outline"
+                              className={
+                                isPaid
+                                  ? "bg-emerald-500/10 text-emerald-600 border-emerald-500/20 text-[10px]"
+                                  : "bg-amber-500/10 text-amber-600 border-amber-500/20 text-[10px]"
+                              }
+                            >
+                              {isPaid ? "Pago" : inv.status}
+                            </Badge>
+                          </div>
                         </div>
                       </div>
                     );

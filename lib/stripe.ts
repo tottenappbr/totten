@@ -17,21 +17,32 @@ export function getStripeClient(): Stripe {
   });
 }
 
-export function getAppBaseUrl(): string {
+function isAllowedOrigin(url: string): boolean {
+  if (url.startsWith("https://")) return true;
+  if (
+    process.env.NODE_ENV !== "production" &&
+    (url.startsWith("http://localhost") || url.startsWith("http://127.0.0.1"))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+export function getAppBaseUrl(requestOrigin?: string | null): string {
+  if (requestOrigin) {
+    const cleanedOrigin = requestOrigin.trim().replace(/\/$/, "");
+    if (isAllowedOrigin(cleanedOrigin)) {
+      return cleanedOrigin;
+    }
+  }
+
   const rawAppUrl =
     process.env.NEXTAUTH_URL ||
     process.env.NEXT_PUBLIC_APP_URL ||
     "https://www.totten.com.br";
   const cleaned = rawAppUrl.trim().replace(/\/$/, "");
 
-  if (cleaned.startsWith("https://")) {
-    return cleaned;
-  }
-
-  if (
-    process.env.NODE_ENV !== "production" &&
-    (cleaned.startsWith("http://localhost") || cleaned.startsWith("http://127.0.0.1"))
-  ) {
+  if (isAllowedOrigin(cleaned)) {
     return cleaned;
   }
 

@@ -1,6 +1,7 @@
 "use server";
 
 import { revalidatePath } from "next/cache";
+import { headers } from "next/headers";
 import { getCurrentAdmin } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import {
@@ -33,6 +34,22 @@ import {
 const MASTER_ORG_ID = "cmw6jrh6t0000cgxgwi7hi285";
 const MASTER_ADMIN_ID = "cmw6jrhek0003cgxgoznhpzm6";
 const MASTER_ADMIN_EMAIL = "tottenappbr@gmail.com";
+
+async function resolveRequestOrigin(): Promise<string | null> {
+  try {
+    const hdrs = await headers();
+    const origin = hdrs.get("origin");
+    if (origin) return origin;
+    const host = hdrs.get("x-forwarded-host") || hdrs.get("host");
+    if (!host) return null;
+    const proto =
+      hdrs.get("x-forwarded-proto") ||
+      (host.startsWith("localhost") || host.startsWith("127.0.0.1") ? "http" : "https");
+    return `${proto}://${host}`;
+  } catch {
+    return null;
+  }
+}
 
 export type MyPlanStatus = SubscriptionAccess["status"];
 
@@ -319,7 +336,7 @@ export async function createSubscriptionCheckoutAction(
 
     const stripe = getStripeClient();
     const customerId = await ensureStripeCustomer(currentOrg, admin.email);
-    const baseUrl = getAppBaseUrl();
+    const baseUrl = getAppBaseUrl(await resolveRequestOrigin());
     const unitAmount = Math.round(priceAmount * 100);
 
     const successUrl = `${baseUrl}/admin/plan?status=success&session_id={CHECKOUT_SESSION_ID}`;
@@ -450,9 +467,10 @@ export async function createBillingPortalSessionAction(): Promise<{
     }
 
     const stripe = getStripeClient();
+    const baseUrl = getAppBaseUrl(await resolveRequestOrigin());
     const portalSession = await stripe.billingPortal.sessions.create({
       customer: org.stripe_customer_id,
-      return_url: `${getAppBaseUrl()}/admin/plan`,
+      return_url: `${baseUrl}/admin/plan`,
     });
 
     return {
