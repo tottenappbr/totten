@@ -1,6 +1,7 @@
 // lib/server/services/auth/auth.service.ts
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
+import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
 
 export class AuthService {
   /**
@@ -93,6 +94,25 @@ export class AuthService {
       (admin as any).is_system_owner === true ||
       admin.id === "cmw6jrhek0003cgxgoznhpzm6" ||
       admin.email?.toLowerCase() === "tottenappbr@gmail.com";
+
+    // Rede de segurança: se a clínica exceder o limite de profissionais do plano, pausa os excedentes antes de liberar login
+    if (admin.role !== "OWNER" && !isSystemOwner) {
+      const enforcement = await enforceOrganizationProfessionalLimit(
+        admin.organizations[0].id,
+      ).catch(() => null);
+
+      if (enforcement && enforcement.deactivatedCount > 0) {
+        const refreshed = await prisma.admin.findUnique({
+          where: { id: admin.id },
+          select: { active: true },
+        });
+        if (refreshed && !refreshed.active) {
+          throw new Error(
+            "O limite de profissionais do plano atual da sua clínica foi atingido. Fale com a administração.",
+          );
+        }
+      }
+    }
 
     return {
       id: admin.id,

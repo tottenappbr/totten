@@ -13,6 +13,7 @@ export type SubscriptionAccess = {
   reason?: string;
   daysRemaining?: number;
   isMasterExempt?: boolean;
+  isMemberDeactivated?: boolean;
   entitlements?: PlanEntitlements;
   currentPeriodEnd?: string | null;
   isOverdue?: boolean;

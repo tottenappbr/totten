@@ -4,6 +4,7 @@ import {
   findPlanByPreapprovalId,
   parseSubscriptionExternalReference,
 } from "@/lib/mercadopago/plans-config";
+import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
 
 export async function POST(request: NextRequest) {
   try {
@@ -131,6 +132,12 @@ export async function POST(request: NextRequest) {
                 : {}),
             },
           });
+
+          if (mpStatus === "authorized") {
+            await enforceOrganizationProfessionalLimit(organizationId).catch((err) =>
+              console.warn("[MP_WEBHOOK_LIMIT_ENFORCE]", err),
+            );
+          }
 
           if (mpStatus === "authorized" && subData?.auto_recurring?.transaction_amount) {
             const invoiceMonthKey = new Date().toISOString().slice(0, 7);

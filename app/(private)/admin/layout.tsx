@@ -25,6 +25,7 @@ export default function AdminLayout({
 
   const [subscriptionState, setSubscriptionState] = useState<{
     isBlocked: boolean;
+    isMemberDeactivated?: boolean;
     status?: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED" | "INACTIVE";
     plan?: string;
     daysRemaining?: number;
@@ -56,6 +57,7 @@ export default function AdminLayout({
       if (!active) return;
       setSubscriptionState({
         isBlocked: Boolean(sub.isBlocked),
+        isMemberDeactivated: Boolean(sub.isMemberDeactivated),
         status: sub.status,
         plan: sub.plan,
         daysRemaining: sub.daysRemaining,
@@ -85,7 +87,10 @@ export default function AdminLayout({
   }
 
   // Se estiver bloqueado e NÃO for a página de planos/regularização, exibe tela de bloqueio
-  const shouldBlockAccess = subscriptionState?.isBlocked && !isPlanPage;
+  // (colaborador pausado/excedente fica bloqueado inclusive em /admin/plan)
+  const shouldBlockAccess =
+    Boolean(subscriptionState?.isBlocked) &&
+    (Boolean(subscriptionState?.isMemberDeactivated) || !isPlanPage);
   const showOverdueBanner =
     !shouldBlockAccess && !isPlanPage && isOwner && Boolean(subscriptionState?.isOverdue);
 
@@ -140,6 +145,7 @@ export default function AdminLayout({
               <SubscriptionBlockedView
                 reason={subscriptionState?.reason}
                 status={subscriptionState?.status}
+                isMemberDeactivated={subscriptionState?.isMemberDeactivated}
               />
             ) : (
               children

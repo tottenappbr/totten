@@ -1,4 +1,5 @@
 import { ForbiddenError } from "@/lib/auth";
+import { prisma } from "@/lib/prisma";
 import {
   FEATURE_META,
   OFFICIAL_PLANS,
@@ -76,4 +77,68 @@ export async function assertOrganizationFeature(
   }
 
   return entitlements;
+}
+
+/**
+ * Garante de forma não-destrutiva que os acessos ativos da organização
+ * respeitem o limite de profissionais do plano vigente.
+ * Nunca desativa o OWNER nem exclui dados/histórico: apenas marca colaboradores excedentes como active=false.
+ */
+export async function enforceOrganizationProfessionalLimit(
+  organizationId: string,
+): Promise<{
+  deactivatedCount: number;
+  activeCount: number;
+  maxProfessionals: number;
+}> {
+  const entitlements = await getOrganizationEntitlements(organizationId);
+
+  if (entitlements.isMasterExempt) {
+    return {
+      deactivatedCount: 0,
+      activeCount: 0,
+      maxProfessionals: entitlements.maxProfessionals,
+    };
+  }
+
+  const activeAdmins = await prisma.admin.findMany({
+    where: {
+      active: true,
+      organizations: { some: { id: organizationId } },
+    },
+    orderBy: { created_at: "asc" },
+    select: {
+      id: true,
+      role: true,
+    },
+  });
+
+  if (activeAdmins.length <= entitlements.maxProfessionals) {
+    return {
+      deactivatedCount: 0,
+      activeCount: activeAdmins.length,
+      maxProfessionals: entitlements.maxProfessionals,
+    };
+  }
+
+  const owners = activeAdmins.filter((m) => m.role === "OWNER");
+  const collaborators = activeAdmins.filter((m) => m.role !== "OWNER");
+  const allowedCollaborators = Math.max(
+    0,
+    entitlements.maxProfessionals - owners.length,
+  );
+  const excessIds = collaborators.slice(allowedCollaborators).map((m) => m.id);
+
+  if (excessIds.length > 0) {
+    await prisma.admin.updateMany({
+      where: { id: { in: excessIds } },
+      data: { active: false },
+    });
+  }
+
+  return {
+    deactivatedCount: excessIds.length,
+    activeCount: activeAdmins.length - excessIds.length,
+    maxProfessionals: entitlements.maxProfessionals,
+  };
 }

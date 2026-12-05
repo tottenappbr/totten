@@ -1506,7 +1506,10 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
                                 .maxProfessionals
                             }
                           </strong>
-                          . Ajuste sua equipe antes de concluir a mudança.
+                          . Ao concluir, os colaboradores excedentes serão
+                          pausados automaticamente (sem excluir dados ou
+                          histórico) e você poderá escolher quem manter ativo em
+                          Equipe.
                         </span>
                       </div>
                     )}

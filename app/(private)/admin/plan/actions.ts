@@ -30,6 +30,7 @@ import {
   checkOrganizationSubscription,
   type SubscriptionAccess,
 } from "@/lib/server/services/subscription/subscription-guard";
+import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
 
 const MASTER_ORG_ID = "cmw6jrh6t0000cgxgwi7hi285";
 const MASTER_ADMIN_ID = "cmw6jrhek0003cgxgoznhpzm6";
@@ -652,6 +653,12 @@ export async function syncMySubscriptionAction(
                 : {}),
             },
           });
+
+          if (mpStatus === "authorized") {
+            await enforceOrganizationProfessionalLimit(admin.organizationId).catch(
+              (err) => console.warn("[MP_SYNC_LIMIT_ENFORCE]", err),
+            );
+          }
 
           synced = true;
           message =

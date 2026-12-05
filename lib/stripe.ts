@@ -2,6 +2,7 @@
 import Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import { PLAN_PRICES, normalizePlan, type OfficialPlan } from "@/lib/plans";
+import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
 import type { BillingCycle } from "@/lib/mercadopago/plans-config";
 
 export type StripeCheckoutPaymentMethod = "subscription" | "pix";
@@ -390,6 +391,12 @@ export async function syncStripeSubscriptionObject(
     },
   });
 
+  if (mappedStatus === "ACTIVE") {
+    await enforceOrganizationProfessionalLimit(org.id).catch((err) =>
+      console.warn("[STRIPE_LIMIT_ENFORCE]", err),
+    );
+  }
+
   return { synced: true, organizationId: org.id };
 }
 
@@ -521,6 +528,12 @@ export async function syncStripeCheckoutSession(
       });
     }
 
+    if (mappedStatus === "ACTIVE") {
+      await enforceOrganizationProfessionalLimit(org.id).catch((err) =>
+        console.warn("[STRIPE_LIMIT_ENFORCE]", err),
+      );
+    }
+
     return {
       synced: true,
       status: mappedStatus,
@@ -623,6 +636,10 @@ export async function syncStripeCheckoutSession(
         },
       }),
     ]);
+
+    await enforceOrganizationProfessionalLimit(org.id).catch((err) =>
+      console.warn("[STRIPE_PIX_LIMIT_ENFORCE]", err),
+    );
 
     return {
       synced: true,

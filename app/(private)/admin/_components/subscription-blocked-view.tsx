@@ -1,15 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { ShieldAlert, ArrowRight, RefreshCw } from "lucide-react";
+import { signOut } from "next-auth/react";
+import { ShieldAlert, ArrowRight, RefreshCw, LogOut } from "lucide-react";
 import { Button } from "@/components/ui/button";
 
 interface SubscriptionBlockedViewProps {
   reason?: string;
   status?: "TRIAL" | "ACTIVE" | "PAST_DUE" | "SUSPENDED" | "CANCELLED" | "INACTIVE";
+  isMemberDeactivated?: boolean;
 }
 
-export function SubscriptionBlockedView({ reason, status }: SubscriptionBlockedViewProps) {
+export function SubscriptionBlockedView({
+  reason,
+  status,
+  isMemberDeactivated,
+}: SubscriptionBlockedViewProps) {
   const isTrialExpired = status === "TRIAL" || (reason && reason.toLowerCase().includes("teste"));
   const buttonText = isTrialExpired ? "Escolher um Plano" : "Regularizar Assinatura";
 
@@ -22,7 +28,7 @@ export function SubscriptionBlockedView({ reason, status }: SubscriptionBlockedV
       </div>
 
       <h1 className="text-2xl md:text-3xl font-semibold tracking-tight text-foreground max-w-md">
-        Acesso temporariamente suspenso
+        {isMemberDeactivated ? "Acesso pausado" : "Acesso temporariamente suspenso"}
       </h1>
 
       <p className="mt-3 text-sm md:text-base text-muted-foreground max-w-lg leading-relaxed">
@@ -34,26 +40,41 @@ export function SubscriptionBlockedView({ reason, status }: SubscriptionBlockedV
 
       {/* Botões empilhados verticalmente (um em cima do outro) */}
       <div className="mt-8 flex flex-col items-center gap-3 w-full max-w-xs">
-        <Button asChild className="w-full h-11 text-sm font-semibold gap-2 shadow-sm">
-          <Link href="/admin/plan">
-            {buttonText}
-            <ArrowRight className="size-4" />
-          </Link>
-        </Button>
+        {isMemberDeactivated ? (
+          <Button
+            variant="outline"
+            onClick={() => signOut({ callbackUrl: "/login" })}
+            className="w-full h-11 text-sm font-medium gap-2 border-border/70"
+          >
+            <LogOut className="size-4" />
+            Sair da conta
+          </Button>
+        ) : (
+          <>
+            <Button asChild className="w-full h-11 text-sm font-semibold gap-2 shadow-sm">
+              <Link href="/admin/plan">
+                {buttonText}
+                <ArrowRight className="size-4" />
+              </Link>
+            </Button>
 
-        <Button
-          variant="outline"
-          onClick={() => window.location.reload()}
-          className="w-full h-11 text-sm font-medium gap-2 border-border/70"
-        >
-          <RefreshCw className="size-4" />
-          Já realizei o pagamento
-        </Button>
+            <Button
+              variant="outline"
+              onClick={() => window.location.reload()}
+              className="w-full h-11 text-sm font-medium gap-2 border-border/70"
+            >
+              <RefreshCw className="size-4" />
+              Já realizei o pagamento
+            </Button>
+          </>
+        )}
       </div>
 
-      <p className="mt-6 text-xs text-muted-foreground/80 max-w-sm">
-        Se você já realizou o pagamento pelo Mercado Pago, a liberação costuma ocorrer de forma automática em instantes.
-      </p>
+      {!isMemberDeactivated && (
+        <p className="mt-6 text-xs text-muted-foreground/80 max-w-sm">
+          Se você já realizou o pagamento, a liberação costuma ocorrer de forma automática em instantes.
+        </p>
+      )}
     </div>
   );
 }

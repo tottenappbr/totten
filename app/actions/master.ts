@@ -12,6 +12,7 @@ import {
   normalizePlan,
   type OfficialPlan,
 } from "@/lib/plans";
+import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
 
 export interface MasterClinicItem {
   id: string;
@@ -529,6 +530,10 @@ export async function updateClientDetails(
       where: { id: organizationId },
       data: updateOrgData,
     });
+
+    await enforceOrganizationProfessionalLimit(organizationId).catch((err) =>
+      console.warn("[MASTER_UPDATE_LIMIT_ENFORCE]", err),
+    );
 
     // 2. Atualiza ou cria as configurações da organização
     await prisma.settings.upsert({

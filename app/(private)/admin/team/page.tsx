@@ -4,6 +4,8 @@
 "use client";
 
 import { useEffect, useState, useCallback, memo, useMemo } from "react";
+import Link from "next/link";
+import { AlertTriangle } from "lucide-react";
 import { AdminHeader } from "@/app/(private)/admin/_components/admin-header";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -419,6 +421,21 @@ export default function TeamPage() {
             {isAtProfessionalLimit ? "Limite do plano atingido" : "Novo Acesso"}
           </Button>
         </div>
+
+        {planLimit && planLimit.activeCount > planLimit.maxProfessionals && (
+          <div className="rounded-2xl border border-amber-500/40 bg-amber-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div className="flex items-start gap-2.5 text-xs sm:text-sm text-amber-900 dark:text-amber-200">
+              <AlertTriangle className="size-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-400" />
+              <span>
+                Sua equipe possui <strong>{planLimit.activeCount}</strong> acessos ativos, acima do limite de{" "}
+                <strong>{planLimit.maxProfessionals}</strong> do plano atual. Nenhum histórico é perdido: desative os excedentes ou faça upgrade.
+              </span>
+            </div>
+            <Button asChild variant="outline" size="sm" className="shrink-0 rounded-xl border-amber-500/40">
+              <Link href="/admin/plan">Ver planos</Link>
+            </Button>
+          </div>
+        )}
 
         <div className="relative w-full md:max-w-md">
           <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
