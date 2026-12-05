@@ -422,7 +422,10 @@ export async function createSubscriptionCheckoutAction(
     }
 
     if (!session.url) {
-      return { success: false, error: "URL de checkout não retornada pela Stripe." };
+      return {
+        success: false,
+        error: "Não foi possível iniciar o checkout de pagamento agora. Tente novamente em instantes.",
+      };
     }
 
     return {
@@ -431,9 +434,18 @@ export async function createSubscriptionCheckoutAction(
     };
   } catch (error: any) {
     console.error("[CREATE_SUBSCRIPTION_CHECKOUT_EXCEPTION]", error);
+    const rawMsg = String(error?.message || "").toLowerCase();
+    if (paymentMethod === "pix" && (rawMsg.includes("pix") || rawMsg.includes("payment_method"))) {
+      return {
+        success: false,
+        error:
+          "O pagamento via Pix está temporariamente indisponível. Tente pagar com cartão ou fale com o suporte.",
+      };
+    }
     return {
       success: false,
-      error: error?.message || "Erro inesperado ao gerar pagamento da assinatura.",
+      error:
+        "Não foi possível iniciar o pagamento no momento. Tente novamente em instantes ou fale com o suporte.",
     };
   }
 }
@@ -488,12 +500,12 @@ export async function createBillingPortalSessionAction(): Promise<{
       return {
         success: false,
         error:
-          "O Portal do Cliente ainda não foi ativado no modo de teste da Stripe. Ative-o em Configurações → Cobrança → Portal do Cliente.",
+          "O portal de cobrança está temporariamente indisponível. Fale com o suporte para alterar seus dados de pagamento.",
       };
     }
     return {
       success: false,
-      error: rawMsg || "Não foi possível abrir o portal de cobrança da Stripe.",
+      error: "Não foi possível abrir o portal de cobrança no momento. Tente novamente em instantes.",
     };
   }
 }
@@ -685,7 +697,7 @@ export async function syncMySubscriptionAction(
     return {
       success: false,
       synced: false,
-      error: error?.message || "Erro ao sincronizar dados da assinatura.",
+      error: "Não foi possível verificar o status da assinatura agora. Tente novamente em instantes.",
     };
   }
 }
@@ -743,8 +755,7 @@ export async function cancelMySubscriptionAction() {
           return {
             success: false,
             error:
-              stripeErr?.message ||
-              "Não foi possível cancelar a assinatura na Stripe. Tente novamente.",
+              "Não foi possível cancelar a assinatura no momento. Tente novamente em instantes ou fale com o suporte.",
           };
         }
       }
@@ -753,9 +764,11 @@ export async function cancelMySubscriptionAction() {
     if (org.mp_subscription_id && org.mp_subscription_id !== "MASTER_EXEMPT_LIFETIME") {
       const token = process.env.MP_PLATFORM_ACCESS_TOKEN;
       if (!token) {
+        console.error("[CANCEL_MP_SUBSCRIPTION_MISSING_TOKEN]");
         return {
           success: false,
-          error: "Configuração do Mercado Pago da plataforma ausente.",
+          error:
+            "Não foi possível cancelar a assinatura no momento. Tente novamente em instantes ou fale com o suporte.",
         };
       }
 
@@ -781,8 +794,7 @@ export async function cancelMySubscriptionAction() {
           return {
             success: false,
             error:
-              mpErr?.message ||
-              "Não foi possível cancelar a cobrança no Mercado Pago. Tente novamente.",
+              "Não foi possível cancelar a assinatura no momento. Tente novamente em instantes ou fale com o suporte.",
           };
         }
       }
@@ -810,7 +822,7 @@ export async function cancelMySubscriptionAction() {
     console.error("[CANCEL_MY_SUBSCRIPTION_ERROR]", error);
     return {
       success: false,
-      error: error?.message || "Erro inesperado ao cancelar assinatura.",
+      error: "Não foi possível concluir o cancelamento agora. Tente novamente em instantes.",
     };
   }
 }
