@@ -3,6 +3,10 @@ import Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import { PLAN_PRICES, normalizePlan, type OfficialPlan } from "@/lib/plans";
 import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
+import {
+  notifySubscriptionCancelled,
+  notifySubscriptionPastDue,
+} from "@/lib/server/services/subscription/subscription-emails";
 import type { BillingCycle } from "@/lib/mercadopago/plans-config";
 
 export type StripeCheckoutPaymentMethod = "subscription" | "pix";
@@ -394,6 +398,20 @@ export async function syncStripeSubscriptionObject(
   if (mappedStatus === "ACTIVE") {
     await enforceOrganizationProfessionalLimit(org.id).catch((err) =>
       console.warn("[STRIPE_LIMIT_ENFORCE]", err),
+    );
+  } else if (
+    mappedStatus === "CANCELLED" &&
+    org.subscription_status !== "CANCELLED"
+  ) {
+    await notifySubscriptionCancelled(org.id, "stripe_deleted").catch((err) =>
+      console.warn("[STRIPE_NOTIFY_CANCEL]", org.id, err),
+    );
+  } else if (
+    mappedStatus === "PAST_DUE" &&
+    org.subscription_status !== "PAST_DUE"
+  ) {
+    await notifySubscriptionPastDue(org.id, "stripe_payment_failed").catch(
+      (err) => console.warn("[STRIPE_NOTIFY_PAST_DUE]", org.id, err),
     );
   }
 

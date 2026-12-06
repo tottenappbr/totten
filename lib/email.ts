@@ -167,6 +167,9 @@ export async function sendClosingReportEmail(
   }
 }
 
+export const PLATFORM_SUPPORT_EMAIL =
+  process.env.SUPPORT_EMAIL || "tottenappbr@gmail.com";
+
 function escapeHtml(text: string): string {
   return text
     .replace(/&/g, "&amp;")
@@ -197,7 +200,7 @@ function resolveSafeCtaUrl(rawUrl?: string): string | null {
     );
     return `${base}${trimmed}`;
   }
-  if (/^https?:\/\//i.test(trimmed)) {
+  if (/^(https?:\/\/|mailto:)/i.test(trimmed)) {
     return trimmed;
   }
   return null;
@@ -231,6 +234,7 @@ export interface SendPlatformEmailParams {
   ctaUrl?: string;
   recipientName?: string;
   clinicName?: string;
+  replyTo?: string;
 }
 
 export async function sendPlatformEmail(
@@ -287,6 +291,7 @@ export async function sendPlatformEmail(
     const result = await resend.emails.send({
       from: "Totten <noreply@totten.com.br>",
       to: params.to,
+      replyTo: params.replyTo || PLATFORM_SUPPORT_EMAIL,
       subject: resolvedSubject,
       html,
     });

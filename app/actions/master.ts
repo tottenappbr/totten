@@ -14,6 +14,12 @@ import {
 } from "@/lib/plans";
 import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
 import { syncOrganizationDelinquencyStatus } from "@/lib/server/services/subscription/subscription-guard";
+import {
+  notifyPlanOrSubscriptionUpdated,
+  notifySubscriptionActivated,
+  notifySubscriptionCancelled,
+  notifyTrialExtended,
+} from "@/lib/server/services/subscription/subscription-emails";
 
 export interface MasterClinicItem {
   id: string;
@@ -320,7 +326,7 @@ export async function activateClientSubscription(organizationId: string, days = 
   try {
     const org = await prisma.organization.findUnique({
       where: { id: organizationId },
-      select: { id: true, current_period_end: true },
+      select: { id: true, plan: true, current_period_end: true },
     });
 
     if (!org) {
@@ -360,6 +366,13 @@ export async function activateClientSubscription(organizationId: string, days = 
       console.warn("[ACTIVATE_CLIENT_LIMIT_ENFORCE]", err),
     );
 
+    await notifySubscriptionActivated(organizationId, {
+      daysAdded: days,
+      isBonus: true,
+      newPeriodEnd,
+      plan: org.plan,
+    }).catch((err) => console.warn("[ACTIVATE_CLIENT_NOTIFY]", err));
+
     revalidatePath("/admin/master");
 
     const daysUntilExpiration = Math.ceil(
@@ -390,12 +403,21 @@ export async function cancelClientSubscription(organizationId: string) {
   }
 
   try {
-    await prisma.organization.update({
-      where: { id: organizationId },
+    const updated = await prisma.organization.updateMany({
+      where: {
+        id: organizationId,
+        subscription_status: { not: "CANCELLED" },
+      },
       data: {
         subscription_status: "CANCELLED",
       },
     });
+
+    if (updated.count > 0) {
+      await notifySubscriptionCancelled(organizationId, "manual").catch((err) =>
+        console.warn("[CANCEL_CLIENT_NOTIFY]", err),
+      );
+    }
 
     revalidatePath("/admin/master");
 
@@ -443,6 +465,11 @@ export async function extendClientTrial(organizationId: string, additionalDays: 
         subscription_status: "TRIAL",
       },
     });
+
+    await notifyTrialExtended(organizationId, {
+      additionalDays,
+      trialEndsAt: newTrialEndsAt,
+    }).catch((err) => console.warn("[EXTEND_TRIAL_NOTIFY]", err));
 
     revalidatePath("/admin/master");
     return {
@@ -526,6 +553,15 @@ export async function updateClientDetails(
   }
 
   try {
+    const previousOrg = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: {
+        plan: true,
+        subscription_status: true,
+        current_period_end: true,
+      },
+    });
+
     const normalizedPlan = normalizePlan(payload.plan);
 
     // 1. Atualiza dados da organização (plano é sempre a única fonte de verdade)
@@ -594,6 +630,22 @@ export async function updateClientDetails(
           data: { email: payload.email_admin.toLowerCase().trim() },
         });
       }
+    }
+
+    if (previousOrg) {
+      const nextPeriodEnd =
+        payload.current_period_end !== undefined
+          ? updateOrgData.current_period_end ?? null
+          : previousOrg.current_period_end;
+
+      await notifyPlanOrSubscriptionUpdated(organizationId, {
+        previousPlan: previousOrg.plan,
+        newPlan: normalizedPlan,
+        previousStatus: previousOrg.subscription_status,
+        newStatus: payload.subscription_status,
+        previousPeriodEnd: previousOrg.current_period_end,
+        newPeriodEnd: nextPeriodEnd,
+      }).catch((err) => console.warn("[MASTER_UPDATE_NOTIFY]", err));
     }
 
     revalidatePath("/admin/master");

@@ -6,6 +6,10 @@ import {
   resolvePlanEntitlements,
   type PlanEntitlements,
 } from "@/lib/plans";
+import {
+  notifySubscriptionCancelled,
+  notifySubscriptionPastDue,
+} from "./subscription-emails";
 
 export type SubscriptionAccess = {
   isBlocked: boolean;
@@ -68,10 +72,25 @@ export async function syncOrganizationDelinquencyStatus(org: {
 
   if (target !== current) {
     try {
-      await prisma.organization.update({
-        where: { id: org.id },
+      const updated = await prisma.organization.updateMany({
+        where: {
+          id: org.id,
+          subscription_status: org.subscription_status ?? current,
+        },
         data: { subscription_status: target },
       });
+
+      if (updated.count > 0) {
+        if (target === "CANCELLED") {
+          await notifySubscriptionCancelled(org.id, "overdue_10d").catch((err) =>
+            console.warn("[NOTIFY_AUTO_CANCEL]", org.id, err),
+          );
+        } else if (target === "PAST_DUE") {
+          await notifySubscriptionPastDue(org.id, "overdue_4d").catch((err) =>
+            console.warn("[NOTIFY_AUTO_PAST_DUE]", org.id, err),
+          );
+        }
+      }
     } catch (err) {
       console.warn("[SYNC_DELINQUENCY_STATUS]", org.id, err);
     }

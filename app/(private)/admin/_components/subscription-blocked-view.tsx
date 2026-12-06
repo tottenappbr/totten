@@ -21,8 +21,10 @@ export function SubscriptionBlockedView({
   const isTrialExpired = status === "TRIAL" || (reason && reason.toLowerCase().includes("teste"));
   const isCancelled = status === "CANCELLED";
   const buttonText = isTrialExpired ? "Escolher um Plano" : "Regularizar Assinatura";
-  const supportWhatsappUrl = `https://wa.me/5579998752198?text=${encodeURIComponent(
-    "Olá! Minha conta no Totten está cancelada e gostaria de reativar meu acesso.",
+  const supportMailtoUrl = `mailto:tottenappbr@gmail.com?subject=${encodeURIComponent(
+    "Reativação de conta - Totten",
+  )}&body=${encodeURIComponent(
+    "Olá, equipe Totten!\n\nMinha conta está cancelada e gostaria de regularizar e reativar meu acesso.\n",
   )}`;
 
   return (
@@ -46,7 +48,7 @@ export function SubscriptionBlockedView({
           ? reason ||
             "Seu acesso está pausado no momento. Fale com o administrador da clínica."
           : isCancelled
-            ? "Esta conta está cancelada. Todos os seus dados estão preservados — para reativar seu acesso, entre em contato com o suporte do Totten."
+            ? "Esta conta está cancelada. Todos os seus dados estão preservados — para regularizar e reativar seu acesso, envie um e-mail para tottenappbr@gmail.com."
             : !isOwner
               ? "A assinatura da clínica precisa ser regularizada pelo administrador da conta para liberar o acesso novamente."
               : reason ||
@@ -69,8 +71,8 @@ export function SubscriptionBlockedView({
         ) : isCancelled ? (
           <>
             <Button asChild className="w-full h-11 text-sm font-semibold gap-2 shadow-sm">
-              <a href={supportWhatsappUrl} target="_blank" rel="noopener noreferrer">
-                Falar com o suporte
+              <a href={supportMailtoUrl}>
+                Enviar e-mail para reativar
                 <ArrowRight className="size-4" />
               </a>
             </Button>

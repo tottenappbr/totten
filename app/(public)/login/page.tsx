@@ -193,7 +193,8 @@ function LoginForm() {
               <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-sm flex flex-col gap-2 text-center animate-in fade-in duration-300">
                 <p className="font-semibold text-xs uppercase tracking-wider">Conta Cancelada</p>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  Esta conta está cancelada. Todos os seus dados estão preservados — para reativar seu acesso, entre em contato com o suporte do Totten.
+                  Esta conta está cancelada. Todos os seus dados estão preservados — para regularizar e reativar seu acesso, envie um e-mail para{" "}
+                  <strong className="text-foreground">tottenappbr@gmail.com</strong>.
                 </p>
                 <Button
                   asChild
@@ -203,13 +204,13 @@ function LoginForm() {
                   className="mt-1 w-full rounded-xl border-red-500/40 hover:bg-red-500/15 text-xs font-medium"
                 >
                   <a
-                    href={`https://wa.me/5579998752198?text=${encodeURIComponent(
-                      `Olá! Minha conta no Totten (${email || "não informado"}) aparece como cancelada e gostaria de reativar meu acesso.`,
+                    href={`mailto:tottenappbr@gmail.com?subject=${encodeURIComponent(
+                      "Reativação de conta - Totten",
+                    )}&body=${encodeURIComponent(
+                      `Olá, equipe Totten!\n\nMinha conta (${email || "não informado"}) aparece como cancelada e gostaria de regularizar e reativar meu acesso.\n`,
                     )}`}
-                    target="_blank"
-                    rel="noopener noreferrer"
                   >
-                    Falar com o suporte
+                    Enviar e-mail para reativar
                   </a>
                 </Button>
               </div>
