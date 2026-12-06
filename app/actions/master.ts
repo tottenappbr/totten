@@ -20,6 +20,7 @@ import {
   notifySubscriptionCancelled,
   notifyTrialExtended,
 } from "@/lib/server/services/subscription/subscription-emails";
+import { getStripeClient } from "@/lib/stripe";
 
 export type MasterPaymentMethod =
   | "stripe_card"
@@ -281,7 +282,12 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
   const mediumCount = clinics.filter((c) => c.plan === "MEDIUM").length;
   const advancedCount = clinics.filter((c) => c.plan === "ADVANCED").length;
   const trialCount = clinics.filter((c) => c.subscription_status === "TRIAL").length;
-  const activeCount = clinics.filter((c) => c.subscription_status === "ACTIVE").length;
+  const activeCount = clinics.filter(
+    (c) =>
+      c.subscription_status === "ACTIVE" &&
+      !c.is_overdue &&
+      !c.exclude_from_reports,
+  ).length;
   const overdueCount = clinics.filter(
     (c) =>
       c.is_overdue ||
@@ -1053,5 +1059,297 @@ export async function recordManualSubscriptionPayment(input: {
       error: "Não foi possível registrar o pagamento manual.",
     };
   }
+}
+
+export interface MasterInfraTelemetry {
+  monthKey: string;
+  fetchedAt: string;
+  database: {
+    sizeBytes: number;
+    sizeMB: number;
+    freeLimitMB: number;
+    usagePercent: number;
+    neonCuHoursUsed: number | null;
+    neonCuHoursLimit: number;
+    neonConnected: boolean;
+  };
+  cloudflare: {
+    monthlyRequests: number | null;
+    includedRequests: number;
+    estimatedOverageUSD: number;
+    connected: boolean;
+    platformAppointmentsThisMonth: number;
+    platformTotalClients: number;
+  };
+  stripe: {
+    connected: boolean;
+    chargesCount: number;
+    grossBRL: number;
+    realFeesBRL: number;
+    netBRL: number;
+  };
+}
+
+/**
+ * 📡 Lê consumo real da infraestrutura (PostgreSQL, Neon API opcional, Cloudflare Analytics opcional e taxas reais da Stripe)
+ */
+export async function getMasterInfraTelemetry(monthKey: string): Promise<{
+  success: boolean;
+  data?: MasterInfraTelemetry;
+  error?: string;
+}> {
+  await requireSystemOwner();
+
+  const match = /^(\d{4})-(\d{2})$/.exec((monthKey || "").trim());
+  const now = new Date();
+  const year = match ? Number(match[1]) : now.getUTCFullYear();
+  const month = match ? Number(match[2]) : now.getUTCMonth() + 1;
+
+  const startOfMonth = new Date(Date.UTC(year, month - 1, 1, 0, 0, 0));
+  const endOfMonth = new Date(Date.UTC(year, month, 0, 23, 59, 59));
+
+  const dbTelemetryPromise = (async () => {
+    try {
+      const rows = await prisma.$queryRaw<
+        Array<{ bytes: bigint | number | string }>
+      >`SELECT pg_database_size(current_database()) AS bytes`;
+      const sizeBytes = Number(rows[0]?.bytes ?? 0);
+      const sizeMB = Number((sizeBytes / (1024 * 1024)).toFixed(2));
+      const freeLimitMB = 512;
+      const usagePercent = Number(
+        Math.min(100, (sizeMB / freeLimitMB) * 100).toFixed(1),
+      );
+      return { sizeBytes, sizeMB, freeLimitMB, usagePercent };
+    } catch (err) {
+      console.warn("[TELEMETRY_PG_SIZE]", err);
+      return { sizeBytes: 0, sizeMB: 0, freeLimitMB: 512, usagePercent: 0 };
+    }
+  })();
+
+  const activityPromise = Promise.all([
+    prisma.appointment
+      .count({
+        where: { created_at: { gte: startOfMonth, lte: endOfMonth } },
+      })
+      .catch(() => 0),
+    prisma.client.count().catch(() => 0),
+  ]);
+
+  const neonPromise = (async () => {
+    const apiKey = process.env.NEON_API_KEY?.trim();
+    const projectId = process.env.NEON_PROJECT_ID?.trim();
+    if (!apiKey || !projectId) {
+      return { neonCuHoursUsed: null, neonConnected: false };
+    }
+
+    try {
+      const res = await fetch(
+        `https://console.neon.tech/api/v2/projects/${encodeURIComponent(projectId)}`,
+        {
+          headers: {
+            Authorization: `Bearer ${apiKey}`,
+            Accept: "application/json",
+          },
+          cache: "no-store",
+        },
+      );
+      if (!res.ok) {
+        return { neonCuHoursUsed: null, neonConnected: false };
+      }
+      const json = (await res.json()) as {
+        project?: { compute_time_seconds?: number };
+      };
+      const seconds = Number(json.project?.compute_time_seconds ?? 0);
+      return {
+        neonCuHoursUsed: Number((seconds / 3600).toFixed(2)),
+        neonConnected: true,
+      };
+    } catch (err) {
+      console.warn("[TELEMETRY_NEON_API]", err);
+      return { neonCuHoursUsed: null, neonConnected: false };
+    }
+  })();
+
+  const cloudflarePromise = (async () => {
+    const token = process.env.CLOUDFLARE_API_TOKEN?.trim();
+    const accountId = process.env.CLOUDFLARE_ACCOUNT_ID?.trim();
+    if (!token || !accountId) {
+      return {
+        monthlyRequests: null,
+        estimatedOverageUSD: 0,
+        connected: false,
+      };
+    }
+
+    try {
+      const query = `
+        query WorkersRequests($accountTag: string!, $since: Time!, $until: Time!) {
+          viewer {
+            accounts(filter: { accountTag: $accountTag }) {
+              workersInvocationsAdaptive(
+                limit: 1000
+                filter: {
+                  scriptName: "totten"
+                  datetime_geq: $since
+                  datetime_leq: $until
+                }
+              ) {
+                sum {
+                  requests
+                }
+              }
+            }
+          }
+        }
+      `;
+      const res = await fetch("https://api.cloudflare.com/client/v4/graphql", {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+        },
+        body: JSON.stringify({
+          query,
+          variables: {
+            accountTag: accountId,
+            since: startOfMonth.toISOString(),
+            until: endOfMonth.toISOString(),
+          },
+        }),
+        cache: "no-store",
+      });
+
+      if (!res.ok) {
+        return {
+          monthlyRequests: null,
+          estimatedOverageUSD: 0,
+          connected: false,
+        };
+      }
+
+      const json = (await res.json()) as {
+        data?: {
+          viewer?: {
+            accounts?: Array<{
+              workersInvocationsAdaptive?: Array<{
+                sum?: { requests?: number };
+              }>;
+            }>;
+          };
+        };
+      };
+
+      const rows =
+        json.data?.viewer?.accounts?.[0]?.workersInvocationsAdaptive ?? [];
+      const monthlyRequests = rows.reduce(
+        (sum, r) => sum + Number(r.sum?.requests ?? 0),
+        0,
+      );
+      const included = 10_000_000;
+      const estimatedOverageUSD =
+        monthlyRequests > included
+          ? Number((((monthlyRequests - included) / 1_000_000) * 0.3).toFixed(2))
+          : 0;
+
+      return {
+        monthlyRequests,
+        estimatedOverageUSD,
+        connected: true,
+      };
+    } catch (err) {
+      console.warn("[TELEMETRY_CLOUDFLARE_API]", err);
+      return {
+        monthlyRequests: null,
+        estimatedOverageUSD: 0,
+        connected: false,
+      };
+    }
+  })();
+
+  const stripePromise = (async () => {
+    if (!process.env.STRIPE_SECRET_KEY) {
+      return {
+        connected: false,
+        chargesCount: 0,
+        grossBRL: 0,
+        realFeesBRL: 0,
+        netBRL: 0,
+      };
+    }
+
+    try {
+      const stripe = getStripeClient();
+      const txns = await stripe.balanceTransactions.list({
+        created: {
+          gte: Math.floor(startOfMonth.getTime() / 1000),
+          lte: Math.floor(endOfMonth.getTime() / 1000),
+        },
+        type: "charge",
+        limit: 100,
+      });
+
+      let chargesCount = 0;
+      let grossCents = 0;
+      let feesCents = 0;
+      let netCents = 0;
+
+      for (const tx of txns.data) {
+        if ((tx.currency || "").toLowerCase() !== "brl") continue;
+        chargesCount++;
+        grossCents += tx.amount;
+        feesCents += tx.fee;
+        netCents += tx.net;
+      }
+
+      return {
+        connected: true,
+        chargesCount,
+        grossBRL: Number((grossCents / 100).toFixed(2)),
+        realFeesBRL: Number((feesCents / 100).toFixed(2)),
+        netBRL: Number((netCents / 100).toFixed(2)),
+      };
+    } catch (err) {
+      console.warn("[TELEMETRY_STRIPE_FEES]", err);
+      return {
+        connected: false,
+        chargesCount: 0,
+        grossBRL: 0,
+        realFeesBRL: 0,
+        netBRL: 0,
+      };
+    }
+  })();
+
+  const [dbSize, [apptsCount, clientsCount], neon, cloudflare, stripe] =
+    await Promise.all([
+      dbTelemetryPromise,
+      activityPromise,
+      neonPromise,
+      cloudflarePromise,
+      stripePromise,
+    ]);
+
+  return {
+    success: true,
+    data: {
+      monthKey: `${year}-${String(month).padStart(2, "0")}`,
+      fetchedAt: new Date().toISOString(),
+      database: {
+        ...dbSize,
+        neonCuHoursUsed: neon.neonCuHoursUsed,
+        neonCuHoursLimit: 100,
+        neonConnected: neon.neonConnected,
+      },
+      cloudflare: {
+        monthlyRequests: cloudflare.monthlyRequests,
+        includedRequests: 10_000_000,
+        estimatedOverageUSD: cloudflare.estimatedOverageUSD,
+        connected: cloudflare.connected,
+        platformAppointmentsThisMonth: apptsCount,
+        platformTotalClients: clientsCount,
+      },
+      stripe,
+    },
+  };
 }
 

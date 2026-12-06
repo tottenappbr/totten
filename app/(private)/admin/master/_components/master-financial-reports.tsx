@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
 import {
   Area,
@@ -19,14 +19,17 @@ import {
   ChevronRight,
   Loader2,
   Plus,
+  RefreshCw,
   Trash2,
 } from "lucide-react";
 import { toast } from "sonner";
 import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import {
   type MasterClinicItem,
+  type MasterInfraTelemetry,
   type MasterInvoiceItem,
   type MasterPaymentMethod,
+  getMasterInfraTelemetry,
   recordManualSubscriptionPayment,
 } from "@/app/actions/master";
 import { OFFICIAL_PLANS, PLAN_PRICES, type OfficialPlan } from "@/lib/plans";
@@ -35,6 +38,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
 import { Slider } from "@/components/ui/slider";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Select,
   SelectContent,
@@ -57,6 +61,14 @@ interface MasterFinancialReportsProps {
   onInvoiceCreated?: (invoice: MasterInvoiceItem) => void;
 }
 
+interface ServiceTierPreset {
+  id: string;
+  label: string;
+  amount: number;
+  currency: "BRL" | "USD";
+  note: string;
+}
+
 interface CostItem {
   id: string;
   name: string;
@@ -65,6 +77,7 @@ interface CostItem {
   currency: "BRL" | "USD";
   enabled: boolean;
   isDefault?: boolean;
+  tierId?: string;
 }
 
 interface StoredFinanceConfig {
@@ -74,56 +87,187 @@ interface StoredFinanceConfig {
   stripePixFeePercent: number;
   taxPercent: number;
   goal: number;
+  useRealStripeFees: boolean;
   costItems: CostItem[];
 }
 
 type SimPaymentMode = "card" | "pix" | "mixed" | "manual";
 
+const SERVICE_TIERS: Record<string, ServiceTierPreset[]> = {
+  "cloudflare-workers": [
+    {
+      id: "paid",
+      label: "Workers Paid (US$ 5)",
+      amount: 5,
+      currency: "USD",
+      note: "10 milhões de reqs incluídas",
+    },
+    {
+      id: "custom",
+      label: "Personalizado",
+      amount: 5,
+      currency: "USD",
+      note: "Valor personalizado",
+    },
+  ],
+  "neon-postgres": [
+    {
+      id: "free",
+      label: "Free (US$ 0)",
+      amount: 0,
+      currency: "USD",
+      note: "100 CU-h e 512 MB",
+    },
+    {
+      id: "launch",
+      label: "Launch (US$ 19)",
+      amount: 19,
+      currency: "USD",
+      note: "300 CU-h e 10 GB",
+    },
+    {
+      id: "scale",
+      label: "Scale (US$ 69)",
+      amount: 69,
+      currency: "USD",
+      note: "750 CU-h e 50 GB",
+    },
+    {
+      id: "custom",
+      label: "Personalizado",
+      amount: 0,
+      currency: "USD",
+      note: "Valor personalizado",
+    },
+  ],
+  "resend-email": [
+    {
+      id: "free",
+      label: "Free (US$ 0)",
+      amount: 0,
+      currency: "USD",
+      note: "Até 3.000 envios mensais",
+    },
+    {
+      id: "pro",
+      label: "Pro (US$ 20)",
+      amount: 20,
+      currency: "USD",
+      note: "Até 50.000 envios mensais",
+    },
+    {
+      id: "scale",
+      label: "Scale (US$ 90)",
+      amount: 90,
+      currency: "USD",
+      note: "Até 100.000 envios mensais",
+    },
+    {
+      id: "custom",
+      label: "Personalizado",
+      amount: 0,
+      currency: "USD",
+      note: "Valor personalizado",
+    },
+  ],
+  "cloudflare-r2": [
+    {
+      id: "free",
+      label: "Free (US$ 0)",
+      amount: 0,
+      currency: "USD",
+      note: "Até 10 GB grátis",
+    },
+    {
+      id: "r2_50",
+      label: "50 GB (~US$ 0,60)",
+      amount: 0.6,
+      currency: "USD",
+      note: "Excedente de 40 GB",
+    },
+    {
+      id: "r2_100",
+      label: "100 GB (~US$ 1,35)",
+      amount: 1.35,
+      currency: "USD",
+      note: "Excedente de 90 GB",
+    },
+    {
+      id: "custom",
+      label: "Personalizado",
+      amount: 0,
+      currency: "USD",
+      note: "Valor personalizado",
+    },
+  ],
+  "domain-br": [
+    {
+      id: "registro_br",
+      label: "Anual (R$ 3,33)",
+      amount: 3.33,
+      currency: "BRL",
+      note: "Registro.br rateado no mês",
+    },
+    {
+      id: "custom",
+      label: "Personalizado",
+      amount: 3.33,
+      currency: "BRL",
+      note: "Valor personalizado",
+    },
+  ],
+};
+
 const DEFAULT_COST_ITEMS: CostItem[] = [
   {
     id: "cloudflare-workers",
-    name: "Cloudflare Workers Paid",
-    note: "Hospedagem e edge runtime",
+    name: "Cloudflare Workers",
+    note: "10 milhões de reqs incluídas",
     amount: 5,
     currency: "USD",
     enabled: true,
     isDefault: true,
+    tierId: "paid",
   },
   {
     id: "neon-postgres",
     name: "Neon PostgreSQL",
-    note: "Plano Free (Launch US$ 19)",
+    note: "100 CU-h e 512 MB",
     amount: 0,
     currency: "USD",
     enabled: true,
     isDefault: true,
+    tierId: "free",
   },
   {
     id: "resend-email",
     name: "Resend E-mails",
-    note: "Plano Free até 3.000 envios",
+    note: "Até 3.000 envios mensais",
     amount: 0,
     currency: "USD",
     enabled: true,
     isDefault: true,
-  },
-  {
-    id: "domain-br",
-    name: "Domínio totten.com.br",
-    note: "Registro.br anual rateado",
-    amount: 3.33,
-    currency: "BRL",
-    enabled: true,
-    isDefault: true,
+    tierId: "free",
   },
   {
     id: "cloudflare-r2",
     name: "Cloudflare R2",
-    note: "Armazenamento até 10 GB grátis",
+    note: "Até 10 GB grátis",
     amount: 0,
     currency: "USD",
     enabled: true,
     isDefault: true,
+    tierId: "free",
+  },
+  {
+    id: "domain-br",
+    name: "Domínio totten.com.br",
+    note: "Registro.br rateado no mês",
+    amount: 3.33,
+    currency: "BRL",
+    enabled: true,
+    isDefault: true,
+    tierId: "registro_br",
   },
 ];
 
@@ -134,13 +278,12 @@ const DEFAULT_FINANCE_CONFIG: StoredFinanceConfig = {
   stripePixFeePercent: 1.19,
   taxPercent: 0,
   goal: 5000,
+  useRealStripeFees: true,
   costItems: DEFAULT_COST_ITEMS,
 };
 
+const STORAGE_KEY_FINANCE_V4 = "totten_master_finance_v4";
 const STORAGE_KEY_FINANCE_V3 = "totten_master_finance_v3";
-const STORAGE_KEY_FINANCE_V2 = "totten_master_finance_v2";
-const STORAGE_KEY_LEGACY_COSTS = "totten_master_costs";
-const STORAGE_KEY_LEGACY_GOAL = "totten_master_goal";
 
 function getClinicMonthlyValue(clinic: MasterClinicItem): number {
   const prices = PLAN_PRICES[clinic.plan] ?? PLAN_PRICES.BASIC;
@@ -204,6 +347,58 @@ function formatPaymentMethodLabel(method: MasterPaymentMethod): string {
   }
 }
 
+function estimateInfraForScale(
+  totalClients: number,
+  usdRate: number,
+  baseInfraBrl: number,
+): { infraBrl: number; tierSummary: string } {
+  if (totalClients <= 20) {
+    return {
+      infraBrl: baseInfraBrl,
+      tierSummary: "Estrutura atual suporta esta escala",
+    };
+  }
+  if (totalClients <= 80) {
+    return {
+      infraBrl: baseInfraBrl + 19 * usdRate,
+      tierSummary: "Inclui migração estimada para Neon Launch (+US$ 19)",
+    };
+  }
+  if (totalClients <= 200) {
+    return {
+      infraBrl: baseInfraBrl + (69 + 20) * usdRate,
+      tierSummary: "Inclui Neon Scale (+US$ 69) e Resend Pro (+US$ 20)",
+    };
+  }
+  return {
+    infraBrl: baseInfraBrl + (69 + 20 + 15) * usdRate,
+    tierSummary: "Inclui Neon Scale + Resend Pro + folga R2 e Workers",
+  };
+}
+
+function hydrateCostItems(rawItems?: CostItem[]): CostItem[] {
+  if (!Array.isArray(rawItems) || rawItems.length === 0) {
+    return DEFAULT_COST_ITEMS;
+  }
+
+  return rawItems.map((item) => {
+    const presets = SERVICE_TIERS[item.id];
+    if (!presets) return item;
+    if (item.tierId) return item;
+    const matched = presets.find(
+      (p) =>
+        p.id !== "custom" &&
+        p.currency === item.currency &&
+        Math.abs(p.amount - item.amount) < 0.02,
+    );
+    return {
+      ...item,
+      isDefault: true,
+      tierId: matched ? matched.id : "custom",
+    };
+  });
+}
+
 export function MasterFinancialReports({
   clinics,
   invoices,
@@ -213,10 +408,8 @@ export function MasterFinancialReports({
   const userScope = session?.user?.id
     ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
     : null;
+  const financeKeyV4 = getScopedStorageKey(STORAGE_KEY_FINANCE_V4, userScope);
   const financeKeyV3 = getScopedStorageKey(STORAGE_KEY_FINANCE_V3, userScope);
-  const financeKeyV2 = getScopedStorageKey(STORAGE_KEY_FINANCE_V2, userScope);
-  const legacyCostsKey = getScopedStorageKey(STORAGE_KEY_LEGACY_COSTS, userScope);
-  const legacyGoalKey = getScopedStorageKey(STORAGE_KEY_LEGACY_GOAL, userScope);
 
   const currentMonthKey = useMemo(() => toMonthKey(new Date()), []);
 
@@ -238,7 +431,7 @@ export function MasterFinancialReports({
     [invoices, excludedIds],
   );
 
-  // Meses exibidos: APENAS mês atual + meses que têm pagamentos registrados
+  // Meses exibidos: APENAS mês atual + meses com pagamentos registrados
   const availableMonths = useMemo(() => {
     const keys = new Set<string>([currentMonthKey]);
     for (const inv of reportableInvoices) {
@@ -260,6 +453,28 @@ export function MasterFinancialReports({
     }
   }, [availableMonths, selectedMonth, currentMonthKey]);
 
+  // Telemetria real da infraestrutura e Stripe
+  const [telemetry, setTelemetry] = useState<MasterInfraTelemetry | null>(null);
+  const [loadingTelemetry, setLoadingTelemetry] = useState(true);
+
+  const fetchTelemetry = useCallback(async (monthKey: string) => {
+    setLoadingTelemetry(true);
+    try {
+      const res = await getMasterInfraTelemetry(monthKey);
+      if (res.success && res.data) {
+        setTelemetry(res.data);
+      }
+    } catch {
+      // Silencioso para não bloquear o relatório
+    } finally {
+      setLoadingTelemetry(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void fetchTelemetry(selectedMonth);
+  }, [selectedMonth, fetchTelemetry]);
+
   // Configuração financeira persistida
   const [config, setConfig] = useState<StoredFinanceConfig>(DEFAULT_FINANCE_CONFIG);
   const [configLoaded, setConfigLoaded] = useState(false);
@@ -280,6 +495,7 @@ export function MasterFinancialReports({
   const [simMedium, setSimMedium] = useState<number>(15);
   const [simAdvanced, setSimAdvanced] = useState<number>(5);
   const [simPaymentMode, setSimPaymentMode] = useState<SimPaymentMode>("card");
+  const [simAutoScaleInfra, setSimAutoScaleInfra] = useState<boolean>(true);
 
   // Modal de pagamento manual
   const [paymentModalOpen, setPaymentModalOpen] = useState(false);
@@ -290,18 +506,18 @@ export function MasterFinancialReports({
   );
   const [savingPayment, setSavingPayment] = useState(false);
 
-  // Carregar configuração persistida (com migração v2/legado)
+  // Carregar configuração persistida
   useEffect(() => {
     setConfigLoaded(false);
-    if (!financeKeyV3) {
+    if (!financeKeyV4) {
       setConfig(DEFAULT_FINANCE_CONFIG);
       return;
     }
 
     try {
-      const savedV3 = localStorage.getItem(financeKeyV3);
-      if (savedV3) {
-        const parsed = JSON.parse(savedV3) as Partial<StoredFinanceConfig>;
+      const savedV4 = localStorage.getItem(financeKeyV4);
+      if (savedV4) {
+        const parsed = JSON.parse(savedV4) as Partial<StoredFinanceConfig>;
         setConfig({
           usdRate: Number(parsed.usdRate) > 0 ? Number(parsed.usdRate) : 5.8,
           stripeCardFeePercent:
@@ -321,60 +537,21 @@ export function MasterFinancialReports({
               ? Math.max(0, Number(parsed.taxPercent) || 0)
               : 0,
           goal: Number(parsed.goal) > 0 ? Number(parsed.goal) : 5000,
-          costItems:
-            Array.isArray(parsed.costItems) && parsed.costItems.length > 0
-              ? parsed.costItems
-              : DEFAULT_COST_ITEMS,
+          useRealStripeFees: parsed.useRealStripeFees !== false,
+          costItems: hydrateCostItems(parsed.costItems),
         });
       } else {
-        const savedV2 = financeKeyV2 ? localStorage.getItem(financeKeyV2) : null;
-        if (savedV2) {
-          const parsedV2 = JSON.parse(savedV2) as {
-            usdRate?: number;
-            paymentFeePercent?: number;
-            taxPercent?: number;
-            goal?: number;
-            costItems?: CostItem[];
-          };
+        const savedV3 = financeKeyV3 ? localStorage.getItem(financeKeyV3) : null;
+        if (savedV3) {
+          const parsedV3 = JSON.parse(savedV3) as Partial<StoredFinanceConfig>;
           setConfig({
             ...DEFAULT_FINANCE_CONFIG,
-            usdRate: Number(parsedV2.usdRate) > 0 ? Number(parsedV2.usdRate) : 5.8,
-            stripeCardFeePercent:
-              parsedV2.paymentFeePercent !== undefined
-                ? Math.max(0, Number(parsedV2.paymentFeePercent) || 0)
-                : 3.99,
-            taxPercent:
-              parsedV2.taxPercent !== undefined
-                ? Math.max(0, Number(parsedV2.taxPercent) || 0)
-                : 0,
-            goal: Number(parsedV2.goal) > 0 ? Number(parsedV2.goal) : 5000,
-            costItems:
-              Array.isArray(parsedV2.costItems) && parsedV2.costItems.length > 0
-                ? parsedV2.costItems
-                : DEFAULT_COST_ITEMS,
+            ...parsedV3,
+            useRealStripeFees: true,
+            costItems: hydrateCostItems(parsedV3.costItems),
           });
         } else {
-          const legacyGoal = legacyGoalKey ? localStorage.getItem(legacyGoalKey) : null;
-          const legacyCosts = legacyCostsKey ? localStorage.getItem(legacyCostsKey) : null;
-          const extraCost = Number(legacyCosts) || 0;
-          setConfig({
-            ...DEFAULT_FINANCE_CONFIG,
-            goal: Number(legacyGoal) > 0 ? Number(legacyGoal) : 5000,
-            costItems:
-              extraCost > 0
-                ? [
-                    ...DEFAULT_COST_ITEMS,
-                    {
-                      id: "legacy-fixed-cost",
-                      name: "Outros custos operacionais",
-                      note: "Importado da configuração anterior",
-                      amount: extraCost,
-                      currency: "BRL",
-                      enabled: true,
-                    },
-                  ]
-                : DEFAULT_COST_ITEMS,
-          });
+          setConfig(DEFAULT_FINANCE_CONFIG);
         }
       }
     } catch {
@@ -382,17 +559,15 @@ export function MasterFinancialReports({
     } finally {
       setConfigLoaded(true);
     }
-  }, [financeKeyV3, financeKeyV2, legacyCostsKey, legacyGoalKey]);
+  }, [financeKeyV4, financeKeyV3]);
 
-  // Persistir mudanças
   useEffect(() => {
-    if (!configLoaded || !financeKeyV3) return;
+    if (!configLoaded || !financeKeyV4) return;
     try {
-      localStorage.setItem(financeKeyV3, JSON.stringify(config));
+      localStorage.setItem(financeKeyV4, JSON.stringify(config));
     } catch {}
-  }, [config, configLoaded, financeKeyV3]);
+  }, [config, configLoaded, financeKeyV4]);
 
-  // Pré-seleciona clínica no modal manual
   useEffect(() => {
     if (!manualOrgId && reportableClinics.length > 0) {
       const firstActive =
@@ -420,17 +595,19 @@ export function MasterFinancialReports({
     return 0;
   };
 
-  // Custo fixo de infraestrutura convertido em BRL
+  // Custo fixo de infraestrutura + excedente Cloudflare se detectado
   const infraCostsBRL = useMemo(() => {
-    return config.costItems.reduce((sum, item) => {
+    const baseBrl = config.costItems.reduce((sum, item) => {
       if (!item.enabled) return sum;
       const valueBrl =
         item.currency === "USD" ? item.amount * config.usdRate : item.amount;
       return sum + valueBrl;
     }, 0);
-  }, [config.costItems, config.usdRate]);
+    const overageUsd = telemetry?.cloudflare.estimatedOverageUSD ?? 0;
+    return baseBrl + overageUsd * config.usdRate;
+  }, [config.costItems, config.usdRate, telemetry]);
 
-  // Métricas calculadas para o mês selecionado
+  // Métricas do mês selecionado
   const selectedMonthMetrics = useMemo(() => {
     const isCurrentMonth = selectedMonth === currentMonthKey;
     const endOfMonth = getEndOfMonthUtc(selectedMonth);
@@ -475,7 +652,6 @@ export function MasterFinancialReports({
       monthInvoices.reduce((sum, inv) => sum + inv.amount, 0).toFixed(2),
     );
 
-    // Base escolhida para calcular taxas, impostos e lucro
     const entriesForFee =
       profitBasis === "cash"
         ? monthInvoices.map((inv) => ({
@@ -512,7 +688,17 @@ export function MasterFinancialReports({
       }
     }
 
-    const paymentFeesBRL = Number((cardFees + pixFees).toFixed(2));
+    const canApplyRealStripeFee =
+      profitBasis === "cash" &&
+      config.useRealStripeFees &&
+      Boolean(telemetry?.stripe.connected) &&
+      (telemetry?.stripe.chargesCount ?? 0) > 0;
+
+    const estimatedFees = Number((cardFees + pixFees).toFixed(2));
+    const paymentFeesBRL = canApplyRealStripeFee
+      ? telemetry!.stripe.realFeesBRL
+      : estimatedFees;
+
     const revenueBase = profitBasis === "cash" ? cashReceived : mrr;
     const taxesBRL = Number(((revenueBase * config.taxPercent) / 100).toFixed(2));
     const totalCosts = Number(
@@ -560,6 +746,7 @@ export function MasterFinancialReports({
       monthInvoices,
       revenueBase,
       paymentFeesBRL,
+      usingRealStripeFee: canApplyRealStripeFee,
       taxesBRL,
       totalCosts,
       netProfit,
@@ -605,10 +792,12 @@ export function MasterFinancialReports({
     config.stripePixFeePercent,
     config.taxPercent,
     config.goal,
+    config.useRealStripeFees,
     infraCostsBRL,
+    telemetry,
   ]);
 
-  // Gráfico 1: apenas meses com movimentação (até 6 mais recentes)
+  // Gráfico 1: histórico apenas dos meses com movimento
   const historyChartData = useMemo(() => {
     const selectedIndex = availableMonths.findIndex((m) => m.key === selectedMonth);
     const startIndex = selectedIndex >= 0 ? selectedIndex : 0;
@@ -681,11 +870,7 @@ export function MasterFinancialReports({
     const totalRate = avgFeeRate + config.taxPercent / 100;
 
     const now = new Date();
-    const rows: {
-      name: string;
-      Receita: number;
-      Lucro: number;
-    }[] = [];
+    const rows: { name: string; Receita: number; Lucro: number }[] = [];
 
     let runningMrr = baseMrr;
     for (let i = 1; i <= 12; i++) {
@@ -734,7 +919,7 @@ export function MasterFinancialReports({
     [projectionChartData],
   );
 
-  // Simulador com cálculo real de taxas Stripe por forma de pagamento
+  // Simulador com escalonamento automático de infraestrutura
   const simulationData = useMemo(() => {
     const totalClients = simBasic + simMedium + simAdvanced;
     const gross =
@@ -758,17 +943,21 @@ export function MasterFinancialReports({
         gross * 0.5 * pixRate;
     }
 
+    const scaleInfra = simAutoScaleInfra
+      ? estimateInfraForScale(totalClients, config.usdRate, infraCostsBRL)
+      : { infraBrl: infraCostsBRL, tierSummary: "Usando apenas infraestrutura fixa atual" };
+
     const tax = (gross * config.taxPercent) / 100;
-    const totalCosts = infraCostsBRL + stripeFees + tax;
+    const totalCosts = scaleInfra.infraBrl + stripeFees + tax;
     const net = gross - totalCosts;
     const margin = gross > 0 ? (net / gross) * 100 : 0;
 
     return {
       totalClients,
       gross,
-      arr: gross * 12,
       stripeFees,
-      totalCosts,
+      infraBrl: scaleInfra.infraBrl,
+      tierSummary: scaleInfra.tierSummary,
       net,
       margin,
     };
@@ -777,6 +966,8 @@ export function MasterFinancialReports({
     simMedium,
     simAdvanced,
     simPaymentMode,
+    simAutoScaleInfra,
+    config.usdRate,
     infraCostsBRL,
     config.stripeCardFeePercent,
     config.stripeCardFixedFee,
@@ -791,6 +982,22 @@ export function MasterFinancialReports({
         item.id === id ? { ...item, ...patch } : item,
       ),
     }));
+  };
+
+  const handleSelectCostTier = (itemId: string, tierId: string) => {
+    const presets = SERVICE_TIERS[itemId];
+    const preset = presets?.find((p) => p.id === tierId);
+    if (!preset) return;
+    if (preset.id === "custom") {
+      updateCostItem(itemId, { tierId: "custom", note: "Valor personalizado" });
+      return;
+    }
+    updateCostItem(itemId, {
+      tierId: preset.id,
+      amount: preset.amount,
+      currency: preset.currency,
+      note: preset.note,
+    });
   };
 
   const removeCostItem = (id: string) => {
@@ -871,7 +1078,7 @@ export function MasterFinancialReports({
 
   return (
     <div className="flex flex-col gap-6 w-full animate-in fade-in duration-300">
-      {/* Barra superior: apenas meses com movimentação + seletor de base bem claro */}
+      {/* Barra superior: apenas meses com movimentação + seletor de base */}
       <div className="rounded-2xl border border-border/60 bg-card p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1.5">
@@ -1026,11 +1233,11 @@ export function MasterFinancialReports({
               {formatBRL(selectedMonthMetrics.totalCosts)}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              Infra {formatBRL(infraCostsBRL)} · Taxas{" "}
+              Infra {formatBRL(infraCostsBRL)} ·{" "}
+              {selectedMonthMetrics.usingRealStripeFee
+                ? "Taxa real Stripe"
+                : "Taxas est."}{" "}
               {formatBRL(selectedMonthMetrics.paymentFeesBRL)}
-              {selectedMonthMetrics.taxesBRL > 0
-                ? ` · Impostos ${formatBRL(selectedMonthMetrics.taxesBRL)}`
-                : ""}
             </p>
           </div>
         </div>
@@ -1060,7 +1267,167 @@ export function MasterFinancialReports({
         </div>
       </div>
 
-      {/* 2. Indicadores de Saúde */}
+      {/* 2. Consumo real da infraestrutura (Banco, Cloudflare e Taxas Stripe) */}
+      <section className="rounded-2xl border border-border/60 bg-card divide-y divide-border/50 overflow-hidden">
+        <div className="px-5 py-4 sm:px-6 flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              Consumo real da infraestrutura
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              Medição direta do banco de dados, volume da plataforma e taxas reais cobradas na Stripe
+            </p>
+          </div>
+
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={loadingTelemetry}
+            onClick={() => void fetchTelemetry(selectedMonth)}
+            className="rounded-xl text-xs h-8 px-3 gap-1.5 cursor-pointer"
+          >
+            <RefreshCw
+              className={cn("h-3.5 w-3.5", loadingTelemetry && "animate-spin")}
+            />
+            Atualizar leitura
+          </Button>
+        </div>
+
+        {loadingTelemetry && !telemetry ? (
+          <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-5">
+            {[1, 2, 3].map((i) => (
+              <div key={i} className="flex flex-col gap-2.5">
+                <Skeleton className="h-4 w-32 rounded-md" />
+                <Skeleton className="h-7 w-40 rounded-md" />
+                <Skeleton className="h-2 w-full rounded-full" />
+              </div>
+            ))}
+          </div>
+        ) : telemetry ? (
+          <div className="p-5 sm:p-6 grid grid-cols-1 md:grid-cols-3 gap-6">
+            {/* Banco Neon PostgreSQL */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-muted-foreground">
+                  Banco PostgreSQL (Neon)
+                </span>
+                <span
+                  className={cn(
+                    "font-semibold tabular-nums",
+                    telemetry.database.usagePercent >= 75
+                      ? "text-amber-600 dark:text-amber-400"
+                      : "text-foreground",
+                  )}
+                >
+                  {telemetry.database.sizeMB} MB de {telemetry.database.freeLimitMB} MB
+                </span>
+              </div>
+              <div className="h-2 w-full rounded-full bg-muted/60 overflow-hidden">
+                <div
+                  className={cn(
+                    "h-full rounded-full transition-all",
+                    telemetry.database.usagePercent >= 75
+                      ? "bg-amber-500"
+                      : "bg-emerald-500",
+                  )}
+                  style={{
+                    width: `${Math.max(2, telemetry.database.usagePercent)}%`,
+                  }}
+                />
+              </div>
+              <span className="text-[11px] text-muted-foreground">
+                {telemetry.database.neonConnected &&
+                telemetry.database.neonCuHoursUsed !== null
+                  ? `Compute no mês: ${telemetry.database.neonCuHoursUsed} de ${telemetry.database.neonCuHoursLimit} CU-h`
+                  : `${telemetry.database.usagePercent}% do limite gratuito · configure NEON_API_KEY para CU-h`}
+              </span>
+            </div>
+
+            {/* Cloudflare Workers + Movimento real */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-muted-foreground">
+                  Cloudflare Workers
+                </span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {telemetry.cloudflare.connected &&
+                  telemetry.cloudflare.monthlyRequests !== null
+                    ? `${telemetry.cloudflare.monthlyRequests.toLocaleString("pt-BR")} reqs`
+                    : `${telemetry.cloudflare.platformAppointmentsThisMonth} agendamentos no mês`}
+                </span>
+              </div>
+              {telemetry.cloudflare.connected &&
+              telemetry.cloudflare.monthlyRequests !== null ? (
+                <div className="h-2 w-full rounded-full bg-muted/60 overflow-hidden">
+                  <div
+                    className="h-full rounded-full bg-primary transition-all"
+                    style={{
+                      width: `${Math.min(
+                        100,
+                        Math.max(
+                          2,
+                          (telemetry.cloudflare.monthlyRequests /
+                            telemetry.cloudflare.includedRequests) *
+                            100,
+                        ),
+                      )}%`,
+                    }}
+                  />
+                </div>
+              ) : (
+                <div className="h-2 w-full rounded-full bg-muted/60 overflow-hidden">
+                  <div className="h-full rounded-full bg-primary/40 w-1/4" />
+                </div>
+              )}
+              <span className="text-[11px] text-muted-foreground">
+                {telemetry.cloudflare.connected
+                  ? telemetry.cloudflare.estimatedOverageUSD > 0
+                    ? `Excedente estimado: US$ ${telemetry.cloudflare.estimatedOverageUSD.toFixed(2)}`
+                    : "Dentro das 10M requisições do plano Paid"
+                  : `${telemetry.cloudflare.platformTotalClients} clientes finais ativos · configure CLOUDFLARE_API_TOKEN para reqs`}
+              </span>
+            </div>
+
+            {/* Stripe real */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between text-xs">
+                <span className="font-medium text-muted-foreground">
+                  Taxas reais na Stripe (mês)
+                </span>
+                <span className="font-semibold tabular-nums text-foreground">
+                  {telemetry.stripe.connected
+                    ? formatBRL(telemetry.stripe.realFeesBRL)
+                    : "Não conectado"}
+                </span>
+              </div>
+              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>
+                  {telemetry.stripe.connected
+                    ? `${telemetry.stripe.chargesCount} cobrança(s) · bruto ${formatBRL(telemetry.stripe.grossBRL)} · líq. ${formatBRL(telemetry.stripe.netBRL)}`
+                    : "Conecte STRIPE_SECRET_KEY para ler taxas reais"}
+                </span>
+              </div>
+              {telemetry.stripe.connected && telemetry.stripe.chargesCount > 0 && (
+                <label className="inline-flex items-center gap-2 text-[11px] text-foreground cursor-pointer pt-0.5">
+                  <Switch
+                    checked={config.useRealStripeFees}
+                    onCheckedChange={(checked) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        useRealStripeFees: checked,
+                      }))
+                    }
+                  />
+                  Usar taxa real no Recebido real
+                </label>
+              )}
+            </div>
+          </div>
+        ) : null}
+      </section>
+
+      {/* 3. Indicadores de Saúde */}
       <div className="rounded-2xl border border-border/60 bg-card grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border/50">
         <div className="p-4 sm:p-5 flex flex-col gap-1">
           <span className="text-xs text-muted-foreground">Ticket médio</span>
@@ -1118,7 +1485,7 @@ export function MasterFinancialReports({
         </div>
       </div>
 
-      {/* 3. Gráficos: Histórico e Projeção 12 meses */}
+      {/* 4. Gráficos: Histórico e Projeção 12 meses */}
       <section className="rounded-2xl border border-border/60 bg-card p-5 sm:p-6 flex flex-col gap-5">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div>
@@ -1358,9 +1725,9 @@ export function MasterFinancialReports({
         )}
       </section>
 
-      {/* 4. Custos da Plataforma + Taxas Stripe por Método + Receita por Plano */}
+      {/* 5. Custos da Plataforma + Planos dos Serviços + Taxas Stripe + Receita por Plano */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* Esquerda: Custos da Plataforma + Taxas Stripe */}
+        {/* Esquerda: Custos da Plataforma */}
         <section className="lg:col-span-7 rounded-2xl border border-border/60 bg-card divide-y divide-border/50 overflow-hidden">
           <div className="p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
@@ -1368,7 +1735,7 @@ export function MasterFinancialReports({
                 Custos da plataforma
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Infraestrutura real do Totten e conversão automática do dólar
+                Escolha o plano de cada serviço que você usa ou personalize os valores
               </p>
             </div>
 
@@ -1397,88 +1764,122 @@ export function MasterFinancialReports({
             {config.costItems.map((item) => {
               const convertedBrl =
                 item.currency === "USD" ? item.amount * config.usdRate : item.amount;
+              const tierOptions = SERVICE_TIERS[item.id];
 
               return (
                 <div
                   key={item.id}
                   className={cn(
-                    "px-5 py-3.5 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition-opacity",
+                    "px-5 py-3.5 sm:px-6 flex flex-col gap-2.5 transition-opacity",
                     !item.enabled && "opacity-55",
                   )}
                 >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                    <Switch
-                      checked={item.enabled}
-                      onCheckedChange={(checked) =>
-                        updateCostItem(item.id, { enabled: checked })
-                      }
-                      aria-label={`Ativar ${item.name}`}
-                    />
-                    <div className="flex flex-col min-w-0">
-                      <span className="text-xs sm:text-sm font-medium text-foreground truncate">
-                        {item.name}
-                      </span>
-                      <span className="text-[11px] text-muted-foreground truncate">
-                        {item.note}
-                      </span>
-                    </div>
-                  </div>
-
-                  <div className="flex items-center justify-end gap-2 shrink-0">
-                    <div className="inline-flex rounded-lg border border-border/60 bg-muted/40 p-0.5 text-[11px]">
-                      <button
-                        type="button"
-                        onClick={() => updateCostItem(item.id, { currency: "BRL" })}
-                        className={cn(
-                          "px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer",
-                          item.currency === "BRL"
-                            ? "bg-background text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        R$
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => updateCostItem(item.id, { currency: "USD" })}
-                        className={cn(
-                          "px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer",
-                          item.currency === "USD"
-                            ? "bg-background text-foreground shadow-xs"
-                            : "text-muted-foreground hover:text-foreground",
-                        )}
-                      >
-                        US$
-                      </button>
+                  <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5">
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <Switch
+                        checked={item.enabled}
+                        onCheckedChange={(checked) =>
+                          updateCostItem(item.id, { enabled: checked })
+                        }
+                        aria-label={`Ativar ${item.name}`}
+                      />
+                      <div className="flex flex-col min-w-0">
+                        <span className="text-xs sm:text-sm font-medium text-foreground truncate">
+                          {item.name}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground truncate">
+                          {item.note}
+                        </span>
+                      </div>
                     </div>
 
-                    <Input
-                      type="number"
-                      min="0"
-                      step="0.5"
-                      value={item.amount}
-                      onChange={(e) =>
-                        updateCostItem(item.id, {
-                          amount: Math.max(0, parseFloat(e.target.value) || 0),
-                        })
-                      }
-                      className="h-8 w-20 text-xs font-medium rounded-lg bg-background text-right tabular-nums"
-                    />
+                    <div className="flex flex-wrap items-center justify-end gap-2 shrink-0">
+                      {tierOptions && (
+                        <Select
+                          value={item.tierId || "custom"}
+                          onValueChange={(tierId) =>
+                            handleSelectCostTier(item.id, tierId)
+                          }
+                        >
+                          <SelectTrigger className="h-8 min-w-[148px] rounded-lg text-xs bg-background">
+                            <SelectValue placeholder="Plano" />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {tierOptions.map((tier) => (
+                              <SelectItem key={tier.id} value={tier.id}>
+                                {tier.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      )}
 
-                    <span className="text-xs font-medium text-foreground min-w-[78px] text-right tabular-nums">
-                      {item.enabled ? formatBRL(convertedBrl) : "—"}
-                    </span>
+                      <div className="inline-flex rounded-lg border border-border/60 bg-muted/40 p-0.5 text-[11px]">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCostItem(item.id, {
+                              currency: "BRL",
+                              tierId: "custom",
+                            })
+                          }
+                          className={cn(
+                            "px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer",
+                            item.currency === "BRL"
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          R$
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            updateCostItem(item.id, {
+                              currency: "USD",
+                              tierId: "custom",
+                            })
+                          }
+                          className={cn(
+                            "px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer",
+                            item.currency === "USD"
+                              ? "bg-background text-foreground shadow-xs"
+                              : "text-muted-foreground hover:text-foreground",
+                          )}
+                        >
+                          US$
+                        </button>
+                      </div>
 
-                    {!item.isDefault && (
-                      <button
-                        type="button"
-                        onClick={() => removeCostItem(item.id)}
-                        aria-label={`Remover ${item.name}`}
-                        className="text-muted-foreground hover:text-destructive p-1 rounded-md cursor-pointer"
-                      >
-                        <Trash2 className="h-3.5 w-3.5" />
-                      </button>
-                    )}
+                      <Input
+                        type="number"
+                        min="0"
+                        step="0.5"
+                        value={item.amount}
+                        onChange={(e) =>
+                          updateCostItem(item.id, {
+                            amount: Math.max(0, parseFloat(e.target.value) || 0),
+                            tierId: "custom",
+                          })
+                        }
+                        className="h-8 w-18 text-xs font-medium rounded-lg bg-background text-right tabular-nums"
+                      />
+
+                      <span className="text-xs font-medium text-foreground min-w-[74px] text-right tabular-nums">
+                        {item.enabled ? formatBRL(convertedBrl) : "—"}
+                      </span>
+
+                      {!item.isDefault && (
+                        <button
+                          type="button"
+                          onClick={() => removeCostItem(item.id)}
+                          aria-label={`Remover ${item.name}`}
+                          className="text-muted-foreground hover:text-destructive p-1 rounded-md cursor-pointer"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
               );
@@ -1567,7 +1968,7 @@ export function MasterFinancialReports({
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div className="flex flex-col gap-1.5">
                 <span className="text-muted-foreground font-medium">
-                  Cartão Stripe (% + R$ fixo)
+                  Cartão Stripe (% e R$ fixo)
                 </span>
                 <div className="flex items-center gap-1.5">
                   <Input
@@ -1654,7 +2055,6 @@ export function MasterFinancialReports({
               </div>
             </div>
 
-            {/* Resumo real do mês por forma de pagamento */}
             <div className="rounded-xl border border-border/50 bg-background/70 divide-y divide-border/40">
               <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
                 <span className="text-muted-foreground">
@@ -1827,7 +2227,7 @@ export function MasterFinancialReports({
         </div>
       </div>
 
-      {/* 5. Planejamento de Metas e Simulador de Escala */}
+      {/* 6. Planejamento de Metas e Simulador de Escala */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
         <section className="rounded-2xl border border-border/60 bg-card p-5 sm:p-6 flex flex-col justify-between gap-5">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -1919,7 +2319,7 @@ export function MasterFinancialReports({
                 Simulador de escala
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Projete receita e lucro descontando as taxas da Stripe
+                Projete receita e lucro com escalonamento automático de infraestrutura
               </p>
             </div>
 
@@ -1993,40 +2393,55 @@ export function MasterFinancialReports({
                 onValueChange={([v]) => setSimAdvanced(v)}
               />
             </div>
+
+            <div className="flex items-center justify-between gap-3 pt-1">
+              <span className="text-muted-foreground">
+                Escalar infraestrutura automaticamente
+              </span>
+              <Switch
+                checked={simAutoScaleInfra}
+                onCheckedChange={setSimAutoScaleInfra}
+              />
+            </div>
           </div>
 
-          <div className="rounded-xl border border-border/50 bg-muted/20 p-4 grid grid-cols-3 gap-3 text-xs">
-            <div>
-              <span className="text-[11px] text-muted-foreground block">
-                Receita bruta
-              </span>
-              <span className="text-sm sm:text-base font-semibold tabular-nums text-foreground">
-                {formatBRL(simulationData.gross)}
-              </span>
+          <div className="rounded-xl border border-border/50 bg-muted/20 p-4 flex flex-col gap-3 text-xs">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <span className="text-[11px] text-muted-foreground block">
+                  Receita bruta
+                </span>
+                <span className="text-sm sm:text-base font-semibold tabular-nums text-foreground">
+                  {formatBRL(simulationData.gross)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[11px] text-muted-foreground block">
+                  Infra e Stripe
+                </span>
+                <span className="text-sm sm:text-base font-semibold tabular-nums text-orange-600 dark:text-orange-400">
+                  -{formatBRL(simulationData.infraBrl + simulationData.stripeFees)}
+                </span>
+              </div>
+              <div>
+                <span className="text-[11px] text-muted-foreground block">
+                  Lucro líquido ({simulationData.margin.toFixed(0)}%)
+                </span>
+                <span
+                  className={cn(
+                    "text-sm sm:text-base font-semibold tabular-nums",
+                    simulationData.net >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-destructive",
+                  )}
+                >
+                  {formatBRL(simulationData.net)}
+                </span>
+              </div>
             </div>
-            <div>
-              <span className="text-[11px] text-muted-foreground block">
-                Taxas Stripe
-              </span>
-              <span className="text-sm sm:text-base font-semibold tabular-nums text-orange-600 dark:text-orange-400">
-                -{formatBRL(simulationData.stripeFees)}
-              </span>
-            </div>
-            <div>
-              <span className="text-[11px] text-muted-foreground block">
-                Lucro líquido ({simulationData.margin.toFixed(0)}%)
-              </span>
-              <span
-                className={cn(
-                  "text-sm sm:text-base font-semibold tabular-nums",
-                  simulationData.net >= 0
-                    ? "text-emerald-600 dark:text-emerald-400"
-                    : "text-destructive",
-                )}
-              >
-                {formatBRL(simulationData.net)}
-              </span>
-            </div>
+            <span className="text-[11px] text-muted-foreground border-t border-border/40 pt-2">
+              {simulationData.tierSummary} ({simulationData.totalClients} clínicas)
+            </span>
           </div>
         </section>
       </div>

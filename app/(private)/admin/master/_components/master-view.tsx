@@ -72,7 +72,10 @@ export function MasterView({ initialData }: MasterViewProps) {
 
   const kpiCounts = useMemo(() => {
     const active = data.clinics.filter(
-      (c) => c.subscription_status === "ACTIVE" && !c.is_overdue,
+      (c) =>
+        c.subscription_status === "ACTIVE" &&
+        !c.is_overdue &&
+        !c.exclude_from_reports,
     ).length;
     const trial = data.clinics.filter((c) => c.subscription_status === "TRIAL").length;
     return {
@@ -117,7 +120,8 @@ export function MasterView({ initialData }: MasterViewProps) {
         (subscriptionFilter === "EXPIRING" && clinic.is_expiring_soon) ||
         (subscriptionFilter === "ACTIVE" &&
           clinic.subscription_status === "ACTIVE" &&
-          !clinic.is_overdue) ||
+          !clinic.is_overdue &&
+          !clinic.exclude_from_reports) ||
         (subscriptionFilter === "TRIAL" && clinic.subscription_status === "TRIAL");
 
       // 4. Filtro de plano (Apenas Básico, Padrão ou Avançado)
@@ -342,7 +346,7 @@ export function MasterView({ initialData }: MasterViewProps) {
               <Building2 className="h-4 w-4" />
               <span>Clientes</span>
               <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
-                {data.clinics.length}
+                {kpiCounts.active}
               </span>
             </TabsTrigger>
 
@@ -678,12 +682,24 @@ export function MasterView({ initialData }: MasterViewProps) {
 
                             {/* Assinatura (dot minimalista) */}
                             <TableCell className="py-3.5 text-sm">
-                              <span className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
+                              <span
+                                className="inline-flex items-center gap-2 text-xs font-medium text-foreground"
+                                title={
+                                  clinic.exclude_from_reports
+                                    ? "Conta de teste ou cortesia — não contabilizada nos relatórios nem nos ativos"
+                                    : undefined
+                                }
+                              >
                                 <span
                                   className={cn("size-2 rounded-full shrink-0", statusDotColor)}
                                   aria-hidden="true"
                                 />
-                                {statusInfo.label}
+                                <span>
+                                  {statusInfo.label}
+                                  {clinic.exclude_from_reports && (
+                                    <span className="ml-0.5 text-muted-foreground">*</span>
+                                  )}
+                                </span>
                               </span>
                             </TableCell>
 
