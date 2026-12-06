@@ -212,7 +212,7 @@ export function MasterEmailCenter({ clinics }: MasterEmailCenterProps) {
             <div className="flex items-center gap-2">
               <Users className="h-4 w-4 text-primary" />
               <h3 className="text-sm font-semibold text-foreground">
-                1. Público-alvo da campanha / aviso
+                Destinatários
               </h3>
             </div>
             <Badge variant="outline" className="text-xs w-fit">
@@ -237,7 +237,7 @@ export function MasterEmailCenter({ clinics }: MasterEmailCenterProps) {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="OVERDUE">
-                    Inadimplentes / Pendentes
+                    Em atraso
                   </SelectItem>
                   <SelectItem value="CANCELLED">Assinaturas Canceladas</SelectItem>
                   <SelectItem value="TRIAL">Em Período de Teste (Trial)</SelectItem>
@@ -355,7 +355,7 @@ export function MasterEmailCenter({ clinics }: MasterEmailCenterProps) {
           <div className="flex items-center gap-2 border-b border-border/40 pb-3">
             <Mail className="h-4 w-4 text-primary" />
             <h3 className="text-sm font-semibold text-foreground">
-              2. Conteúdo da mensagem
+              Mensagem
             </h3>
           </div>
 

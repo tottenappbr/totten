@@ -33,14 +33,13 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import {
   Building2,
   Search,
-  CheckCircle2,
-  Clock,
   BarChart3,
-  AlertTriangle,
   Mail,
+  X,
+  ChevronRight,
 } from "lucide-react";
 import { toast } from "sonner";
-import { formatPhone } from "@/lib/utils";
+import { cn, formatPhone } from "@/lib/utils";
 import { OFFICIAL_PLANS, formatSubscriptionStatus } from "@/lib/plans";
 import { ClientProfileView } from "./client-profile-view";
 import { MasterFinancialReports } from "./master-financial-reports";
@@ -59,6 +58,7 @@ export function MasterView({ initialData }: MasterViewProps) {
   >("ALL");
   const [planFilter, setPlanFilter] = useState<string>("ALL");
   const [selectedClinic, setSelectedClinic] = useState<MasterClinicItem | null>(null);
+  const [overdueBannerDismissed, setOverdueBannerDismissed] = useState(false);
 
   const [loadingActionId, setLoadingActionId] = useState<string | null>(null);
 
@@ -70,16 +70,18 @@ export function MasterView({ initialData }: MasterViewProps) {
     ).length;
   }, [data.clinics]);
 
-  const buildBillingWhatsappUrl = (clinic: MasterClinicItem) => {
-    const clean = (clinic.phone_whatsapp || "").replace(/\D/g, "");
-    if (!clean) return null;
-    const phone = clean.startsWith("55") ? clean : `55${clean}`;
-    const planName = OFFICIAL_PLANS[clinic.plan]?.name || "Totten";
-    const text = encodeURIComponent(
-      `Olá ${clinic.responsible_display_name || clinic.responsible_name || ""}! Tudo bem? Passando para lembrar que a mensalidade de ${clinic.name} (${planName}) venceu e está aguardando pagamento para evitar a suspensão do acesso. Me avise por aqui ou regularize direto na aba Meu Plano.`,
-    );
-    return `https://wa.me/${phone}?text=${text}`;
-  };
+  const kpiCounts = useMemo(() => {
+    const active = data.clinics.filter(
+      (c) => c.subscription_status === "ACTIVE" && !c.is_overdue,
+    ).length;
+    const trial = data.clinics.filter((c) => c.subscription_status === "TRIAL").length;
+    return {
+      total: data.clinics.length,
+      active,
+      trial,
+      overdue: overdueClinicsCount,
+    };
+  }, [data.clinics, overdueClinicsCount]);
 
   // Filtros em tempo real
   const filteredClinics = useMemo(() => {
@@ -384,47 +386,141 @@ export function MasterView({ initialData }: MasterViewProps) {
               loadingActionId={loadingActionId}
             />
           ) : (
-            /* Vista 1: Tabela Simples de Texto e Filtros */
+            /* Vista 1: KPIs + Filtros + Tabela Moderna */
             <>
-              {overdueClinicsCount > 0 && (
-                <div className="rounded-2xl border border-orange-500/35 bg-orange-500/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                  <div className="flex items-center gap-3 text-sm text-orange-950 dark:text-orange-100">
-                    <AlertTriangle className="h-4 w-4 text-orange-600 dark:text-orange-400 shrink-0" />
-                    <span>
-                      <strong>
+              {overdueClinicsCount > 0 && !overdueBannerDismissed && (
+                <div className="rounded-2xl border border-amber-500/30 bg-amber-500/[0.07] px-4 py-3 flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-3 min-w-0 text-xs sm:text-sm text-amber-950 dark:text-amber-100">
+                    <span className="size-2 rounded-full bg-amber-500 shrink-0" aria-hidden="true" />
+                    <span className="truncate">
+                      <strong className="font-semibold">
                         {overdueClinicsCount}{" "}
                         {overdueClinicsCount === 1
-                          ? "empresa com assinatura vencida ou pendente"
-                          : "empresas com assinatura vencida ou pendente"}
+                          ? "empresa com assinatura em atraso"
+                          : "empresas com assinatura em atraso"}
                       </strong>{" "}
-                      aguardando pagamento ou renovação.
+                      aguardando pagamento.
                     </span>
                   </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant={subscriptionFilter === "OVERDUE" ? "default" : "outline"}
-                    onClick={() =>
-                      setSubscriptionFilter((prev) =>
-                        prev === "OVERDUE" ? "ALL" : "OVERDUE",
-                      )
-                    }
-                    className="rounded-xl text-xs h-8 shrink-0"
-                  >
-                    {subscriptionFilter === "OVERDUE" ? "Mostrar todas" : "Ver vencidas"}
-                  </Button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={subscriptionFilter === "OVERDUE" ? "default" : "outline"}
+                      onClick={() =>
+                        setSubscriptionFilter((prev) =>
+                          prev === "OVERDUE" ? "ALL" : "OVERDUE",
+                        )
+                      }
+                      className="rounded-xl text-xs h-8 px-3 cursor-pointer"
+                    >
+                      {subscriptionFilter === "OVERDUE" ? "Mostrar todas" : "Filtrar"}
+                    </Button>
+                    <button
+                      type="button"
+                      aria-label="Fechar aviso"
+                      onClick={() => setOverdueBannerDismissed(true)}
+                      className="inline-flex items-center justify-center size-8 rounded-xl text-amber-900/70 dark:text-amber-200/70 hover:text-foreground hover:bg-amber-500/15 transition-colors cursor-pointer"
+                    >
+                      <X className="h-4 w-4" />
+                    </button>
+                  </div>
                 </div>
               )}
 
+              {/* Strip de KPIs clicáveis */}
+              <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setSubscriptionFilter("ALL")}
+                  className={cn(
+                    "text-left rounded-2xl border p-4 transition-all cursor-pointer",
+                    subscriptionFilter === "ALL"
+                      ? "border-primary/50 bg-card ring-1 ring-primary/30 shadow-xs"
+                      : "border-border/60 bg-card/70 hover:border-border hover:bg-card",
+                  )}
+                >
+                  <span className="text-xs font-medium text-muted-foreground">
+                    Total de clientes
+                  </span>
+                  <div className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+                    {kpiCounts.total}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSubscriptionFilter((prev) => (prev === "ACTIVE" ? "ALL" : "ACTIVE"))
+                  }
+                  className={cn(
+                    "text-left rounded-2xl border p-4 transition-all cursor-pointer",
+                    subscriptionFilter === "ACTIVE"
+                      ? "border-primary/50 bg-card ring-1 ring-primary/30 shadow-xs"
+                      : "border-border/60 bg-card/70 hover:border-border hover:bg-card",
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <span className="size-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                    Ativas
+                  </span>
+                  <div className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+                    {kpiCounts.active}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSubscriptionFilter((prev) => (prev === "TRIAL" ? "ALL" : "TRIAL"))
+                  }
+                  className={cn(
+                    "text-left rounded-2xl border p-4 transition-all cursor-pointer",
+                    subscriptionFilter === "TRIAL"
+                      ? "border-primary/50 bg-card ring-1 ring-primary/30 shadow-xs"
+                      : "border-border/60 bg-card/70 hover:border-border hover:bg-card",
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <span className="size-2 rounded-full bg-amber-500" aria-hidden="true" />
+                    Em teste
+                  </span>
+                  <div className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+                    {kpiCounts.trial}
+                  </div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() =>
+                    setSubscriptionFilter((prev) => (prev === "OVERDUE" ? "ALL" : "OVERDUE"))
+                  }
+                  className={cn(
+                    "text-left rounded-2xl border p-4 transition-all cursor-pointer",
+                    subscriptionFilter === "OVERDUE"
+                      ? "border-primary/50 bg-card ring-1 ring-primary/30 shadow-xs"
+                      : "border-border/60 bg-card/70 hover:border-border hover:bg-card",
+                  )}
+                >
+                  <span className="inline-flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                    <span className="size-2 rounded-full bg-red-500" aria-hidden="true" />
+                    Em atraso
+                  </span>
+                  <div className="mt-1.5 text-2xl font-semibold tracking-tight tabular-nums text-foreground">
+                    {kpiCounts.overdue}
+                  </div>
+                </button>
+              </div>
+
               {/* Filtros e Busca */}
-              <div className="flex flex-col sm:flex-row gap-3 items-stretch sm:items-center justify-between">
+              <div className="flex flex-col sm:flex-row gap-2.5 items-stretch sm:items-center justify-between">
                 <div className="relative flex-1">
                   <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                   <Input
                     value={search}
                     onChange={(e) => setSearch(e.target.value)}
-                    placeholder="Buscar por empresa, e-mail ou telefone..."
-                    className="pl-10 h-11 rounded-2xl bg-muted/30 border-border/60 text-sm"
+                    placeholder="Buscar por empresa, responsável, e-mail ou telefone..."
+                    className="pl-10 h-10 rounded-xl bg-card border-border/70 text-sm"
                   />
                 </div>
 
@@ -434,16 +530,16 @@ export function MasterView({ initialData }: MasterViewProps) {
                     value={subscriptionFilter}
                     onValueChange={(val) => setSubscriptionFilter(val as any)}
                   >
-                    <SelectTrigger className="h-11 min-w-[165px] rounded-2xl bg-muted/30 border-border/60 text-xs sm:text-sm">
+                    <SelectTrigger className="h-10 min-w-[160px] rounded-xl bg-card border-border/70 text-xs sm:text-sm">
                       <SelectValue placeholder="Assinatura" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="ALL">Assinatura: Todas</SelectItem>
-                      <SelectItem value="OVERDUE">Vencidas / Pendentes</SelectItem>
-                      <SelectItem value="CANCELLED">Canceladas</SelectItem>
+                      <SelectItem value="ALL">Todos os status</SelectItem>
+                      <SelectItem value="OVERDUE">Em atraso</SelectItem>
                       <SelectItem value="EXPIRING">Vencendo em breve</SelectItem>
-                      <SelectItem value="ACTIVE">Em dia (Ativas)</SelectItem>
-                      <SelectItem value="TRIAL">Em Teste (Trial)</SelectItem>
+                      <SelectItem value="ACTIVE">Ativas</SelectItem>
+                      <SelectItem value="TRIAL">Em teste</SelectItem>
+                      <SelectItem value="CANCELLED">Canceladas</SelectItem>
                     </SelectContent>
                   </Select>
 
@@ -452,26 +548,26 @@ export function MasterView({ initialData }: MasterViewProps) {
                     value={statusFilter}
                     onValueChange={(val) => setStatusFilter(val as any)}
                   >
-                    <SelectTrigger className="h-11 min-w-[155px] rounded-2xl bg-muted/30 border-border/60 text-xs sm:text-sm">
-                      <SelectValue placeholder="Status do E-mail" />
+                    <SelectTrigger className="h-10 min-w-[150px] rounded-xl bg-card border-border/70 text-xs sm:text-sm">
+                      <SelectValue placeholder="E-mail" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="ALL">E-mails: Todos</SelectItem>
-                      <SelectItem value="VERIFIED">Apenas Verificados</SelectItem>
-                      <SelectItem value="PENDING">Apenas Pendentes</SelectItem>
+                      <SelectItem value="ALL">Todos os e-mails</SelectItem>
+                      <SelectItem value="VERIFIED">Verificados</SelectItem>
+                      <SelectItem value="PENDING">Pendentes</SelectItem>
                     </SelectContent>
                   </Select>
 
-                  {/* Filtro de Plano (Apenas os 3 planos oficiais) */}
+                  {/* Filtro de Plano */}
                   <Select
                     value={planFilter}
                     onValueChange={(val) => setPlanFilter(val)}
                   >
-                    <SelectTrigger className="h-11 min-w-[155px] rounded-2xl bg-muted/30 border-border/60 text-xs sm:text-sm">
-                      <SelectValue placeholder="Filtrar Plano" />
+                    <SelectTrigger className="h-10 min-w-[150px] rounded-xl bg-card border-border/70 text-xs sm:text-sm">
+                      <SelectValue placeholder="Plano" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="ALL">Todos os Planos</SelectItem>
+                      <SelectItem value="ALL">Todos os planos</SelectItem>
                       <SelectItem value="BASIC">Plano Básico</SelectItem>
                       <SelectItem value="MEDIUM">Plano Padrão</SelectItem>
                       <SelectItem value="ADVANCED">Plano Avançado</SelectItem>
@@ -480,24 +576,24 @@ export function MasterView({ initialData }: MasterViewProps) {
                 </div>
               </div>
 
-              {/* Tabela Limpa e Minimalista */}
-              <div className="rounded-2xl border border-border/60 bg-card/40 backdrop-blur-sm overflow-hidden shadow-xs">
+              {/* Tabela Moderna e Minimalista */}
+              <div className="rounded-2xl border border-border/60 bg-card overflow-hidden">
                 <Table>
                   <TableHeader>
-                    <TableRow className="hover:bg-transparent border-border/60 bg-muted/30">
-                      <TableHead className="font-semibold text-xs text-muted-foreground uppercase tracking-wider py-3.5 pl-5">
+                    <TableRow className="hover:bg-transparent border-border/60 bg-muted/25">
+                      <TableHead className="font-medium text-[11px] text-muted-foreground uppercase tracking-wider py-3 pl-5">
                         Empresa
                       </TableHead>
-                      <TableHead className="font-semibold text-xs text-muted-foreground uppercase tracking-wider py-3.5">
+                      <TableHead className="font-medium text-[11px] text-muted-foreground uppercase tracking-wider py-3">
                         WhatsApp
                       </TableHead>
-                      <TableHead className="font-semibold text-xs text-muted-foreground uppercase tracking-wider py-3.5">
+                      <TableHead className="font-medium text-[11px] text-muted-foreground uppercase tracking-wider py-3">
                         Plano
                       </TableHead>
-                      <TableHead className="font-semibold text-xs text-muted-foreground uppercase tracking-wider py-3.5">
+                      <TableHead className="font-medium text-[11px] text-muted-foreground uppercase tracking-wider py-3">
                         Assinatura
                       </TableHead>
-                      <TableHead className="font-semibold text-xs text-muted-foreground uppercase tracking-wider py-3.5">
+                      <TableHead className="font-medium text-[11px] text-muted-foreground uppercase tracking-wider py-3 pr-5">
                         E-mail
                       </TableHead>
                     </TableRow>
@@ -518,60 +614,87 @@ export function MasterView({ initialData }: MasterViewProps) {
                           clinic.current_period_end
                         );
 
+                        const statusDotColor =
+                          clinic.subscription_status === "CANCELLED" ||
+                          clinic.subscription_status === "PAST_DUE" ||
+                          clinic.subscription_status === "SUSPENDED" ||
+                          (clinic.is_overdue && (clinic.grace_days_left ?? 0) === 0)
+                            ? "bg-red-500"
+                            : clinic.is_overdue
+                              ? "bg-orange-500"
+                              : clinic.subscription_status === "TRIAL" ||
+                                  clinic.is_expiring_soon
+                                ? "bg-amber-500"
+                                : "bg-emerald-500";
+
+                        const subtitle =
+                          clinic.responsible_display_name ||
+                          clinic.responsible_name ||
+                          clinic.email_admin;
+
                         return (
                           <TableRow
                             key={clinic.id}
                             onClick={() => setSelectedClinic(clinic)}
                             className="hover:bg-muted/30 border-border/40 transition-colors cursor-pointer group"
                           >
-                            {/* Empresa (apenas o nome, sem documento exposto) */}
-                            <TableCell className="py-4 pl-5 font-medium text-sm text-foreground">
-                              <span className="font-semibold text-foreground group-hover:text-primary transition-colors">
-                                {clinic.name}
-                              </span>
+                            {/* Empresa com avatar e subtítulo */}
+                            <TableCell className="py-3.5 pl-5">
+                              <div className="flex items-center gap-3 min-w-0">
+                                <div className="size-9 rounded-xl bg-muted/70 text-foreground/80 flex items-center justify-center shrink-0 text-xs font-semibold">
+                                  {clinic.name.charAt(0).toUpperCase()}
+                                </div>
+                                <div className="flex flex-col min-w-0">
+                                  <span className="font-medium text-sm text-foreground group-hover:text-primary transition-colors truncate">
+                                    {clinic.name}
+                                  </span>
+                                  {subtitle && (
+                                    <span className="text-xs text-muted-foreground truncate max-w-[240px]">
+                                      {subtitle}
+                                    </span>
+                                  )}
+                                </div>
+                              </div>
                             </TableCell>
 
-                            {/* WhatsApp (Sem font-mono) */}
-                            <TableCell className="py-4 text-sm text-foreground/80">
+                            {/* WhatsApp */}
+                            <TableCell className="py-3.5 text-sm text-muted-foreground tabular-nums">
                               {clinic.phone_whatsapp ? formatPhone(clinic.phone_whatsapp) : "—"}
                             </TableCell>
 
-                            {/* Plano (Básico, Padrão ou Avançado) */}
-                            <TableCell className="py-4 text-sm">
-                              <Badge
-                                variant="outline"
-                                className={`${OFFICIAL_PLANS[clinic.plan]?.badgeClass || "border-border text-foreground bg-muted/40"} text-xs px-2.5 py-0.5 font-medium`}
-                              >
+                            {/* Plano */}
+                            <TableCell className="py-3.5 text-sm">
+                              <span className="inline-flex items-center rounded-lg bg-muted/50 px-2.5 py-1 text-xs font-medium text-foreground/85">
                                 {OFFICIAL_PLANS[clinic.plan]?.name || "Plano Avançado"}
-                              </Badge>
-                            </TableCell>
-
-                            {/* Assinatura */}
-                            <TableCell className="py-4 text-sm">
-                              <Badge
-                                variant="outline"
-                                className={`${statusInfo.badgeClass} text-xs px-2.5 py-0.5 font-medium`}
-                              >
-                                {statusInfo.label}
-                              </Badge>
-                            </TableCell>
-
-                            {/* E-mail */}
-                            <TableCell className="py-4 text-sm">
-                              <span
-                                className={
-                                  isVerified
-                                    ? "text-emerald-600 dark:text-emerald-400 font-medium inline-flex items-center gap-1.5 text-xs"
-                                    : "text-amber-600 dark:text-amber-400 font-medium inline-flex items-center gap-1.5 text-xs"
-                                }
-                              >
-                                {isVerified ? (
-                                  <CheckCircle2 className="h-3.5 w-3.5" />
-                                ) : (
-                                  <Clock className="h-3.5 w-3.5" />
-                                )}
-                                {isVerified ? "Verificado" : "Pendente"}
                               </span>
+                            </TableCell>
+
+                            {/* Assinatura (dot minimalista) */}
+                            <TableCell className="py-3.5 text-sm">
+                              <span className="inline-flex items-center gap-2 text-xs font-medium text-foreground">
+                                <span
+                                  className={cn("size-2 rounded-full shrink-0", statusDotColor)}
+                                  aria-hidden="true"
+                                />
+                                {statusInfo.label}
+                              </span>
+                            </TableCell>
+
+                            {/* E-mail + seta discreta */}
+                            <TableCell className="py-3.5 pr-5">
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                                  <span
+                                    className={cn(
+                                      "size-1.5 rounded-full shrink-0",
+                                      isVerified ? "bg-emerald-500" : "bg-amber-500",
+                                    )}
+                                    aria-hidden="true"
+                                  />
+                                  {isVerified ? "Verificado" : "Pendente"}
+                                </span>
+                                <ChevronRight className="h-4 w-4 text-muted-foreground/40 group-hover:text-foreground group-hover:translate-x-0.5 transition-all shrink-0" />
+                              </div>
                             </TableCell>
                           </TableRow>
                         );
