@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import {
+  SUBSCRIPTION_AUTO_CANCEL_DAYS,
   SUBSCRIPTION_GRACE_DAYS,
   computeDueStatus,
   resolvePlanEntitlements,
@@ -22,6 +23,62 @@ export type SubscriptionAccess = {
   graceDaysLeft?: number | null;
   daysUntilDue?: number | null;
 };
+
+const MASTER_ORG_ID = "cmw6jrh6t0000cgxgwi7hi285";
+
+/**
+ * Sincroniza automaticamente a régua de inadimplência no banco sem apagar dados:
+ * - Dias 1..3 após vencimento: mantém ACTIVE (tolerância com banner laranja)
+ * - Dias 4..9 após vencimento: muda para PAST_DUE (bloqueia acesso)
+ * - Dia 10+ após vencimento: muda para CANCELLED (bloqueia acesso mantendo dados preservados)
+ */
+export async function syncOrganizationDelinquencyStatus(org: {
+  id: string;
+  subscription_status: string | null;
+  current_period_end: Date | null;
+  mp_subscription_id: string | null;
+}): Promise<SubscriptionAccess["status"]> {
+  const current = (org.subscription_status || "TRIAL").toUpperCase().trim();
+
+  if (
+    org.id === MASTER_ORG_ID ||
+    org.mp_subscription_id === "MASTER_EXEMPT_LIFETIME"
+  ) {
+    return "ACTIVE";
+  }
+
+  if (!org.current_period_end || (current !== "ACTIVE" && current !== "PAST_DUE")) {
+    return current as SubscriptionAccess["status"];
+  }
+
+  const diffMs = Date.now() - org.current_period_end.getTime();
+  if (diffMs <= 0) {
+    return current as SubscriptionAccess["status"];
+  }
+
+  const dayMs = 24 * 60 * 60 * 1000;
+  const overdueDays = Math.max(1, Math.ceil(diffMs / dayMs));
+
+  let target = current;
+  if (overdueDays >= SUBSCRIPTION_AUTO_CANCEL_DAYS) {
+    target = "CANCELLED";
+  } else if (diffMs > SUBSCRIPTION_GRACE_DAYS * dayMs) {
+    target = "PAST_DUE";
+  }
+
+  if (target !== current) {
+    try {
+      await prisma.organization.update({
+        where: { id: org.id },
+        data: { subscription_status: target },
+      });
+    } catch (err) {
+      console.warn("[SYNC_DELINQUENCY_STATUS]", org.id, err);
+    }
+  }
+
+  return target as SubscriptionAccess["status"];
+}
 
 export async function checkOrganizationSubscription(organizationId: string): Promise<SubscriptionAccess> {
   const org = await prisma.organization.findUnique({
@@ -52,7 +109,7 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
   // 👑 ISENÇÃO VITALÍCIA (Dono do Sistema / Conta Master):
   // A organização do dono possui acesso irrestrito e isenção permanente de pagamento.
   const isMasterExempt =
-    organizationId === "cmw6jrh6t0000cgxgwi7hi285" ||
+    organizationId === MASTER_ORG_ID ||
     org.mp_subscription_id === "MASTER_EXEMPT_LIFETIME";
 
   if (isMasterExempt) {
@@ -70,7 +127,7 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
     };
   }
 
-  const status = (org.subscription_status || "TRIAL") as SubscriptionAccess["status"];
+  const status = await syncOrganizationDelinquencyStatus(org);
   const plan = org.plan || "ADVANCED";
   const now = new Date();
   const entitlements = resolvePlanEntitlements({
@@ -161,13 +218,35 @@ export async function checkOrganizationSubscription(organizationId: string): Pro
     status === "PAST_DUE" ||
     status === "INACTIVE"
   ) {
+    const due = computeDueStatus(org.current_period_end, status, false);
+    const currentPeriodEndIso = org.current_period_end
+      ? org.current_period_end.toISOString()
+      : null;
+
+    const reasonByStatus: Record<"PAST_DUE" | "CANCELLED" | "SUSPENDED" | "INACTIVE", string> = {
+      PAST_DUE:
+        "Identificamos uma pendência no pagamento da sua assinatura. Regularize para reativar o acesso.",
+      CANCELLED:
+        "Sua assinatura foi cancelada por falta de renovação. Seus dados continuam preservados — escolha um plano para reativar sua conta.",
+      SUSPENDED:
+        "O acesso da sua conta está temporariamente suspenso. Regularize sua assinatura ou fale com o suporte para reativar.",
+      INACTIVE:
+        "Sua assinatura está inativa no momento. Escolha um plano para voltar a utilizar o Totten.",
+    };
+
     return {
       isBlocked: true,
       status,
       plan,
-      reason: "Identificamos uma pendência no pagamento da sua assinatura. Regularize para reativar o acesso.",
+      reason: reasonByStatus[status],
       isMasterExempt: false,
       entitlements,
+      currentPeriodEnd: currentPeriodEndIso,
+      isOverdue: due.isOverdue,
+      isExpiringSoon: due.isExpiringSoon,
+      overdueDays: due.overdueDays,
+      graceDaysLeft: status === "PAST_DUE" ? 0 : due.graceDaysLeft,
+      daysUntilDue: due.daysUntilDue,
     };
   }
 

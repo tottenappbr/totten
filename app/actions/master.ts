@@ -4,7 +4,7 @@
 import { prisma } from "@/lib/prisma";
 import { requireSystemOwner } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { sendVerificationEmail } from "@/lib/email";
+import { sendVerificationEmail, sendPlatformEmail } from "@/lib/email";
 import { randomBytes } from "crypto";
 import bcrypt from "bcryptjs";
 import {
@@ -13,6 +13,7 @@ import {
   type OfficialPlan,
 } from "@/lib/plans";
 import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
+import { syncOrganizationDelinquencyStatus } from "@/lib/server/services/subscription/subscription-guard";
 
 export interface MasterClinicItem {
   id: string;
@@ -114,11 +115,29 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
     orderBy: { created_at: "desc" },
   });
 
-  const now = new Date().getTime();
+  const nowDate = new Date();
+  const now = nowDate.getTime();
+
+  const syncedStatuses = new Map<string, string>();
+  const candidatesForDelinquencySync = rawOrganizations.filter(
+    (org) =>
+      org.current_period_end &&
+      org.current_period_end < nowDate &&
+      (org.subscription_status === "ACTIVE" || org.subscription_status === "PAST_DUE"),
+  );
+  if (candidatesForDelinquencySync.length > 0) {
+    await Promise.all(
+      candidatesForDelinquencySync.map(async (org) => {
+        const synced = await syncOrganizationDelinquencyStatus(org);
+        syncedStatuses.set(org.id, synced);
+      }),
+    );
+  }
 
   const clinics: MasterClinicItem[] = rawOrganizations.map((org) => {
     const owner = org.admins.find((a) => a.role === "OWNER") || org.admins[0] || null;
     const settings = org.settings;
+    const effectiveStatus = syncedStatuses.get(org.id) || org.subscription_status || "TRIAL";
 
     let trialDaysLeft: number | null = null;
     if (org.trial_ends_at) {
@@ -141,7 +160,7 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
 
     const due = computeDueStatus(
       org.current_period_end,
-      org.subscription_status || "TRIAL",
+      effectiveStatus,
       false,
     );
 
@@ -150,10 +169,8 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
       name: org.name,
       slug: org.slug,
       plan: normalizePlan(org.plan),
-      access_plan_override: org.access_plan_override
-        ? normalizePlan(org.access_plan_override)
-        : null,
-      subscription_status: org.subscription_status || "TRIAL",
+      access_plan_override: null,
+      subscription_status: effectiveStatus,
       mp_subscription_id: org.mp_subscription_id || null,
       is_overdue: due.isOverdue,
       is_expiring_soon: due.isExpiringSoon,
@@ -204,8 +221,7 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
     (c) =>
       c.is_overdue ||
       c.subscription_status === "PAST_DUE" ||
-      c.subscription_status === "SUSPENDED" ||
-      c.subscription_status === "CANCELLED",
+      c.subscription_status === "SUSPENDED",
   ).length;
 
   return {
@@ -329,15 +345,20 @@ export async function activateClientSubscription(organizationId: string, days = 
       },
     });
 
-    // 2. Garante que os administradores da organização estejam com a conta ativa (active: true)
+    // 2. Garante que o proprietário (OWNER) esteja com a conta ativa e respeita o limite do plano para colaboradores
     await prisma.admin.updateMany({
       where: {
         organizations: { some: { id: organizationId } },
+        role: "OWNER",
       },
       data: {
         active: true,
       },
     });
+
+    await enforceOrganizationProfessionalLimit(organizationId).catch((err) =>
+      console.warn("[ACTIVATE_CLIENT_LIMIT_ENFORCE]", err),
+    );
 
     revalidatePath("/admin/master");
 
@@ -359,9 +380,9 @@ export async function activateClientSubscription(organizationId: string, days = 
 }
 
 /**
- * 🚫 Suspende ou bloqueia o acesso do cliente pelo Dono do Sistema
+ * 🚫 Cancela a conta do cliente pelo Dono do Sistema (preserva os dados e bloqueia o login)
  */
-export async function suspendClientSubscription(organizationId: string) {
+export async function cancelClientSubscription(organizationId: string) {
   await requireSystemOwner();
 
   if (!organizationId) {
@@ -372,7 +393,7 @@ export async function suspendClientSubscription(organizationId: string) {
     await prisma.organization.update({
       where: { id: organizationId },
       data: {
-        subscription_status: "SUSPENDED",
+        subscription_status: "CANCELLED",
       },
     });
 
@@ -380,12 +401,12 @@ export async function suspendClientSubscription(organizationId: string) {
 
     return {
       success: true,
-      message: "Acesso da empresa suspenso com sucesso.",
-      subscription_status: "SUSPENDED",
+      message: "Conta cancelada com sucesso. O acesso foi bloqueado e os dados permanecem preservados.",
+      subscription_status: "CANCELLED",
     };
   } catch (error: any) {
-    console.error("[suspendClientSubscription] Erro:", error);
-    return { success: false, error: "Falha ao suspender o acesso do cliente." };
+    console.error("[cancelClientSubscription] Erro:", error);
+    return { success: false, error: "Falha ao cancelar a conta do cliente." };
   }
 }
 
@@ -507,18 +528,13 @@ export async function updateClientDetails(
   try {
     const normalizedPlan = normalizePlan(payload.plan);
 
-    // 1. Atualiza dados da organização
+    // 1. Atualiza dados da organização (plano é sempre a única fonte de verdade)
     const updateOrgData: any = {
       name: payload.name.trim(),
       plan: normalizedPlan,
+      access_plan_override: null,
       subscription_status: payload.subscription_status,
     };
-
-    if (payload.access_plan_override !== undefined) {
-      updateOrgData.access_plan_override = payload.access_plan_override
-        ? normalizePlan(payload.access_plan_override)
-        : null;
-    }
 
     if (payload.current_period_end !== undefined) {
       updateOrgData.current_period_end = payload.current_period_end
@@ -588,6 +604,193 @@ export async function updateClientDetails(
   } catch (error: any) {
     console.error("[updateClientDetails] Erro:", error);
     return { success: false, error: "Falha ao salvar alterações do cliente." };
+  }
+}
+
+export interface SendMasterEmailInput {
+  organizationIds: string[];
+  subject: string;
+  body: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+}
+
+/**
+ * ✉️ Dispara e-mails de cobrança, aviso ou marketing pelo Resend para uma ou mais clínicas selecionadas
+ */
+export async function sendMasterEmailToClinics(input: SendMasterEmailInput): Promise<{
+  success: boolean;
+  sentCount: number;
+  failedCount: number;
+  skippedCount: number;
+  message?: string;
+  error?: string;
+}> {
+  await requireSystemOwner();
+
+  const orgIds = Array.from(
+    new Set((input.organizationIds || []).filter((id) => Boolean(id) && id !== MASTER_ORG_ID)),
+  );
+  const subject = (input.subject || "").trim();
+  const body = (input.body || "").trim();
+
+  if (orgIds.length === 0) {
+    return {
+      success: false,
+      sentCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+      error: "Selecione pelo menos uma empresa destinatária.",
+    };
+  }
+
+  if (!subject || !body) {
+    return {
+      success: false,
+      sentCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+      error: "Assunto e mensagem são obrigatórios.",
+    };
+  }
+
+  try {
+    const organizations = await prisma.organization.findMany({
+      where: {
+        id: { in: orgIds },
+      },
+      include: {
+        settings: {
+          select: {
+            email_admin: true,
+            responsible_display_name: true,
+            responsible_name: true,
+            responsible_first_name: true,
+          },
+        },
+        admins: {
+          where: { role: "OWNER" },
+          select: {
+            email: true,
+            display_name: true,
+            first_name: true,
+          },
+          orderBy: { created_at: "asc" },
+          take: 1,
+        },
+      },
+    });
+
+    const seenEmails = new Set<string>();
+    const recipients: Array<{
+      to: string;
+      recipientName: string;
+      clinicName: string;
+    }> = [];
+    let skippedCount = 0;
+
+    for (const org of organizations) {
+      const owner = org.admins[0];
+      const rawEmail = (org.settings?.email_admin || owner?.email || "").trim();
+      if (!rawEmail || !rawEmail.includes("@")) {
+        skippedCount++;
+        continue;
+      }
+
+      const normalizedEmail = rawEmail.toLowerCase();
+      if (seenEmails.has(normalizedEmail)) {
+        skippedCount++;
+        continue;
+      }
+      seenEmails.add(normalizedEmail);
+
+      const recipientName =
+        org.settings?.responsible_display_name ||
+        org.settings?.responsible_first_name ||
+        org.settings?.responsible_name ||
+        owner?.display_name ||
+        owner?.first_name ||
+        "";
+
+      recipients.push({
+        to: rawEmail,
+        recipientName,
+        clinicName: org.name,
+      });
+    }
+
+    if (recipients.length === 0) {
+      return {
+        success: false,
+        sentCount: 0,
+        failedCount: 0,
+        skippedCount,
+        error: "Nenhum destinatário com e-mail válido foi encontrado.",
+      };
+    }
+
+    let sentCount = 0;
+    let failedCount = 0;
+
+    const batchSize = 5;
+    for (let i = 0; i < recipients.length; i += batchSize) {
+      const batch = recipients.slice(i, i + batchSize);
+      const results = await Promise.all(
+        batch.map((recipient) =>
+          sendPlatformEmail({
+            to: recipient.to,
+            subject,
+            body,
+            ctaLabel: input.ctaLabel,
+            ctaUrl: input.ctaUrl,
+            recipientName: recipient.recipientName,
+            clinicName: recipient.clinicName,
+          }),
+        ),
+      );
+
+      for (const res of results) {
+        if (res.success) {
+          sentCount++;
+        } else {
+          failedCount++;
+        }
+      }
+    }
+
+    if (sentCount === 0) {
+      return {
+        success: false,
+        sentCount,
+        failedCount,
+        skippedCount,
+        error: "Não foi possível enviar o e-mail. Verifique a configuração do Resend.",
+      };
+    }
+
+    const message =
+      recipients.length === 1
+        ? `E-mail enviado com sucesso para ${recipients[0].to}!`
+        : `${sentCount} ${sentCount === 1 ? "e-mail enviado" : "e-mails enviados"} com sucesso${
+            failedCount > 0 ? ` (${failedCount} falha(s))` : ""
+          }!`;
+
+    return {
+      success: true,
+      sentCount,
+      failedCount,
+      skippedCount,
+      message,
+    };
+  } catch (error) {
+    console.error("[sendMasterEmailToClinics] Erro:", error);
+    return {
+      success: false,
+      sentCount: 0,
+      failedCount: 0,
+      skippedCount: 0,
+      error: "Erro inesperado ao enviar e-mails.",
+    };
   }
 }
 

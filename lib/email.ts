@@ -166,3 +166,139 @@ export async function sendClosingReportEmail(
     return { success: false, error };
   }
 }
+
+function escapeHtml(text: string): string {
+  return text
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+function interpolateEmailVariables(
+  text: string,
+  vars: { recipientName?: string; clinicName?: string },
+): string {
+  const nome = (vars.recipientName || "").trim() || "parceiro(a)";
+  const empresa = (vars.clinicName || "").trim() || "sua clínica";
+  return text
+    .replace(/\{\{\s*nome\s*\}\}/gi, nome)
+    .replace(/\{\{\s*empresa\s*\}\}/gi, empresa);
+}
+
+function resolveSafeCtaUrl(rawUrl?: string): string | null {
+  const trimmed = (rawUrl || "").trim();
+  if (!trimmed) return null;
+  if (trimmed.startsWith("/")) {
+    const base = (process.env.NEXTAUTH_URL || "https://www.totten.com.br").replace(
+      /\/+$/,
+      "",
+    );
+    return `${base}${trimmed}`;
+  }
+  if (/^https?:\/\//i.test(trimmed)) {
+    return trimmed;
+  }
+  return null;
+}
+
+function formatBodyToHtmlParagraphs(body: string): string {
+  const escaped = escapeHtml(body);
+  const paragraphs = escaped
+    .split(/\r?\n\r?\n/)
+    .map((p) => p.trim())
+    .filter(Boolean);
+
+  if (paragraphs.length === 0) return "";
+
+  return paragraphs
+    .map(
+      (p) =>
+        `<p style="margin: 0 0 14px 0; color: #3f3f46; font-size: 15px; line-height: 1.6;">${p.replace(
+          /\r?\n/g,
+          "<br />",
+        )}</p>`,
+    )
+    .join("");
+}
+
+export interface SendPlatformEmailParams {
+  to: string;
+  subject: string;
+  body: string;
+  ctaLabel?: string;
+  ctaUrl?: string;
+  recipientName?: string;
+  clinicName?: string;
+}
+
+export async function sendPlatformEmail(
+  params: SendPlatformEmailParams,
+): Promise<{ success: boolean; error?: string }> {
+  const resolvedSubject = interpolateEmailVariables(params.subject.trim(), {
+    recipientName: params.recipientName,
+    clinicName: params.clinicName,
+  });
+  const resolvedBody = interpolateEmailVariables(params.body.trim(), {
+    recipientName: params.recipientName,
+    clinicName: params.clinicName,
+  });
+
+  if (!params.to || !resolvedSubject || !resolvedBody) {
+    return { success: false, error: "Dados insuficientes para enviar e-mail." };
+  }
+
+  const safeCtaUrl = resolveSafeCtaUrl(params.ctaUrl);
+  const safeCtaLabel = (params.ctaLabel || "").trim();
+  const paragraphsHtml = formatBodyToHtmlParagraphs(resolvedBody);
+
+  const ctaHtml =
+    safeCtaUrl && safeCtaLabel
+      ? `<div style="margin: 26px 0 8px 0;">
+          <a href="${escapeHtml(safeCtaUrl)}"
+             style="display: inline-block; padding: 12px 24px; background: #18181b; color: #ffffff; text-decoration: none; font-weight: 600; font-size: 14px; border-radius: 10px;">
+            ${escapeHtml(safeCtaLabel)}
+          </a>
+        </div>`
+      : "";
+
+  const html = `
+    <div style="background-color: #fafafa; padding: 32px 16px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif;">
+      <div style="max-width: 580px; margin: 0 auto; background: #ffffff; border: 1px solid #e4e4e7; border-radius: 16px; overflow: hidden;">
+        <div style="padding: 20px 28px; border-bottom: 1px solid #f4f4f5; background: #ffffff;">
+          <span style="font-size: 18px; font-weight: 700; letter-spacing: -0.02em; color: #18181b;">Totten</span>
+        </div>
+        <div style="padding: 28px;">
+          ${paragraphsHtml}
+          ${ctaHtml}
+        </div>
+        <div style="padding: 18px 28px; background: #fafafa; border-top: 1px solid #f4f4f5;">
+          <p style="margin: 0; color: #71717a; font-size: 12px; line-height: 1.5;">
+            Enviado pela equipe Totten · totten.com.br
+          </p>
+        </div>
+      </div>
+    </div>
+  `;
+
+  try {
+    const resend = getResendClient();
+    const result = await resend.emails.send({
+      from: "Totten <noreply@totten.com.br>",
+      to: params.to,
+      subject: resolvedSubject,
+      html,
+    });
+
+    if (result?.error) {
+      console.error("[SEND_PLATFORM_EMAIL_RESEND_ERROR]", result.error);
+      return { success: false, error: "Falha ao enviar e-mail." };
+    }
+
+    return { success: true };
+  } catch (error) {
+    console.error("[SEND_PLATFORM_EMAIL_ERROR]", error);
+    return { success: false, error: "Falha ao enviar e-mail." };
+  }
+}

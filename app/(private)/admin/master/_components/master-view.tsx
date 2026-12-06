@@ -9,7 +9,7 @@ import {
   resendClientActivationEmail,
   extendClientTrial,
   activateClientSubscription,
-  suspendClientSubscription,
+  cancelClientSubscription,
 } from "@/app/actions/master";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -36,16 +36,15 @@ import {
   CheckCircle2,
   Clock,
   BarChart3,
-  Unlock,
-  Loader2,
   AlertTriangle,
+  Mail,
 } from "lucide-react";
-import { Whatsapp } from "@boxicons/react";
 import { toast } from "sonner";
 import { formatPhone } from "@/lib/utils";
 import { OFFICIAL_PLANS, formatSubscriptionStatus } from "@/lib/plans";
 import { ClientProfileView } from "./client-profile-view";
 import { MasterFinancialReports } from "./master-financial-reports";
+import { MasterEmailCenter } from "./master-email-center";
 
 interface MasterViewProps {
   initialData: MasterPlatformData;
@@ -56,7 +55,7 @@ export function MasterView({ initialData }: MasterViewProps) {
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "VERIFIED" | "PENDING">("ALL");
   const [subscriptionFilter, setSubscriptionFilter] = useState<
-    "ALL" | "OVERDUE" | "EXPIRING" | "ACTIVE" | "TRIAL"
+    "ALL" | "OVERDUE" | "CANCELLED" | "EXPIRING" | "ACTIVE" | "TRIAL"
   >("ALL");
   const [planFilter, setPlanFilter] = useState<string>("ALL");
   const [selectedClinic, setSelectedClinic] = useState<MasterClinicItem | null>(null);
@@ -67,9 +66,7 @@ export function MasterView({ initialData }: MasterViewProps) {
     return data.clinics.filter(
       (c) =>
         c.is_overdue ||
-        c.subscription_status === "PAST_DUE" ||
-        c.subscription_status === "SUSPENDED" ||
-        c.subscription_status === "CANCELLED",
+        c.subscription_status === "PAST_DUE",
     ).length;
   }, [data.clinics]);
 
@@ -109,12 +106,12 @@ export function MasterView({ initialData }: MasterViewProps) {
       // 3. Filtro de assinatura
       const isOverdueOrBlocked =
         clinic.is_overdue ||
-        clinic.subscription_status === "PAST_DUE" ||
-        clinic.subscription_status === "SUSPENDED" ||
-        clinic.subscription_status === "CANCELLED";
+        clinic.subscription_status === "PAST_DUE";
       const matchSubscription =
         subscriptionFilter === "ALL" ||
         (subscriptionFilter === "OVERDUE" && isOverdueOrBlocked) ||
+        (subscriptionFilter === "CANCELLED" &&
+          clinic.subscription_status === "CANCELLED") ||
         (subscriptionFilter === "EXPIRING" && clinic.is_expiring_soon) ||
         (subscriptionFilter === "ACTIVE" &&
           clinic.subscription_status === "ACTIVE" &&
@@ -281,11 +278,11 @@ export function MasterView({ initialData }: MasterViewProps) {
     }
   };
 
-  // Ação: Suspender acesso do cliente
-  const handleSuspendClient = async (organizationId: string) => {
-    setLoadingActionId(`suspend-${organizationId}`);
+  // Ação: Cancelar conta do cliente (bloqueia acesso preservando dados)
+  const handleCancelClient = async (organizationId: string) => {
+    setLoadingActionId(`cancel-${organizationId}`);
     try {
-      const res = await suspendClientSubscription(organizationId);
+      const res = await cancelClientSubscription(organizationId);
       if (res.success) {
         toast.success(res.message);
         setData((prev) => ({
@@ -298,7 +295,10 @@ export function MasterView({ initialData }: MasterViewProps) {
             if (c.id === organizationId) {
               return {
                 ...c,
-                subscription_status: "SUSPENDED",
+                subscription_status: "CANCELLED",
+                is_overdue: false,
+                overdue_days: 0,
+                grace_days_left: null,
               };
             }
             return c;
@@ -309,16 +309,19 @@ export function MasterView({ initialData }: MasterViewProps) {
             prev
               ? {
                   ...prev,
-                  subscription_status: "SUSPENDED",
+                  subscription_status: "CANCELLED",
+                  is_overdue: false,
+                  overdue_days: 0,
+                  grace_days_left: null,
                 }
               : null
           );
         }
       } else {
-        toast.error(res.error || "Erro ao suspender cliente.");
+        toast.error(res.error || "Erro ao cancelar conta.");
       }
     } catch {
-      toast.error("Erro inesperado ao suspender cliente.");
+      toast.error("Erro inesperado ao cancelar conta.");
     } finally {
       setLoadingActionId(null);
     }
@@ -339,6 +342,14 @@ export function MasterView({ initialData }: MasterViewProps) {
               <span className="text-xs px-2 py-0.5 rounded-full bg-muted text-muted-foreground font-medium">
                 {data.clinics.length}
               </span>
+            </TabsTrigger>
+
+            <TabsTrigger
+              value="emails"
+              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none px-1 pb-3 text-sm font-medium text-muted-foreground data-[state=active]:text-foreground whitespace-nowrap flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Mail className="h-4 w-4" />
+              <span>E-mails</span>
             </TabsTrigger>
 
             <TabsTrigger
@@ -369,7 +380,7 @@ export function MasterView({ initialData }: MasterViewProps) {
               onResendEmail={handleResendEmail}
               onExtendTrial={handleExtendTrial}
               onActivateClient={handleActivateClient}
-              onSuspendClient={handleSuspendClient}
+              onCancelClient={handleCancelClient}
               loadingActionId={loadingActionId}
             />
           ) : (
@@ -428,7 +439,8 @@ export function MasterView({ initialData }: MasterViewProps) {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="ALL">Assinatura: Todas</SelectItem>
-                      <SelectItem value="OVERDUE">Vencidas / Inadimplentes</SelectItem>
+                      <SelectItem value="OVERDUE">Vencidas / Pendentes</SelectItem>
+                      <SelectItem value="CANCELLED">Canceladas</SelectItem>
                       <SelectItem value="EXPIRING">Vencendo em breve</SelectItem>
                       <SelectItem value="ACTIVE">Em dia (Ativas)</SelectItem>
                       <SelectItem value="TRIAL">Em Teste (Trial)</SelectItem>
@@ -488,15 +500,12 @@ export function MasterView({ initialData }: MasterViewProps) {
                       <TableHead className="font-semibold text-xs text-muted-foreground uppercase tracking-wider py-3.5">
                         E-mail
                       </TableHead>
-                      <TableHead className="font-semibold text-xs text-muted-foreground uppercase tracking-wider py-3.5 text-center">
-                        Ação
-                      </TableHead>
                     </TableRow>
                   </TableHeader>
                   <TableBody>
                     {filteredClinics.length === 0 ? (
                       <TableRow>
-                        <TableCell colSpan={6} className="text-center py-12 text-muted-foreground text-sm">
+                        <TableCell colSpan={5} className="text-center py-12 text-muted-foreground text-sm">
                           Nenhuma empresa encontrada com os filtros informados.
                         </TableCell>
                       </TableRow>
@@ -564,63 +573,6 @@ export function MasterView({ initialData }: MasterViewProps) {
                                 {isVerified ? "Verificado" : "Pendente"}
                               </span>
                             </TableCell>
-
-                              {/* Ação (Centralizada com Ativação Rápida / Cobrança) */}
-                              <TableCell className="py-4 text-center">
-                                <div className="flex items-center justify-center gap-1.5">
-                                  {(clinic.subscription_status !== "ACTIVE" || clinic.is_overdue) && (
-                                    <Button
-                                      size="sm"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        handleActivateClient(clinic.id, 30);
-                                      }}
-                                      disabled={loadingActionId === `activate-${clinic.id}`}
-                                      className="h-8 px-2.5 text-xs bg-emerald-600 hover:bg-emerald-700 text-white font-medium rounded-xl transition-colors cursor-pointer gap-1"
-                                      title="Liberar / renovar acesso com 1 clique (+30 dias)"
-                                    >
-                                      {loadingActionId === `activate-${clinic.id}` ? (
-                                        <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                                      ) : (
-                                        <Unlock className="h-3.5 w-3.5" />
-                                      )}
-                                      {clinic.is_overdue ? "Renovar" : "Ativar"}
-                                    </Button>
-                                  )}
-
-                                  {clinic.is_overdue && buildBillingWhatsappUrl(clinic) && (
-                                    <Button
-                                      asChild
-                                      variant="outline"
-                                      size="sm"
-                                      onClick={(e) => e.stopPropagation()}
-                                      className="h-8 px-2.5 text-xs border-orange-500/40 text-orange-700 dark:text-orange-300 hover:bg-orange-500/10 font-medium rounded-xl transition-colors gap-1"
-                                      title="Enviar lembrete de pagamento no WhatsApp"
-                                    >
-                                      <a
-                                        href={buildBillingWhatsappUrl(clinic)!}
-                                        target="_blank"
-                                        rel="noopener noreferrer"
-                                      >
-                                        <Whatsapp className="h-3.5 w-3.5" />
-                                        Cobrar
-                                      </a>
-                                    </Button>
-                                  )}
-
-                                  <Button
-                                    variant="outline"
-                                    size="sm"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      setSelectedClinic(clinic);
-                                    }}
-                                    className="h-8 px-3 text-xs text-foreground hover:text-primary hover:border-primary/50 font-medium rounded-xl transition-colors cursor-pointer"
-                                  >
-                                    Gerenciar
-                                  </Button>
-                                </div>
-                              </TableCell>
                           </TableRow>
                         );
                       })
@@ -632,7 +584,12 @@ export function MasterView({ initialData }: MasterViewProps) {
           )}
         </TabsContent>
 
-        {/* Tab 2: Relatório Financeiro e Estratégico */}
+        {/* Tab 2: Central de E-mails & Marketing */}
+        <TabsContent value="emails" className="mt-0 flex flex-col gap-6 focus-visible:outline-none">
+          <MasterEmailCenter clinics={data.clinics} />
+        </TabsContent>
+
+        {/* Tab 3: Relatório Financeiro e Estratégico */}
         <TabsContent value="reports" className="mt-0 flex flex-col gap-6 focus-visible:outline-none">
           <MasterFinancialReports clinics={data.clinics} />
         </TabsContent>

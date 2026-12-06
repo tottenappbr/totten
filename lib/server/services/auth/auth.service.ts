@@ -2,6 +2,7 @@
 import { prisma } from "@/lib/prisma";
 import bcrypt from "bcryptjs";
 import { enforceOrganizationProfessionalLimit } from "@/lib/server/services/subscription/entitlements";
+import { syncOrganizationDelinquencyStatus } from "@/lib/server/services/subscription/subscription-guard";
 
 export class AuthService {
   /**
@@ -26,6 +27,9 @@ export class AuthService {
             id: true,
             name: true,
             slug: true,
+            subscription_status: true,
+            current_period_end: true,
+            mp_subscription_id: true,
           },
           take: 1,
         },
@@ -44,6 +48,9 @@ export class AuthService {
               id: true,
               name: true,
               slug: true,
+              subscription_status: true,
+              current_period_end: true,
+              mp_subscription_id: true,
             },
             take: 1,
           },
@@ -94,6 +101,16 @@ export class AuthService {
       (admin as any).is_system_owner === true ||
       admin.id === "cmw6jrhek0003cgxgoznhpzm6" ||
       admin.email?.toLowerCase() === "tottenappbr@gmail.com";
+
+    // Bloqueia login de contas canceladas (mantendo dados preservados e instruindo contato com o suporte)
+    if (!isSystemOwner) {
+      const syncedStatus = await syncOrganizationDelinquencyStatus(admin.organizations[0]);
+      if (syncedStatus === "CANCELLED") {
+        throw new Error(
+          "CONTA_CANCELADA: Esta conta está cancelada. Para reativar seu acesso, entre em contato com o suporte.",
+        );
+      }
+    }
 
     // Rede de segurança: se a clínica exceder o limite de profissionais do plano, pausa os excedentes antes de liberar login
     if (admin.role !== "OWNER" && !isSystemOwner) {

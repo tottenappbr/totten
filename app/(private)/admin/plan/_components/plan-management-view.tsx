@@ -701,6 +701,58 @@ export function PlanManagementView({ initialData }: { initialData: MyPlanData })
         </div>
 
         <TabsContent value="plans" className="mt-0 flex flex-col gap-8 focus-visible:outline-none">
+          {planData.isBlocked && !planData.isMasterExempt && (
+            <div className="rounded-2xl border border-red-500/35 bg-red-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="size-5 shrink-0 text-red-600 dark:text-red-400 mt-0.5" />
+                <div className="flex flex-col gap-1">
+                  <p className="text-sm font-semibold text-red-950 dark:text-red-100">
+                    {isTrial
+                      ? "Seu período de teste terminou"
+                      : planData.subscriptionStatus === "PAST_DUE"
+                        ? "Acesso bloqueado por pagamento pendente"
+                        : planData.subscriptionStatus === "CANCELLED"
+                          ? "Assinatura cancelada — seus dados continuam preservados"
+                          : "Acesso temporariamente suspenso"}
+                  </p>
+                  <p className="text-xs text-red-900/90 dark:text-red-200/90 leading-relaxed">
+                    {planData.blockReason ||
+                      "Regularize sua assinatura abaixo para liberar o acesso imediatamente. Todos os seus dados continuam salvos."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={Boolean(loadingPlanId)}
+                  onClick={() =>
+                    handleSelectPlan(currentPlanOption, planData.billingCycle)
+                  }
+                  className="rounded-xl h-9 px-4 text-xs font-semibold bg-lime-300 text-zinc-950 hover:bg-lime-400 cursor-pointer gap-1.5"
+                >
+                  {loadingPlanId === currentPlanOption.id && (
+                    <Loader2 className="size-3.5 animate-spin" />
+                  )}
+                  {isTrial ? "Escolher plano" : "Regularizar agora"}
+                </Button>
+
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={isSyncing}
+                  onClick={handleManualSync}
+                  className="rounded-xl h-9 px-3 text-xs border-red-500/30 bg-white/80 dark:bg-background gap-1.5 cursor-pointer"
+                >
+                  <RefreshCw className={cn("size-3.5", isSyncing && "animate-spin")} />
+                  Já paguei, verificar
+                </Button>
+              </div>
+            </div>
+          )}
+
           {isActive && planData.isOverdue && !planData.isMasterExempt && (
             <div className="rounded-2xl border border-orange-500/35 bg-orange-500/10 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
               <div className="flex items-start gap-3">

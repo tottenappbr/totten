@@ -163,9 +163,13 @@ export async function getMyPlanDetailsAction(): Promise<MyPlanData | null> {
   ];
   const subscriptionStatus: MyPlanStatus = isMasterExempt
     ? "ACTIVE"
-    : validStatuses.includes(rawStatus as MyPlanStatus)
-      ? (rawStatus as MyPlanStatus)
-      : subAccess.status;
+    : rawStatus === "TRIAL"
+      ? "TRIAL"
+      : validStatuses.includes(subAccess.status)
+        ? subAccess.status
+        : validStatuses.includes(rawStatus as MyPlanStatus)
+          ? (rawStatus as MyPlanStatus)
+          : subAccess.status;
 
   const plan: OfficialPlan = isMasterExempt
     ? "ADVANCED"

@@ -231,6 +231,7 @@ export function formatPlanShortName(plan?: string | null): string {
 }
 
 export const SUBSCRIPTION_GRACE_DAYS = 3;
+export const SUBSCRIPTION_AUTO_CANCEL_DAYS = 10;
 
 export interface DueStatus {
   isOverdue: boolean;
@@ -258,7 +259,10 @@ export function computeDueStatus(
   };
 
   if (isMasterExempt || !currentPeriodEnd) return empty;
-  if ((status || "").toUpperCase().trim() !== "ACTIVE") return empty;
+  const normalizedStatus = (status || "").toUpperCase().trim();
+  if (normalizedStatus !== "ACTIVE" && normalizedStatus !== "PAST_DUE") {
+    return empty;
+  }
 
   const endDate =
     currentPeriodEnd instanceof Date ? currentPeriodEnd : new Date(currentPeriodEnd);
@@ -267,6 +271,20 @@ export function computeDueStatus(
   const nowMs = Date.now();
   const dayMs = 24 * 60 * 60 * 1000;
   const diffMs = endDate.getTime() - nowMs;
+
+  if (normalizedStatus === "PAST_DUE") {
+    if (diffMs < 0) {
+      const overdueDays = Math.max(1, Math.ceil(Math.abs(diffMs) / dayMs));
+      return {
+        isOverdue: true,
+        isExpiringSoon: false,
+        overdueDays,
+        daysUntilDue: -overdueDays,
+        graceDaysLeft: 0,
+      };
+    }
+    return empty;
+  }
 
   if (diffMs < 0) {
     const overdueDays = Math.max(1, Math.ceil(Math.abs(diffMs) / dayMs));
@@ -353,10 +371,17 @@ export function formatSubscriptionStatus(
     };
   }
   if (s === "PAST_DUE") {
+    const due = computeDueStatus(currentPeriodEnd, "PAST_DUE", false);
     return {
-      label: "Pagamento Pendente",
+      label:
+        due.isOverdue && due.overdueDays > 0
+          ? `Pagamento Pendente (${due.overdueDays}d)`
+          : "Pagamento Pendente",
       isTrial: false,
-      badgeClass: "border-orange-500/30 text-orange-700 dark:text-orange-300 bg-orange-500/10",
+      badgeClass:
+        due.isOverdue && due.overdueDays > 0
+          ? "border-red-500/30 text-red-700 dark:text-red-300 bg-red-500/10"
+          : "border-orange-500/30 text-orange-700 dark:text-orange-300 bg-orange-500/10",
     };
   }
   if (s === "SUSPENDED") {

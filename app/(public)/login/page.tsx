@@ -26,6 +26,7 @@ function LoginForm() {
   const [loading, setLoading] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
   const [unverifiedEmail, setUnverifiedEmail] = useState<string | null>(null);
+  const [cancelledAccountError, setCancelledAccountError] = useState(false);
   const [resendingEmail, setResendingEmail] = useState(false);
 
   const verified = searchParams.get("verified");
@@ -47,6 +48,7 @@ function LoginForm() {
     e.preventDefault();
     setLoading(true);
     setUnverifiedEmail(null);
+    setCancelledAccountError(false);
 
     const cleanEmail = email.toLowerCase().trim();
 
@@ -58,7 +60,12 @@ function LoginForm() {
       });
 
       if (result?.error) {
-        if (result.error.includes("E-mail não verificado")) {
+        if (result.error.includes("CONTA_CANCELADA")) {
+          setCancelledAccountError(true);
+          toast.error(
+            "Esta conta está cancelada. Entre em contato com o suporte para reativar.",
+          );
+        } else if (result.error.includes("E-mail não verificado")) {
           setUnverifiedEmail(cleanEmail);
           toast.error(
             "Você precisa verificar seu e-mail primeiro. Verifique sua caixa de entrada.",
@@ -181,6 +188,32 @@ function LoginForm() {
                 </button>
               </div>
             </div>
+
+            {cancelledAccountError && (
+              <div className="p-4 rounded-2xl bg-red-500/10 border border-red-500/30 text-red-700 dark:text-red-300 text-sm flex flex-col gap-2 text-center animate-in fade-in duration-300">
+                <p className="font-semibold text-xs uppercase tracking-wider">Conta Cancelada</p>
+                <p className="text-xs text-muted-foreground leading-relaxed">
+                  Esta conta está cancelada. Todos os seus dados estão preservados — para reativar seu acesso, entre em contato com o suporte do Totten.
+                </p>
+                <Button
+                  asChild
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  className="mt-1 w-full rounded-xl border-red-500/40 hover:bg-red-500/15 text-xs font-medium"
+                >
+                  <a
+                    href={`https://wa.me/5579998752198?text=${encodeURIComponent(
+                      `Olá! Minha conta no Totten (${email || "não informado"}) aparece como cancelada e gostaria de reativar meu acesso.`,
+                    )}`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                  >
+                    Falar com o suporte
+                  </a>
+                </Button>
+              </div>
+            )}
 
             {unverifiedEmail && (
               <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-amber-700 dark:text-amber-400 text-sm flex flex-col gap-2 text-center animate-in fade-in duration-300">

@@ -3,7 +3,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { usePathname } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import { useSession } from "next-auth/react";
 import { AlertTriangle } from "lucide-react";
 import { SidebarProvider, SidebarInset } from "@/components/ui/sidebar";
@@ -18,6 +18,7 @@ export default function AdminLayout({
   children: React.ReactNode;
 }) {
   const pathname = usePathname();
+  const router = useRouter();
   const { data: session } = useSession();
   const isLogin = pathname === "/login";
   const isPlanPage = pathname.startsWith("/admin/plan");
@@ -86,13 +87,26 @@ export default function AdminLayout({
     return <div className="min-h-screen bg-background">{children}</div>;
   }
 
-  // Se estiver bloqueado e NÃO for a página de planos/regularização, exibe tela de bloqueio
-  // (colaborador pausado/excedente fica bloqueado inclusive em /admin/plan)
-  const shouldBlockAccess =
+  // Se estiver bloqueado:
+  // - Colaborador pausado, conta CANCELLED ou não-owner bloqueado vê a tela de bloqueio em todas as páginas (inclusive /admin/plan)
+  // - OWNER bloqueado por pendência/teste (não CANCELLED) é redirecionado automaticamente para /admin/plan
+  const isSubscriptionBlocked =
     Boolean(subscriptionState?.isBlocked) &&
-    (Boolean(subscriptionState?.isMemberDeactivated) || !isPlanPage);
+    !Boolean(subscriptionState?.isMemberDeactivated);
+  const isCancelledAccount = subscriptionState?.status === "CANCELLED";
+  const shouldRedirectOwnerToPlan =
+    isSubscriptionBlocked && isOwner && !isPlanPage && !isCancelledAccount;
+  const shouldBlockAccess =
+    Boolean(subscriptionState?.isMemberDeactivated) ||
+    (isSubscriptionBlocked && (isCancelledAccount || !isOwner || !isPlanPage));
   const showOverdueBanner =
     !shouldBlockAccess && !isPlanPage && isOwner && Boolean(subscriptionState?.isOverdue);
+
+  useEffect(() => {
+    if (shouldRedirectOwnerToPlan) {
+      router.replace("/admin/plan");
+    }
+  }, [shouldRedirectOwnerToPlan, router]);
 
   const formattedDueDate = subscriptionState?.currentPeriodEnd
     ? new Date(subscriptionState.currentPeriodEnd).toLocaleDateString("pt-BR", {
@@ -146,6 +160,7 @@ export default function AdminLayout({
                 reason={subscriptionState?.reason}
                 status={subscriptionState?.status}
                 isMemberDeactivated={subscriptionState?.isMemberDeactivated}
+                isOwner={isOwner}
               />
             ) : (
               children
