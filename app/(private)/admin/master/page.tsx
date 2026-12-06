@@ -2,6 +2,7 @@
 import { Suspense } from "react";
 import { AdminHeader } from "@/app/(private)/admin/_components/admin-header";
 import { getMasterPlatformData } from "@/app/actions/master";
+import { getMasterSuggestions } from "@/app/actions/suggestions";
 import { MasterView } from "./_components/master-view";
 import { Skeleton } from "@/components/ui/skeleton";
 import { redirect } from "next/navigation";
@@ -14,6 +15,8 @@ function MasterLoadingSkeleton() {
     <div className="flex flex-col gap-6 w-full">
       {/* Tabs Skeleton */}
       <div className="flex items-center gap-6 border-b border-border/50 pb-3">
+        <Skeleton className="h-5 w-24 rounded-md" />
+        <Skeleton className="h-5 w-24 rounded-md" />
         <Skeleton className="h-5 w-24 rounded-md" />
         <Skeleton className="h-5 w-24 rounded-md" />
       </div>
@@ -50,8 +53,11 @@ async function MasterContent() {
 
   // Verificação de segurança: apenas o Dono do Sistema
   try {
-    const data = await getMasterPlatformData();
-    return <MasterView initialData={data} />;
+    const [data, suggestions] = await Promise.all([
+      getMasterPlatformData(),
+      getMasterSuggestions(),
+    ]);
+    return <MasterView initialData={data} initialSuggestions={suggestions} />;
   } catch (error) {
     console.error("[MasterPage] Acesso negado:", error);
     redirect("/admin/dashboard");

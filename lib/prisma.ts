@@ -27,7 +27,8 @@ const isStale =
   ) ||
     !(cached as any)._runtimeDataModel?.models?.Admin?.fields?.some?.(
       (f: any) => f.name === "is_system_owner"
-    ));
+    ) ||
+    !(cached as any)._runtimeDataModel?.models?.Suggestion);
 
 if (isStale) {
   try {

@@ -37,20 +37,29 @@ import {
   Mail,
   X,
   ChevronRight,
+  Lightbulb,
 } from "lucide-react";
 import { toast } from "sonner";
 import { cn, formatPhone } from "@/lib/utils";
 import { OFFICIAL_PLANS, formatSubscriptionStatus } from "@/lib/plans";
+import type { MasterSuggestionItem } from "@/lib/suggestions";
 import { ClientProfileView } from "./client-profile-view";
 import { MasterFinancialReports } from "./master-financial-reports";
 import { MasterEmailCenter } from "./master-email-center";
+import { MasterSuggestions } from "./master-suggestions";
 
 interface MasterViewProps {
   initialData: MasterPlatformData;
+  initialSuggestions: MasterSuggestionItem[];
 }
 
-export function MasterView({ initialData }: MasterViewProps) {
+export function MasterView({
+  initialData,
+  initialSuggestions,
+}: MasterViewProps) {
   const [data, setData] = useState<MasterPlatformData>(initialData);
+  const [suggestions, setSuggestions] =
+    useState<MasterSuggestionItem[]>(initialSuggestions);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState<"ALL" | "VERIFIED" | "PENDING">("ALL");
   const [subscriptionFilter, setSubscriptionFilter] = useState<
@@ -85,6 +94,10 @@ export function MasterView({ initialData }: MasterViewProps) {
       overdue: overdueClinicsCount,
     };
   }, [data.clinics, overdueClinicsCount]);
+
+  const newSuggestionsCount = useMemo(() => {
+    return suggestions.filter((s) => s.status === "NEW").length;
+  }, [suggestions]);
 
   // Filtros em tempo real
   const filteredClinics = useMemo(() => {
@@ -364,6 +377,28 @@ export function MasterView({ initialData }: MasterViewProps) {
             >
               <BarChart3 className="h-4 w-4" />
               <span>Relatório</span>
+            </TabsTrigger>
+
+            <TabsTrigger
+              value="suggestions"
+              className="data-[state=active]:bg-transparent data-[state=active]:border-b-2 data-[state=active]:border-primary data-[state=active]:shadow-none rounded-none px-1 pb-3 text-sm font-medium text-muted-foreground data-[state=active]:text-foreground whitespace-nowrap flex items-center gap-2 cursor-pointer transition-colors"
+            >
+              <Lightbulb className="h-4 w-4" />
+              <span>Sugestões</span>
+              {suggestions.length > 0 && (
+                <span
+                  className={cn(
+                    "text-xs px-2 py-0.5 rounded-full font-medium",
+                    newSuggestionsCount > 0
+                      ? "bg-primary/15 text-primary"
+                      : "bg-muted text-muted-foreground",
+                  )}
+                >
+                  {newSuggestionsCount > 0
+                    ? newSuggestionsCount
+                    : suggestions.length}
+                </span>
+              )}
             </TabsTrigger>
           </TabsList>
         </div>
@@ -745,6 +780,23 @@ export function MasterView({ initialData }: MasterViewProps) {
                 ...prev,
                 invoices: [inv, ...prev.invoices],
               }))
+            }
+          />
+        </TabsContent>
+
+        {/* Tab 4: Sugestões dos Clientes */}
+        <TabsContent value="suggestions" className="mt-0 flex flex-col gap-6 focus-visible:outline-none">
+          <MasterSuggestions
+            suggestions={suggestions}
+            onSuggestionUpdated={(id, patch) =>
+              setSuggestions((prev) =>
+                prev.map((item) =>
+                  item.id === id ? { ...item, ...patch } : item,
+                ),
+              )
+            }
+            onSuggestionDeleted={(id) =>
+              setSuggestions((prev) => prev.filter((item) => item.id !== id))
             }
           />
         </TabsContent>

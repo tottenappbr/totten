@@ -41,6 +41,7 @@ model Organization {
   schedule_rules        ScheduleRule[]
   schedule_blocks       ScheduleBlock[]
   subscription_invoices SubscriptionInvoice[]
+  suggestions           Suggestion[]
 
   // Assinatura Totten (SaaS)
   plan                 String?                     @default("TRIAL") // TRIAL, BASIC, MEDIUM, ADVANCED
@@ -92,6 +93,7 @@ model Admin {
   schedule_rule    ScheduleRule? @relation(fields: [schedule_rule_id], references: [id], onDelete: SetNull)
 
   schedule_blocks ScheduleBlock[] @relation("AdminToScheduleBlock")
+  suggestions     Suggestion[]
 
   dashboard_layout Json?
 
@@ -865,4 +867,26 @@ model SubscriptionInvoice {
 
   @@index([organization_id, created_at])
   @@map("subscription_invoices")
+}
+
+model Suggestion {
+  id              String       @id @default(cuid())
+  organization_id String
+  admin_id        String?
+  author_name     String
+  author_email    String?
+  category        String       @default("IMPROVEMENT") // IMPROVEMENT | NEW_FEATURE | BUG | OTHER
+  title           String
+  message         String       @db.Text
+  status          String       @default("NEW") // NEW | REVIEWING | PLANNED | DONE | ARCHIVED
+  admin_notes     String?      @db.Text
+  created_at      DateTime     @default(now())
+  updated_at      DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+  admin        Admin?       @relation(fields: [admin_id], references: [id], onDelete: SetNull)
+
+  @@index([organization_id, created_at])
+  @@index([status, created_at])
+  @@map("suggestions")
 }

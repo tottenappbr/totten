@@ -13,6 +13,7 @@ import {
   ListPlus,
   Archive,
   Trophy,
+  LightBulb,
 } from "@boxicons/react";
 import {
   Sidebar,
@@ -31,7 +32,7 @@ import { Crown } from "lucide-react";
 import { resolvePlanEntitlements, type PlanEntitlements } from "@/lib/plans";
 import { clearAllClientCaches } from "@/lib/client/swr-cache";
 
-import { NavIcon } from "./nav-icon";
+import { NavIcon, type BoxIcon } from "./nav-icon";
 import { NavCollapsibleGroup } from "./nav-collapsible-group";
 import { SidebarPlanCard } from "./sidebar-plan-card";
 import { SidebarUserFooter } from "./sidebar-footer";
@@ -491,6 +492,40 @@ export function AdminSidebar({
                 </SidebarGroupContent>
               </SidebarGroup>
             )}
+
+            {/* FEEDBACK / SUGESTÕES */}
+            <SidebarGroup className="mt-1">
+              <SidebarGroupLabel className="text-xs font-semibold uppercase tracking-wider text-muted-foreground/70 px-2">
+                Feedback
+              </SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  <SidebarMenuItem>
+                    <SidebarMenuButton
+                      asChild
+                      isActive={pathname.startsWith("/admin/suggestions")}
+                      className="hover:bg-muted/50"
+                      tooltip="Sugestões"
+                    >
+                      <Link
+                        href="/admin/suggestions"
+                        prefetch={false}
+                        onClick={closeMobile}
+                        className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
+                      >
+                        <NavIcon
+                          icon={LightBulb as BoxIcon}
+                          isActive={pathname.startsWith("/admin/suggestions")}
+                        />
+                        <span className="group-data-[collapsible=icon]:hidden">
+                          Sugestões
+                        </span>
+                      </Link>
+                    </SidebarMenuButton>
+                  </SidebarMenuItem>
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
           </>
         )}
       </SidebarContent>

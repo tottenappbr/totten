@@ -12,6 +12,7 @@ import {
   Layers,
   Search,
   Lock,
+  LightBulb,
 } from "@boxicons/react";
 import {
   CommandDialog,
@@ -201,6 +202,17 @@ export function CommandMenu() {
               </CommandGroup>
             </>
           )}
+
+          <CommandSeparator />
+          <CommandGroup heading="Feedback">
+            <CommandItem
+              onSelect={() => runCommand(() => router.push("/admin/suggestions"))}
+              className="gap-2.5 cursor-pointer py-2"
+            >
+              <LightBulb size="sm" className="text-muted-foreground" />
+              <span>Sugestões</span>
+            </CommandItem>
+          </CommandGroup>
         </CommandList>
       </CommandDialog>
     </>
