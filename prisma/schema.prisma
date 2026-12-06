@@ -52,6 +52,7 @@ model Organization {
   stripe_subscription_id String?                     @unique // ID da assinatura na Stripe
   trial_ends_at       DateTime?
   current_period_end  DateTime?
+  exclude_from_reports Boolean                     @default(false)
 
   @@map("organizations")
 }

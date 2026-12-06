@@ -4,6 +4,7 @@
 import { useState, useEffect } from "react";
 import {
   type MasterClinicItem,
+  toggleClinicExcludeFromReports,
   updateClientPassword,
   updateClientDetails,
 } from "@/app/actions/master";
@@ -17,6 +18,7 @@ import { cn, formatDocument, formatPhone } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -72,6 +74,7 @@ export function ClientProfileView({
   const [isEditingDetails, setIsEditingDetails] = useState(false);
   const [emailDialogOpen, setEmailDialogOpen] = useState(false);
   const [cancelDialogOpen, setCancelDialogOpen] = useState(false);
+  const [togglingReportFlag, setTogglingReportFlag] = useState(false);
   const [emailDefaultTemplate, setEmailDefaultTemplate] =
     useState<MasterEmailTemplateId>("overdue_reminder");
 
@@ -162,6 +165,27 @@ export function ClientProfileView({
   const openEmailDialog = (tplId: MasterEmailTemplateId = defaultEmailTemplateForClinic) => {
     setEmailDefaultTemplate(tplId);
     setEmailDialogOpen(true);
+  };
+
+  const handleToggleExcludeFromReports = async (includeInReports: boolean) => {
+    const exclude = !includeInReports;
+    setTogglingReportFlag(true);
+    try {
+      const res = await toggleClinicExcludeFromReports(clinic.id, exclude);
+      if (res.success) {
+        toast.success(res.message);
+        onUpdateClinic({
+          ...clinic,
+          exclude_from_reports: exclude,
+        });
+      } else {
+        toast.error(res.error || "Não foi possível atualizar esta configuração.");
+      }
+    } catch {
+      toast.error("Erro inesperado ao atualizar configuração.");
+    } finally {
+      setTogglingReportFlag(false);
+    }
   };
 
   // Salvar alterações cadastrais
@@ -330,6 +354,12 @@ export function ClientProfileView({
                 />
                 {isEmailVerified ? "E-mail verificado" : "E-mail pendente"}
               </span>
+
+              {clinic.exclude_from_reports && (
+                <span className="inline-flex items-center rounded-lg border border-border/60 bg-muted/40 px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  Fora dos relatórios
+                </span>
+              )}
             </div>
           </div>
         </div>
@@ -527,6 +557,24 @@ export function ClientProfileView({
               </Button>
             )}
           </div>
+        </div>
+
+        {/* Controle de contabilização nos relatórios financeiros */}
+        <div className="px-5 py-3.5 sm:px-6 flex items-center justify-between gap-4">
+          <div className="flex flex-col gap-0.5">
+            <span className="text-xs font-medium text-foreground">
+              Contabilizar nos relatórios financeiros
+            </span>
+            <span className="text-xs text-muted-foreground">
+              Desative para contas de teste ou cortesia não entrarem na receita.
+            </span>
+          </div>
+          <Switch
+            checked={!clinic.exclude_from_reports}
+            disabled={togglingReportFlag}
+            onCheckedChange={handleToggleExcludeFromReports}
+            aria-label="Contabilizar nos relatórios financeiros"
+          />
         </div>
       </section>
 

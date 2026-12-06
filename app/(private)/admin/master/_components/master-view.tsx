@@ -645,9 +645,16 @@ export function MasterView({ initialData }: MasterViewProps) {
                                   {clinic.name.charAt(0).toUpperCase()}
                                 </div>
                                 <div className="flex flex-col min-w-0">
-                                  <span className="font-medium text-sm text-foreground group-hover:text-primary transition-colors truncate">
-                                    {clinic.name}
-                                  </span>
+                                  <div className="flex flex-wrap items-center gap-2 min-w-0">
+                                    <span className="font-medium text-sm text-foreground group-hover:text-primary transition-colors truncate">
+                                      {clinic.name}
+                                    </span>
+                                    {clinic.exclude_from_reports && (
+                                      <span className="inline-flex items-center rounded-md border border-border/60 bg-muted/40 px-1.5 py-0.5 text-[10px] font-medium text-muted-foreground shrink-0">
+                                        Teste
+                                      </span>
+                                    )}
+                                  </div>
                                   {subtitle && (
                                     <span className="text-xs text-muted-foreground truncate max-w-[240px]">
                                       {subtitle}
@@ -714,7 +721,16 @@ export function MasterView({ initialData }: MasterViewProps) {
 
         {/* Tab 3: Relatório Financeiro e Estratégico */}
         <TabsContent value="reports" className="mt-0 flex flex-col gap-6 focus-visible:outline-none">
-          <MasterFinancialReports clinics={data.clinics} />
+          <MasterFinancialReports
+            clinics={data.clinics}
+            invoices={data.invoices}
+            onInvoiceCreated={(inv) =>
+              setData((prev) => ({
+                ...prev,
+                invoices: [inv, ...prev.invoices],
+              }))
+            }
+          />
         </TabsContent>
       </Tabs>
     </div>

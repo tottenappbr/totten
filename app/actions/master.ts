@@ -21,11 +21,20 @@ import {
   notifyTrialExtended,
 } from "@/lib/server/services/subscription/subscription-emails";
 
+export type MasterPaymentMethod =
+  | "stripe_card"
+  | "stripe_pix"
+  | "mercadopago"
+  | "manual";
+
 export interface MasterClinicItem {
   id: string;
   name: string;
   slug: string;
   plan: OfficialPlan;
+  billing_cycle: "monthly" | "yearly";
+  payment_method: MasterPaymentMethod;
+  exclude_from_reports: boolean;
   access_plan_override: OfficialPlan | null;
   subscription_status: string;
   mp_subscription_id: string | null;
@@ -75,9 +84,23 @@ export interface MasterPlatformSummary {
   advancedCount: number;
 }
 
+export interface MasterInvoiceItem {
+  id: string;
+  organization_id: string;
+  organization_name: string;
+  plan: OfficialPlan;
+  billing_cycle: "monthly" | "yearly";
+  amount: number;
+  status: string;
+  paid_at: string;
+  source: "stripe" | "mercadopago" | "manual";
+  payment_method: MasterPaymentMethod;
+}
+
 export interface MasterPlatformData {
   summary: MasterPlatformSummary;
   clinics: MasterClinicItem[];
+  invoices: MasterInvoiceItem[];
 }
 
 const MASTER_ORG_ID = "cmw6jrh6t0000cgxgwi7hi285";
@@ -88,38 +111,63 @@ const MASTER_ORG_ID = "cmw6jrh6t0000cgxgwi7hi285";
 export async function getMasterPlatformData(): Promise<MasterPlatformData> {
   await requireSystemOwner();
 
-  // Busca todas as organizações que NÃO são a organização do dono master
-  const rawOrganizations = await prisma.organization.findMany({
-    where: {
-      id: { not: MASTER_ORG_ID },
-    },
-    include: {
-      settings: true,
-      admins: {
-        select: {
-          id: true,
-          first_name: true,
-          last_name: true,
-          display_name: true,
-          email: true,
-          email_verified: true,
-          role: true,
-          active: true,
-          created_at: true,
-        },
-        orderBy: { created_at: "asc" },
+  // Busca todas as organizações (exceto master) e faturas pagas em paralelo
+  const [rawOrganizations, rawInvoices] = await Promise.all([
+    prisma.organization.findMany({
+      where: {
+        id: { not: MASTER_ORG_ID },
       },
-      _count: {
-        select: {
-          admins: true,
-          appointments: true,
-          clients: true,
-          services: true,
+      include: {
+        settings: true,
+        admins: {
+          select: {
+            id: true,
+            first_name: true,
+            last_name: true,
+            display_name: true,
+            email: true,
+            email_verified: true,
+            role: true,
+            active: true,
+            created_at: true,
+          },
+          orderBy: { created_at: "asc" },
+        },
+        _count: {
+          select: {
+            admins: true,
+            appointments: true,
+            clients: true,
+            services: true,
+          },
         },
       },
-    },
-    orderBy: { created_at: "desc" },
-  });
+      orderBy: { created_at: "desc" },
+    }),
+    prisma.subscriptionInvoice.findMany({
+      where: {
+        organization_id: { not: MASTER_ORG_ID },
+        status: "PAID",
+      },
+      select: {
+        id: true,
+        organization_id: true,
+        plan: true,
+        billing_cycle: true,
+        amount: true,
+        status: true,
+        paid_at: true,
+        created_at: true,
+        stripe_invoice_id: true,
+        mp_payment_id: true,
+        organization: {
+          select: { name: true },
+        },
+      },
+      orderBy: [{ paid_at: "desc" }, { created_at: "desc" }],
+      take: 500,
+    }),
+  ]);
 
   const nowDate = new Date();
   const now = nowDate.getTime();
@@ -170,11 +218,22 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
       false,
     );
 
+    const paymentMethod: MasterPaymentMethod = org.stripe_subscription_id
+      ? "stripe_card"
+      : org.stripe_customer_id
+        ? "stripe_pix"
+        : org.mp_subscription_id
+          ? "mercadopago"
+          : "manual";
+
     return {
       id: org.id,
       name: org.name,
       slug: org.slug,
       plan: normalizePlan(org.plan),
+      billing_cycle: org.billing_cycle === "yearly" ? "yearly" : "monthly",
+      payment_method: paymentMethod,
+      exclude_from_reports: Boolean(org.exclude_from_reports),
       access_plan_override: null,
       subscription_status: effectiveStatus,
       mp_subscription_id: org.mp_subscription_id || null,
@@ -230,6 +289,33 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
       c.subscription_status === "SUSPENDED",
   ).length;
 
+  const invoices: MasterInvoiceItem[] = rawInvoices.map((inv) => {
+    const paymentMethod: MasterPaymentMethod = inv.stripe_invoice_id
+      ? inv.stripe_invoice_id.startsWith("cs_")
+        ? "stripe_pix"
+        : "stripe_card"
+      : inv.mp_payment_id
+        ? "mercadopago"
+        : "manual";
+
+    return {
+      id: inv.id,
+      organization_id: inv.organization_id,
+      organization_name: inv.organization.name,
+      plan: normalizePlan(inv.plan),
+      billing_cycle: inv.billing_cycle === "yearly" ? "yearly" : "monthly",
+      amount: Number(inv.amount),
+      status: inv.status,
+      paid_at: (inv.paid_at || inv.created_at).toISOString(),
+      source: inv.stripe_invoice_id
+        ? "stripe"
+        : inv.mp_payment_id
+          ? "mercadopago"
+          : "manual",
+      payment_method: paymentMethod,
+    };
+  });
+
   return {
     summary: {
       totalClinics,
@@ -244,6 +330,7 @@ export async function getMasterPlatformData(): Promise<MasterPlatformData> {
       advancedCount,
     },
     clinics,
+    invoices,
   };
 }
 
@@ -842,6 +929,128 @@ export async function sendMasterEmailToClinics(input: SendMasterEmailInput): Pro
       failedCount: 0,
       skippedCount: 0,
       error: "Erro inesperado ao enviar e-mails.",
+    };
+  }
+}
+
+/**
+ * 🧮 Marca ou desmarca uma empresa para ser contabilizada nos relatórios financeiros
+ */
+export async function toggleClinicExcludeFromReports(
+  organizationId: string,
+  exclude: boolean,
+): Promise<{
+  success: boolean;
+  exclude_from_reports?: boolean;
+  message?: string;
+  error?: string;
+}> {
+  await requireSystemOwner();
+
+  if (!organizationId) {
+    return { success: false, error: "ID da empresa não informado." };
+  }
+
+  try {
+    await prisma.organization.update({
+      where: { id: organizationId },
+      data: { exclude_from_reports: exclude },
+    });
+
+    revalidatePath("/admin/master");
+
+    return {
+      success: true,
+      exclude_from_reports: exclude,
+      message: exclude
+        ? "Conta removida dos relatórios financeiros."
+        : "Conta incluída nos relatórios financeiros.",
+    };
+  } catch (error) {
+    console.error("[toggleClinicExcludeFromReports] Erro:", error);
+    return {
+      success: false,
+      error: "Não foi possível atualizar a opção de relatório.",
+    };
+  }
+}
+
+/**
+ * 💵 Registra manualmente um recebimento externo (ex.: Pix direto) no histórico de faturas
+ */
+export async function recordManualSubscriptionPayment(input: {
+  organizationId: string;
+  amount: number;
+  paidAt: string;
+  plan?: OfficialPlan;
+  billingCycle?: "monthly" | "yearly";
+}): Promise<{
+  success: boolean;
+  message?: string;
+  error?: string;
+  invoice?: MasterInvoiceItem;
+}> {
+  await requireSystemOwner();
+
+  const amount = Number(input.amount);
+  if (!input.organizationId || !Number.isFinite(amount) || amount <= 0) {
+    return { success: false, error: "Informe a empresa e um valor válido." };
+  }
+
+  const paidDate = new Date(input.paidAt);
+  if (Number.isNaN(paidDate.getTime())) {
+    return { success: false, error: "Data de pagamento inválida." };
+  }
+
+  try {
+    const org = await prisma.organization.findUnique({
+      where: { id: input.organizationId },
+      select: { id: true, name: true, plan: true, billing_cycle: true },
+    });
+
+    if (!org) {
+      return { success: false, error: "Empresa não encontrada." };
+    }
+
+    const plan = normalizePlan(input.plan || org.plan);
+    const billingCycle =
+      input.billingCycle || (org.billing_cycle === "yearly" ? "yearly" : "monthly");
+
+    const created = await prisma.subscriptionInvoice.create({
+      data: {
+        organization_id: org.id,
+        plan,
+        billing_cycle: billingCycle,
+        amount,
+        status: "PAID",
+        paid_at: paidDate,
+        period_start: paidDate,
+      },
+    });
+
+    revalidatePath("/admin/master");
+
+    return {
+      success: true,
+      message: "Pagamento manual registrado no relatório.",
+      invoice: {
+        id: created.id,
+        organization_id: org.id,
+        organization_name: org.name,
+        plan,
+        billing_cycle: billingCycle,
+        amount: Number(created.amount),
+        status: created.status,
+        paid_at: (created.paid_at || created.created_at).toISOString(),
+        source: "manual",
+        payment_method: "manual",
+      },
+    };
+  } catch (error) {
+    console.error("[recordManualSubscriptionPayment] Erro:", error);
+    return {
+      success: false,
+      error: "Não foi possível registrar o pagamento manual.",
     };
   }
 }

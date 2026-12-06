@@ -1,564 +1,2119 @@
-// app/(private)/admin/master/_components/master-financial-reports.tsx
 "use client";
 
-import { useState, useEffect, useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSession } from "next-auth/react";
+import {
+  Area,
+  AreaChart,
+  Bar,
+  CartesianGrid,
+  ComposedChart,
+  Line,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import {
+  ChevronLeft,
+  ChevronRight,
+  Loader2,
+  Plus,
+  Trash2,
+} from "lucide-react";
+import { toast } from "sonner";
 import { getScopedStorageKey } from "@/lib/client/swr-cache";
-import { type MasterClinicItem } from "@/app/actions/master";
+import {
+  type MasterClinicItem,
+  type MasterInvoiceItem,
+  type MasterPaymentMethod,
+  recordManualSubscriptionPayment,
+} from "@/app/actions/master";
 import { OFFICIAL_PLANS, PLAN_PRICES, type OfficialPlan } from "@/lib/plans";
+import { cn } from "@/lib/utils";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Switch } from "@/components/ui/switch";
+import { Slider } from "@/components/ui/slider";
 import {
-  DollarSign,
-  TrendingUp,
-  Target,
-  Calculator,
-  PieChart,
-  ShieldAlert,
-  Sparkles,
-  ArrowUpRight,
-  Sliders,
-  CheckCircle2,
-  AlertCircle,
-  HelpCircle,
-} from "lucide-react";
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 
 interface MasterFinancialReportsProps {
   clinics: MasterClinicItem[];
+  invoices: MasterInvoiceItem[];
+  onInvoiceCreated?: (invoice: MasterInvoiceItem) => void;
 }
 
-const STORAGE_KEY_COSTS = "totten_master_costs";
-const STORAGE_KEY_GOAL = "totten_master_goal";
+interface CostItem {
+  id: string;
+  name: string;
+  note: string;
+  amount: number;
+  currency: "BRL" | "USD";
+  enabled: boolean;
+  isDefault?: boolean;
+}
 
-export function MasterFinancialReports({ clinics }: MasterFinancialReportsProps) {
+interface StoredFinanceConfig {
+  usdRate: number;
+  stripeCardFeePercent: number;
+  stripeCardFixedFee: number;
+  stripePixFeePercent: number;
+  taxPercent: number;
+  goal: number;
+  costItems: CostItem[];
+}
+
+type SimPaymentMode = "card" | "pix" | "mixed" | "manual";
+
+const DEFAULT_COST_ITEMS: CostItem[] = [
+  {
+    id: "cloudflare-workers",
+    name: "Cloudflare Workers Paid",
+    note: "Hospedagem e edge runtime",
+    amount: 5,
+    currency: "USD",
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    id: "neon-postgres",
+    name: "Neon PostgreSQL",
+    note: "Plano Free (Launch US$ 19)",
+    amount: 0,
+    currency: "USD",
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    id: "resend-email",
+    name: "Resend E-mails",
+    note: "Plano Free até 3.000 envios",
+    amount: 0,
+    currency: "USD",
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    id: "domain-br",
+    name: "Domínio totten.com.br",
+    note: "Registro.br anual rateado",
+    amount: 3.33,
+    currency: "BRL",
+    enabled: true,
+    isDefault: true,
+  },
+  {
+    id: "cloudflare-r2",
+    name: "Cloudflare R2",
+    note: "Armazenamento até 10 GB grátis",
+    amount: 0,
+    currency: "USD",
+    enabled: true,
+    isDefault: true,
+  },
+];
+
+const DEFAULT_FINANCE_CONFIG: StoredFinanceConfig = {
+  usdRate: 5.8,
+  stripeCardFeePercent: 3.99,
+  stripeCardFixedFee: 0.39,
+  stripePixFeePercent: 1.19,
+  taxPercent: 0,
+  goal: 5000,
+  costItems: DEFAULT_COST_ITEMS,
+};
+
+const STORAGE_KEY_FINANCE_V3 = "totten_master_finance_v3";
+const STORAGE_KEY_FINANCE_V2 = "totten_master_finance_v2";
+const STORAGE_KEY_LEGACY_COSTS = "totten_master_costs";
+const STORAGE_KEY_LEGACY_GOAL = "totten_master_goal";
+
+function getClinicMonthlyValue(clinic: MasterClinicItem): number {
+  const prices = PLAN_PRICES[clinic.plan] ?? PLAN_PRICES.BASIC;
+  return clinic.billing_cycle === "yearly"
+    ? Number((prices.yearly / 12).toFixed(2))
+    : prices.monthly;
+}
+
+function toMonthKey(date: Date): string {
+  const y = date.getUTCFullYear();
+  const m = String(date.getUTCMonth() + 1).padStart(2, "0");
+  return `${y}-${m}`;
+}
+
+function formatMonthInfo(monthKey: string): {
+  key: string;
+  label: string;
+  shortLabel: string;
+} {
+  const [yStr, mStr] = monthKey.split("-");
+  const d = new Date(Date.UTC(Number(yStr), Number(mStr) - 1, 1));
+  const labelRaw = d.toLocaleDateString("pt-BR", {
+    month: "long",
+    year: "numeric",
+    timeZone: "UTC",
+  });
+  const shortRaw = d.toLocaleDateString("pt-BR", {
+    month: "short",
+    year: "2-digit",
+    timeZone: "UTC",
+  });
+  return {
+    key: monthKey,
+    label: labelRaw.charAt(0).toUpperCase() + labelRaw.slice(1),
+    shortLabel: shortRaw.replace(".", ""),
+  };
+}
+
+function getEndOfMonthUtc(monthKey: string): Date {
+  const [yStr, mStr] = monthKey.split("-");
+  return new Date(Date.UTC(Number(yStr), Number(mStr), 0, 23, 59, 59, 999));
+}
+
+function formatBRL(val: number): string {
+  return new Intl.NumberFormat("pt-BR", {
+    style: "currency",
+    currency: "BRL",
+  }).format(val);
+}
+
+function formatPaymentMethodLabel(method: MasterPaymentMethod): string {
+  switch (method) {
+    case "stripe_card":
+      return "Cartão Stripe";
+    case "stripe_pix":
+      return "Pix Stripe";
+    case "mercadopago":
+      return "Mercado Pago";
+    default:
+      return "Manual";
+  }
+}
+
+export function MasterFinancialReports({
+  clinics,
+  invoices,
+  onInvoiceCreated,
+}: MasterFinancialReportsProps) {
   const { data: session } = useSession();
   const userScope = session?.user?.id
     ? `${session.user.organizationId ?? "no-org"}:${session.user.id}`
     : null;
-  const costsKey = getScopedStorageKey(STORAGE_KEY_COSTS, userScope);
-  const goalKey = getScopedStorageKey(STORAGE_KEY_GOAL, userScope);
+  const financeKeyV3 = getScopedStorageKey(STORAGE_KEY_FINANCE_V3, userScope);
+  const financeKeyV2 = getScopedStorageKey(STORAGE_KEY_FINANCE_V2, userScope);
+  const legacyCostsKey = getScopedStorageKey(STORAGE_KEY_LEGACY_COSTS, userScope);
+  const legacyGoalKey = getScopedStorageKey(STORAGE_KEY_LEGACY_GOAL, userScope);
 
-  // 1. Custos operacionais fixos preenchidos pelo dono (persistidos no navegador)
-  const [costs, setCosts] = useState<number>(0);
+  const currentMonthKey = useMemo(() => toMonthKey(new Date()), []);
 
-  // 2. Meta financeira mensal estabelecida pelo dono (persistida no navegador)
-  const [goal, setGoal] = useState<number>(5000);
+  // Filtra empresas e faturas contabilizáveis
+  const reportableClinics = useMemo(
+    () => clinics.filter((c) => !c.exclude_from_reports),
+    [clinics],
+  );
+  const excludedClinics = useMemo(
+    () => clinics.filter((c) => c.exclude_from_reports),
+    [clinics],
+  );
+  const excludedIds = useMemo(
+    () => new Set(excludedClinics.map((c) => c.id)),
+    [excludedClinics],
+  );
+  const reportableInvoices = useMemo(
+    () => invoices.filter((inv) => !excludedIds.has(inv.organization_id)),
+    [invoices, excludedIds],
+  );
 
-  // 3. Carregar dados persistidos no cliente escopados por conta
+  // Meses exibidos: APENAS mês atual + meses que têm pagamentos registrados
+  const availableMonths = useMemo(() => {
+    const keys = new Set<string>([currentMonthKey]);
+    for (const inv of reportableInvoices) {
+      const k = toMonthKey(new Date(inv.paid_at));
+      if (k) keys.add(k);
+    }
+    return Array.from(keys)
+      .sort((a, b) => b.localeCompare(a))
+      .map(formatMonthInfo);
+  }, [currentMonthKey, reportableInvoices]);
+
+  const [selectedMonth, setSelectedMonth] = useState<string>(currentMonthKey);
+  const [profitBasis, setProfitBasis] = useState<"mrr" | "cash">("mrr");
+  const [chartTab, setChartTab] = useState<"history" | "projection">("history");
+
   useEffect(() => {
-    setCosts(0);
-    setGoal(5000);
-    if (!costsKey || !goalKey) return;
+    if (!availableMonths.some((m) => m.key === selectedMonth)) {
+      setSelectedMonth(availableMonths[0]?.key ?? currentMonthKey);
+    }
+  }, [availableMonths, selectedMonth, currentMonthKey]);
+
+  // Configuração financeira persistida
+  const [config, setConfig] = useState<StoredFinanceConfig>(DEFAULT_FINANCE_CONFIG);
+  const [configLoaded, setConfigLoaded] = useState(false);
+
+  // Novo custo customizado
+  const [newCostName, setNewCostName] = useState("");
+  const [newCostAmount, setNewCostAmount] = useState("");
+  const [newCostCurrency, setNewCostCurrency] = useState<"BRL" | "USD">("BRL");
+  const [showAddCost, setShowAddCost] = useState(false);
+
+  // Projeção 12 meses
+  const [projNewClientsPerMonth, setProjNewClientsPerMonth] = useState<number>(2);
+  const [projDefaultPlan, setProjDefaultPlan] = useState<OfficialPlan>("MEDIUM");
+  const [projMonthlyChurn, setProjMonthlyChurn] = useState<number>(3);
+
+  // Simulador de escala
+  const [simBasic, setSimBasic] = useState<number>(10);
+  const [simMedium, setSimMedium] = useState<number>(15);
+  const [simAdvanced, setSimAdvanced] = useState<number>(5);
+  const [simPaymentMode, setSimPaymentMode] = useState<SimPaymentMode>("card");
+
+  // Modal de pagamento manual
+  const [paymentModalOpen, setPaymentModalOpen] = useState(false);
+  const [manualOrgId, setManualOrgId] = useState<string>("");
+  const [manualAmount, setManualAmount] = useState<string>("49.90");
+  const [manualDate, setManualDate] = useState<string>(() =>
+    new Date().toISOString().split("T")[0],
+  );
+  const [savingPayment, setSavingPayment] = useState(false);
+
+  // Carregar configuração persistida (com migração v2/legado)
+  useEffect(() => {
+    setConfigLoaded(false);
+    if (!financeKeyV3) {
+      setConfig(DEFAULT_FINANCE_CONFIG);
+      return;
+    }
 
     try {
-      const savedCosts = localStorage.getItem(costsKey);
-      if (savedCosts !== null) {
-        setCosts(Number(savedCosts) || 0);
-      }
-      const savedGoal = localStorage.getItem(goalKey);
-      if (savedGoal !== null) {
-        setGoal(Number(savedGoal) || 5000);
+      const savedV3 = localStorage.getItem(financeKeyV3);
+      if (savedV3) {
+        const parsed = JSON.parse(savedV3) as Partial<StoredFinanceConfig>;
+        setConfig({
+          usdRate: Number(parsed.usdRate) > 0 ? Number(parsed.usdRate) : 5.8,
+          stripeCardFeePercent:
+            parsed.stripeCardFeePercent !== undefined
+              ? Math.max(0, Number(parsed.stripeCardFeePercent) || 0)
+              : 3.99,
+          stripeCardFixedFee:
+            parsed.stripeCardFixedFee !== undefined
+              ? Math.max(0, Number(parsed.stripeCardFixedFee) || 0)
+              : 0.39,
+          stripePixFeePercent:
+            parsed.stripePixFeePercent !== undefined
+              ? Math.max(0, Number(parsed.stripePixFeePercent) || 0)
+              : 1.19,
+          taxPercent:
+            parsed.taxPercent !== undefined
+              ? Math.max(0, Number(parsed.taxPercent) || 0)
+              : 0,
+          goal: Number(parsed.goal) > 0 ? Number(parsed.goal) : 5000,
+          costItems:
+            Array.isArray(parsed.costItems) && parsed.costItems.length > 0
+              ? parsed.costItems
+              : DEFAULT_COST_ITEMS,
+        });
+      } else {
+        const savedV2 = financeKeyV2 ? localStorage.getItem(financeKeyV2) : null;
+        if (savedV2) {
+          const parsedV2 = JSON.parse(savedV2) as {
+            usdRate?: number;
+            paymentFeePercent?: number;
+            taxPercent?: number;
+            goal?: number;
+            costItems?: CostItem[];
+          };
+          setConfig({
+            ...DEFAULT_FINANCE_CONFIG,
+            usdRate: Number(parsedV2.usdRate) > 0 ? Number(parsedV2.usdRate) : 5.8,
+            stripeCardFeePercent:
+              parsedV2.paymentFeePercent !== undefined
+                ? Math.max(0, Number(parsedV2.paymentFeePercent) || 0)
+                : 3.99,
+            taxPercent:
+              parsedV2.taxPercent !== undefined
+                ? Math.max(0, Number(parsedV2.taxPercent) || 0)
+                : 0,
+            goal: Number(parsedV2.goal) > 0 ? Number(parsedV2.goal) : 5000,
+            costItems:
+              Array.isArray(parsedV2.costItems) && parsedV2.costItems.length > 0
+                ? parsedV2.costItems
+                : DEFAULT_COST_ITEMS,
+          });
+        } else {
+          const legacyGoal = legacyGoalKey ? localStorage.getItem(legacyGoalKey) : null;
+          const legacyCosts = legacyCostsKey ? localStorage.getItem(legacyCostsKey) : null;
+          const extraCost = Number(legacyCosts) || 0;
+          setConfig({
+            ...DEFAULT_FINANCE_CONFIG,
+            goal: Number(legacyGoal) > 0 ? Number(legacyGoal) : 5000,
+            costItems:
+              extraCost > 0
+                ? [
+                    ...DEFAULT_COST_ITEMS,
+                    {
+                      id: "legacy-fixed-cost",
+                      name: "Outros custos operacionais",
+                      note: "Importado da configuração anterior",
+                      amount: extraCost,
+                      currency: "BRL",
+                      enabled: true,
+                    },
+                  ]
+                : DEFAULT_COST_ITEMS,
+          });
+        }
       }
     } catch {
-      // Ignorar erros em ambiente SSR/Storage restrito
+      setConfig(DEFAULT_FINANCE_CONFIG);
+    } finally {
+      setConfigLoaded(true);
     }
-  }, [costsKey, goalKey]);
+  }, [financeKeyV3, financeKeyV2, legacyCostsKey, legacyGoalKey]);
 
-  const handleCostsChange = (value: number) => {
-    const val = Math.max(0, value);
-    setCosts(val);
-    if (!costsKey) return;
+  // Persistir mudanças
+  useEffect(() => {
+    if (!configLoaded || !financeKeyV3) return;
     try {
-      localStorage.setItem(costsKey, String(val));
+      localStorage.setItem(financeKeyV3, JSON.stringify(config));
     } catch {}
+  }, [config, configLoaded, financeKeyV3]);
+
+  // Pré-seleciona clínica no modal manual
+  useEffect(() => {
+    if (!manualOrgId && reportableClinics.length > 0) {
+      const firstActive =
+        reportableClinics.find((c) => c.subscription_status === "ACTIVE") ??
+        reportableClinics[0];
+      setManualOrgId(firstActive.id);
+      setManualAmount(getClinicMonthlyValue(firstActive).toFixed(2));
+    }
+  }, [manualOrgId, reportableClinics]);
+
+  const computeFeeForPayment = (
+    amount: number,
+    method: MasterPaymentMethod,
+  ): number => {
+    if (amount <= 0) return 0;
+    if (method === "stripe_card") {
+      return (amount * config.stripeCardFeePercent) / 100 + config.stripeCardFixedFee;
+    }
+    if (method === "stripe_pix") {
+      return (amount * config.stripePixFeePercent) / 100;
+    }
+    if (method === "mercadopago") {
+      return (amount * config.stripeCardFeePercent) / 100;
+    }
+    return 0;
   };
 
-  const handleGoalChange = (value: number) => {
-    const val = Math.max(0, value);
-    setGoal(val);
-    if (!goalKey) return;
-    try {
-      localStorage.setItem(goalKey, String(val));
-    } catch {}
-  };
+  // Custo fixo de infraestrutura convertido em BRL
+  const infraCostsBRL = useMemo(() => {
+    return config.costItems.reduce((sum, item) => {
+      if (!item.enabled) return sum;
+      const valueBrl =
+        item.currency === "USD" ? item.amount * config.usdRate : item.amount;
+      return sum + valueBrl;
+    }, 0);
+  }, [config.costItems, config.usdRate]);
 
-  // 4. Cálculos dos clientes e MRR real atual
-  const financialData = useMemo(() => {
-    const activeClinics = clinics.filter((c) => c.subscription_status === "ACTIVE");
-    const trialClinics = clinics.filter((c) => c.subscription_status === "TRIAL");
+  // Métricas calculadas para o mês selecionado
+  const selectedMonthMetrics = useMemo(() => {
+    const isCurrentMonth = selectedMonth === currentMonthKey;
+    const endOfMonth = getEndOfMonthUtc(selectedMonth);
 
-    const basicCount = activeClinics.filter((c) => c.plan === "BASIC").length;
-    const mediumCount = activeClinics.filter((c) => c.plan === "MEDIUM").length;
-    const advancedCount = activeClinics.filter((c) => c.plan === "ADVANCED").length;
+    const activeClinicsInMonth = reportableClinics.filter((c) => {
+      if (c.subscription_status !== "ACTIVE") return false;
+      if (isCurrentMonth) return true;
+      return new Date(c.created_at) <= endOfMonth;
+    });
 
-    const basicRevenue = basicCount * PLAN_PRICES.BASIC.monthly;
-    const mediumRevenue = mediumCount * PLAN_PRICES.MEDIUM.monthly;
-    const advancedRevenue = advancedCount * PLAN_PRICES.ADVANCED.monthly;
+    const overdueClinics = reportableClinics.filter(
+      (c) => c.is_overdue || c.subscription_status === "PAST_DUE",
+    );
+    const trialClinics = reportableClinics.filter(
+      (c) => c.subscription_status === "TRIAL",
+    );
 
-    const grossMonthlyRevenue = basicRevenue + mediumRevenue + advancedRevenue;
-    const netProfit = grossMonthlyRevenue - costs;
+    const basicClinics = activeClinicsInMonth.filter((c) => c.plan === "BASIC");
+    const mediumClinics = activeClinicsInMonth.filter((c) => c.plan === "MEDIUM");
+    const advancedClinics = activeClinicsInMonth.filter((c) => c.plan === "ADVANCED");
 
-    // Ponto de equilíbrio (quantos clientes de cada plano cobrem os custos fixos)
-    const breakEvenBasic = costs > 0 ? Math.ceil(costs / PLAN_PRICES.BASIC.monthly) : 0;
-    const breakEvenMedium = costs > 0 ? Math.ceil(costs / PLAN_PRICES.MEDIUM.monthly) : 0;
-    const breakEvenAdvanced = costs > 0 ? Math.ceil(costs / PLAN_PRICES.ADVANCED.monthly) : 0;
+    const basicRevenue = basicClinics.reduce(
+      (sum, c) => sum + getClinicMonthlyValue(c),
+      0,
+    );
+    const mediumRevenue = mediumClinics.reduce(
+      (sum, c) => sum + getClinicMonthlyValue(c),
+      0,
+    );
+    const advancedRevenue = advancedClinics.reduce(
+      (sum, c) => sum + getClinicMonthlyValue(c),
+      0,
+    );
 
-    // Cálculo da meta
-    const progressPercent = goal > 0 ? Math.min(100, (grossMonthlyRevenue / goal) * 100) : 0;
-    const remainingToGoal = Math.max(0, goal - grossMonthlyRevenue);
+    const mrr = Number((basicRevenue + mediumRevenue + advancedRevenue).toFixed(2));
+    const arr = Number((mrr * 12).toFixed(2));
 
-    // Quantos clientes a mais são necessários para bater a meta
-    const neededBasic = remainingToGoal > 0 ? Math.ceil(remainingToGoal / PLAN_PRICES.BASIC.monthly) : 0;
-    const neededMedium = remainingToGoal > 0 ? Math.ceil(remainingToGoal / PLAN_PRICES.MEDIUM.monthly) : 0;
-    const neededAdvanced = remainingToGoal > 0 ? Math.ceil(remainingToGoal / PLAN_PRICES.ADVANCED.monthly) : 0;
+    const monthInvoices = reportableInvoices.filter(
+      (inv) => toMonthKey(new Date(inv.paid_at)) === selectedMonth,
+    );
+    const cashReceived = Number(
+      monthInvoices.reduce((sum, inv) => sum + inv.amount, 0).toFixed(2),
+    );
 
-    // Ticket médio mensal por cliente ativo
-    const averageTicket = activeClinics.length > 0 ? grossMonthlyRevenue / activeClinics.length : 0;
+    // Base escolhida para calcular taxas, impostos e lucro
+    const entriesForFee =
+      profitBasis === "cash"
+        ? monthInvoices.map((inv) => ({
+            amount: inv.amount,
+            method: inv.payment_method,
+          }))
+        : activeClinicsInMonth.map((c) => ({
+            amount: getClinicMonthlyValue(c),
+            method: c.payment_method,
+          }));
+
+    let cardCount = 0;
+    let cardVolume = 0;
+    let cardFees = 0;
+    let pixCount = 0;
+    let pixVolume = 0;
+    let pixFees = 0;
+    let manualCount = 0;
+    let manualVolume = 0;
+
+    for (const entry of entriesForFee) {
+      const fee = computeFeeForPayment(entry.amount, entry.method);
+      if (entry.method === "stripe_card" || entry.method === "mercadopago") {
+        cardCount++;
+        cardVolume += entry.amount;
+        cardFees += fee;
+      } else if (entry.method === "stripe_pix") {
+        pixCount++;
+        pixVolume += entry.amount;
+        pixFees += fee;
+      } else {
+        manualCount++;
+        manualVolume += entry.amount;
+      }
+    }
+
+    const paymentFeesBRL = Number((cardFees + pixFees).toFixed(2));
+    const revenueBase = profitBasis === "cash" ? cashReceived : mrr;
+    const taxesBRL = Number(((revenueBase * config.taxPercent) / 100).toFixed(2));
+    const totalCosts = Number(
+      (infraCostsBRL + paymentFeesBRL + taxesBRL).toFixed(2),
+    );
+    const netProfit = Number((revenueBase - totalCosts).toFixed(2));
+    const netMarginPercent =
+      revenueBase > 0 ? Number(((netProfit / revenueBase) * 100).toFixed(1)) : 0;
+
+    const arpu =
+      activeClinicsInMonth.length > 0
+        ? mrr / activeClinicsInMonth.length
+        : 0;
+    const revenueAtRisk = Number(
+      overdueClinics
+        .reduce((sum, c) => sum + getClinicMonthlyValue(c), 0)
+        .toFixed(2),
+    );
+    const trialPotentialMin = trialClinics.length * PLAN_PRICES.BASIC.monthly;
+    const trialPotentialMax = trialClinics.length * PLAN_PRICES.ADVANCED.monthly;
+
+    const avgEffectiveFeeRate =
+      revenueBase > 0 ? paymentFeesBRL / revenueBase : config.stripeCardFeePercent / 100;
+    const netUnitMedium =
+      PLAN_PRICES.MEDIUM.monthly *
+      Math.max(0.1, 1 - avgEffectiveFeeRate - config.taxPercent / 100);
+    const breakEvenClients =
+      infraCostsBRL > 0 ? Math.ceil(infraCostsBRL / netUnitMedium) : 0;
+
+    const progressPercent =
+      config.goal > 0 ? Math.min(100, (mrr / config.goal) * 100) : 0;
+    const remainingToGoal = Math.max(0, config.goal - mrr);
 
     return {
-      activeCount: activeClinics.length,
-      trialCount: trialClinics.length,
-      basicCount,
-      mediumCount,
-      advancedCount,
+      activeCount: activeClinicsInMonth.length,
+      basicCount: basicClinics.length,
+      mediumCount: mediumClinics.length,
+      advancedCount: advancedClinics.length,
       basicRevenue,
       mediumRevenue,
       advancedRevenue,
-      grossMonthlyRevenue,
+      mrr,
+      arr,
+      cashReceived,
+      monthInvoices,
+      revenueBase,
+      paymentFeesBRL,
+      taxesBRL,
+      totalCosts,
       netProfit,
-      breakEvenBasic,
-      breakEvenMedium,
-      breakEvenAdvanced,
+      netMarginPercent,
+      cardCount,
+      cardVolume,
+      cardFees: Number(cardFees.toFixed(2)),
+      pixCount,
+      pixVolume,
+      pixFees: Number(pixFees.toFixed(2)),
+      manualCount,
+      manualVolume,
+      arpu,
+      overdueCount: overdueClinics.length,
+      revenueAtRisk,
+      trialCount: trialClinics.length,
+      trialPotentialMin,
+      trialPotentialMax,
+      breakEvenClients,
       progressPercent,
       remainingToGoal,
-      neededBasic,
-      neededMedium,
-      neededAdvanced,
-      averageTicket,
+      neededBasic:
+        remainingToGoal > 0
+          ? Math.ceil(remainingToGoal / PLAN_PRICES.BASIC.monthly)
+          : 0,
+      neededMedium:
+        remainingToGoal > 0
+          ? Math.ceil(remainingToGoal / PLAN_PRICES.MEDIUM.monthly)
+          : 0,
+      neededAdvanced:
+        remainingToGoal > 0
+          ? Math.ceil(remainingToGoal / PLAN_PRICES.ADVANCED.monthly)
+          : 0,
     };
-  }, [clinics, costs, goal]);
+  }, [
+    selectedMonth,
+    currentMonthKey,
+    reportableClinics,
+    reportableInvoices,
+    profitBasis,
+    config.stripeCardFeePercent,
+    config.stripeCardFixedFee,
+    config.stripePixFeePercent,
+    config.taxPercent,
+    config.goal,
+    infraCostsBRL,
+  ]);
 
-  // 5. Estado do Simulador de Cenários
-  const [simBasic, setSimBasic] = useState<number>(10);
-  const [simMedium, setSimMedium] = useState<number>(10);
-  const [simAdvanced, setSimAdvanced] = useState<number>(5);
+  // Gráfico 1: apenas meses com movimentação (até 6 mais recentes)
+  const historyChartData = useMemo(() => {
+    const selectedIndex = availableMonths.findIndex((m) => m.key === selectedMonth);
+    const startIndex = selectedIndex >= 0 ? selectedIndex : 0;
+    const windowMonths = availableMonths.slice(startIndex, startIndex + 6).reverse();
 
+    return windowMonths.map((m) => {
+      const endOfM = getEndOfMonthUtc(m.key);
+      const isCur = m.key === currentMonthKey;
+
+      const activeInM = reportableClinics.filter((c) => {
+        if (c.subscription_status !== "ACTIVE") return false;
+        if (isCur) return true;
+        return new Date(c.created_at) <= endOfM;
+      });
+
+      const mrrMonth = activeInM.reduce(
+        (sum, c) => sum + getClinicMonthlyValue(c),
+        0,
+      );
+
+      const invoicesInM = reportableInvoices.filter(
+        (inv) => toMonthKey(new Date(inv.paid_at)) === m.key,
+      );
+      const receivedMonth = invoicesInM.reduce((sum, inv) => sum + inv.amount, 0);
+
+      const feesMonth =
+        profitBasis === "cash"
+          ? invoicesInM.reduce(
+              (sum, inv) => sum + computeFeeForPayment(inv.amount, inv.payment_method),
+              0,
+            )
+          : activeInM.reduce(
+              (sum, c) =>
+                sum + computeFeeForPayment(getClinicMonthlyValue(c), c.payment_method),
+              0,
+            );
+      const baseMonth = profitBasis === "cash" ? receivedMonth : mrrMonth;
+      const costsMonth = infraCostsBRL + feesMonth + (baseMonth * config.taxPercent) / 100;
+
+      return {
+        name: m.shortLabel,
+        Previsto: Number(mrrMonth.toFixed(2)),
+        Recebido: Number(receivedMonth.toFixed(2)),
+        Custos: Number(costsMonth.toFixed(2)),
+      };
+    });
+  }, [
+    availableMonths,
+    selectedMonth,
+    currentMonthKey,
+    reportableClinics,
+    reportableInvoices,
+    profitBasis,
+    infraCostsBRL,
+    config.stripeCardFeePercent,
+    config.stripeCardFixedFee,
+    config.stripePixFeePercent,
+    config.taxPercent,
+  ]);
+
+  // Gráfico 2: Projeção próximos 12 meses
+  const projectionChartData = useMemo(() => {
+    const baseMrr = selectedMonthMetrics.mrr;
+    const unitPrice = PLAN_PRICES[projDefaultPlan].monthly;
+    const churnRate = Math.max(0, Math.min(50, projMonthlyChurn)) / 100;
+    const avgFeeRate =
+      selectedMonthMetrics.revenueBase > 0
+        ? selectedMonthMetrics.paymentFeesBRL / selectedMonthMetrics.revenueBase
+        : config.stripeCardFeePercent / 100;
+    const totalRate = avgFeeRate + config.taxPercent / 100;
+
+    const now = new Date();
+    const rows: {
+      name: string;
+      Receita: number;
+      Lucro: number;
+    }[] = [];
+
+    let runningMrr = baseMrr;
+    for (let i = 1; i <= 12; i++) {
+      runningMrr = Math.max(
+        0,
+        runningMrr * (1 - churnRate) + projNewClientsPerMonth * unitPrice,
+      );
+      const totalCosts = infraCostsBRL + runningMrr * totalRate;
+      const profit = runningMrr - totalCosts;
+
+      const futureDate = new Date(
+        Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + i, 1),
+      );
+      const label = futureDate
+        .toLocaleDateString("pt-BR", {
+          month: "short",
+          year: "2-digit",
+          timeZone: "UTC",
+        })
+        .replace(".", "");
+
+      rows.push({
+        name: label,
+        Receita: Number(runningMrr.toFixed(2)),
+        Lucro: Number(profit.toFixed(2)),
+      });
+    }
+
+    return rows;
+  }, [
+    selectedMonthMetrics.mrr,
+    selectedMonthMetrics.revenueBase,
+    selectedMonthMetrics.paymentFeesBRL,
+    projDefaultPlan,
+    projMonthlyChurn,
+    projNewClientsPerMonth,
+    infraCostsBRL,
+    config.stripeCardFeePercent,
+    config.taxPercent,
+  ]);
+
+  const projectedYearEndMrr =
+    projectionChartData[projectionChartData.length - 1]?.Receita ?? 0;
+  const projectedAccumulatedProfit = useMemo(
+    () => projectionChartData.reduce((sum, r) => sum + r.Lucro, 0),
+    [projectionChartData],
+  );
+
+  // Simulador com cálculo real de taxas Stripe por forma de pagamento
   const simulationData = useMemo(() => {
-    const simRevenue =
+    const totalClients = simBasic + simMedium + simAdvanced;
+    const gross =
       simBasic * PLAN_PRICES.BASIC.monthly +
       simMedium * PLAN_PRICES.MEDIUM.monthly +
       simAdvanced * PLAN_PRICES.ADVANCED.monthly;
-    const simNet = simRevenue - costs;
-    return {
-      totalClients: simBasic + simMedium + simAdvanced,
-      simRevenue,
-      simNet,
-    };
-  }, [simBasic, simMedium, simAdvanced, costs]);
 
-  const formatBRL = (val: number) => {
-    return new Intl.NumberFormat("pt-BR", {
-      style: "currency",
-      currency: "BRL",
-    }).format(val);
+    let stripeFees = 0;
+    if (simPaymentMode === "card") {
+      stripeFees =
+        (gross * config.stripeCardFeePercent) / 100 +
+        totalClients * config.stripeCardFixedFee;
+    } else if (simPaymentMode === "pix") {
+      stripeFees = (gross * config.stripePixFeePercent) / 100;
+    } else if (simPaymentMode === "mixed") {
+      const cardRate = config.stripeCardFeePercent / 100;
+      const pixRate = config.stripePixFeePercent / 100;
+      stripeFees =
+        gross * 0.5 * cardRate +
+        totalClients * 0.5 * config.stripeCardFixedFee +
+        gross * 0.5 * pixRate;
+    }
+
+    const tax = (gross * config.taxPercent) / 100;
+    const totalCosts = infraCostsBRL + stripeFees + tax;
+    const net = gross - totalCosts;
+    const margin = gross > 0 ? (net / gross) * 100 : 0;
+
+    return {
+      totalClients,
+      gross,
+      arr: gross * 12,
+      stripeFees,
+      totalCosts,
+      net,
+      margin,
+    };
+  }, [
+    simBasic,
+    simMedium,
+    simAdvanced,
+    simPaymentMode,
+    infraCostsBRL,
+    config.stripeCardFeePercent,
+    config.stripeCardFixedFee,
+    config.stripePixFeePercent,
+    config.taxPercent,
+  ]);
+
+  const updateCostItem = (id: string, patch: Partial<CostItem>) => {
+    setConfig((prev) => ({
+      ...prev,
+      costItems: prev.costItems.map((item) =>
+        item.id === id ? { ...item, ...patch } : item,
+      ),
+    }));
   };
 
+  const removeCostItem = (id: string) => {
+    setConfig((prev) => ({
+      ...prev,
+      costItems: prev.costItems.filter((item) => item.id !== id),
+    }));
+  };
+
+  const handleAddCostItem = (e: React.FormEvent) => {
+    e.preventDefault();
+    const trimmed = newCostName.trim();
+    const numeric = Number(newCostAmount.replace(",", "."));
+    if (!trimmed || !Number.isFinite(numeric) || numeric < 0) {
+      toast.error("Informe o nome e um valor válido.");
+      return;
+    }
+
+    setConfig((prev) => ({
+      ...prev,
+      costItems: [
+        ...prev.costItems,
+        {
+          id: `custom-${Date.now()}`,
+          name: trimmed,
+          note: "Custo personalizado",
+          amount: numeric,
+          currency: newCostCurrency,
+          enabled: true,
+        },
+      ],
+    }));
+    setNewCostName("");
+    setNewCostAmount("");
+    setShowAddCost(false);
+  };
+
+  const handleRecordPayment = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const parsed = Number(manualAmount.replace(",", "."));
+    if (!manualOrgId || !Number.isFinite(parsed) || parsed <= 0) {
+      toast.error("Selecione a empresa e informe um valor válido.");
+      return;
+    }
+
+    setSavingPayment(true);
+    try {
+      const selectedClinic = clinics.find((c) => c.id === manualOrgId);
+      const res = await recordManualSubscriptionPayment({
+        organizationId: manualOrgId,
+        amount: parsed,
+        paidAt: `${manualDate}T12:00:00.000Z`,
+        plan: selectedClinic?.plan,
+        billingCycle: selectedClinic?.billing_cycle,
+      });
+
+      if (res.success && res.invoice) {
+        toast.success(res.message);
+        onInvoiceCreated?.(res.invoice);
+        setSelectedMonth(toMonthKey(new Date(res.invoice.paid_at)));
+        setPaymentModalOpen(false);
+      } else {
+        toast.error(res.error || "Não foi possível registrar o pagamento.");
+      }
+    } catch {
+      toast.error("Erro inesperado ao registrar pagamento.");
+    } finally {
+      setSavingPayment(false);
+    }
+  };
+
+  const selectedMonthIndex = availableMonths.findIndex(
+    (m) => m.key === selectedMonth,
+  );
+  const canGoPrevMonth =
+    selectedMonthIndex >= 0 && selectedMonthIndex < availableMonths.length - 1;
+  const canGoNextMonth = selectedMonthIndex > 0;
+
   return (
-    <div className="flex flex-col gap-8 w-full animate-in fade-in duration-300">
-      {/* 1. Indicadores Principais de Desempenho (Receita, Custos e Lucro) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        {/* Receita Bruta Recorrente (MRR) */}
-        <div className="p-5 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-sm shadow-xs flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-semibold uppercase tracking-wider">
-              Receita Mensal (MRR)
-            </span>
-            <DollarSign className="h-4 w-4 text-primary" />
+    <div className="flex flex-col gap-6 w-full animate-in fade-in duration-300">
+      {/* Barra superior: apenas meses com movimentação + seletor de base bem claro */}
+      <div className="rounded-2xl border border-border/60 bg-card p-4 sm:px-5 flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="flex items-center gap-1.5">
+            {availableMonths.length > 1 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                disabled={!canGoPrevMonth}
+                onClick={() => {
+                  if (canGoPrevMonth) {
+                    setSelectedMonth(availableMonths[selectedMonthIndex + 1].key);
+                  }
+                }}
+                aria-label="Mês anterior"
+                className="size-9 rounded-xl cursor-pointer"
+              >
+                <ChevronLeft className="h-4 w-4" />
+              </Button>
+            )}
+
+            <Select value={selectedMonth} onValueChange={setSelectedMonth}>
+              <SelectTrigger className="h-9 min-w-[180px] rounded-xl text-xs sm:text-sm font-medium bg-background">
+                <SelectValue placeholder="Mês de referência" />
+              </SelectTrigger>
+              <SelectContent>
+                {availableMonths.map((m) => (
+                  <SelectItem key={m.key} value={m.key}>
+                    {m.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+
+            {availableMonths.length > 1 && (
+              <Button
+                type="button"
+                variant="outline"
+                size="icon"
+                disabled={!canGoNextMonth}
+                onClick={() => {
+                  if (canGoNextMonth) {
+                    setSelectedMonth(availableMonths[selectedMonthIndex - 1].key);
+                  }
+                }}
+                aria-label="Próximo mês"
+                className="size-9 rounded-xl cursor-pointer"
+              >
+                <ChevronRight className="h-4 w-4" />
+              </Button>
+            )}
           </div>
+
+          {excludedClinics.length > 0 && (
+            <span
+              className="inline-flex items-center rounded-xl border border-border/60 bg-muted/40 px-3 py-1.5 text-xs text-muted-foreground"
+              title={`Contas desconsideradas: ${excludedClinics.map((c) => c.name).join(", ")}`}
+            >
+              {excludedClinics.length}{" "}
+              {excludedClinics.length === 1
+                ? "conta de teste ignorada"
+                : "contas de teste ignoradas"}
+            </span>
+          )}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2.5">
+          <div className="inline-flex items-center rounded-xl border border-border/60 bg-muted/40 p-0.5 text-xs">
+            <button
+              type="button"
+              onClick={() => setProfitBasis("mrr")}
+              title="Calcula lucro e taxas considerando o valor mensal de todas as assinaturas ativas"
+              className={cn(
+                "px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer",
+                profitBasis === "mrr"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Receita prevista
+            </button>
+            <button
+              type="button"
+              onClick={() => setProfitBasis("cash")}
+              title="Calcula lucro e taxas apenas sobre as faturas pagas no mês selecionado"
+              className={cn(
+                "px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer",
+                profitBasis === "cash"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Recebido real
+            </button>
+          </div>
+
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setPaymentModalOpen(true)}
+            className="rounded-xl text-xs h-9 px-3.5 gap-1.5 cursor-pointer"
+          >
+            <Plus className="h-3.5 w-3.5" />
+            Registrar pagamento
+          </Button>
+        </div>
+      </div>
+
+      {/* 1. KPIs Principais */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="rounded-2xl border border-border/60 bg-card p-5 flex flex-col justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Receita prevista no mês
+          </span>
           <div>
-            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-              {formatBRL(financialData.grossMonthlyRevenue)}
+            <div className="text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+              {formatBRL(selectedMonthMetrics.mrr)}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {financialData.activeCount} assinante{financialData.activeCount === 1 ? "" : "s"} pagante{financialData.activeCount === 1 ? "" : "s"}
+              {selectedMonthMetrics.activeCount}{" "}
+              {selectedMonthMetrics.activeCount === 1
+                ? "assinante ativo"
+                : "assinantes ativos"}{" "}
+              · anual {formatBRL(selectedMonthMetrics.arr)}
             </p>
           </div>
         </div>
 
-        {/* Custos Operacionais Fixos (Editável) */}
-        <div className="p-5 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-sm shadow-xs flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-semibold uppercase tracking-wider">
-              Custos do Sistema
-            </span>
-            <Calculator className="h-4 w-4 text-muted-foreground" />
-          </div>
+        <div className="rounded-2xl border border-border/60 bg-card p-5 flex flex-col justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Recebido real no mês
+          </span>
           <div>
-            <div className="flex items-center gap-1.5">
-              <span className="text-sm font-semibold text-muted-foreground">R$</span>
-              <Input
-                type="number"
-                min="0"
-                step="10"
-                value={costs || ""}
-                onChange={(e) => handleCostsChange(parseFloat(e.target.value) || 0)}
-                placeholder="0,00"
-                className="h-9 text-lg font-bold text-foreground bg-background rounded-xl w-32 border-border/60"
-              />
+            <div className="text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+              {formatBRL(selectedMonthMetrics.cashReceived)}
             </div>
-            <p className="text-[11px] text-muted-foreground mt-1">
-              Servidor, banco, APIs e custos fixos mensais
+            <p className="text-xs text-muted-foreground mt-1">
+              {selectedMonthMetrics.monthInvoices.length}{" "}
+              {selectedMonthMetrics.monthInvoices.length === 1
+                ? "pagamento confirmado no mês"
+                : "pagamentos confirmados no mês"}
             </p>
           </div>
         </div>
 
-        {/* Resultado Líquido Mensal */}
-        <div className="p-5 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-sm shadow-xs flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-semibold uppercase tracking-wider">
-              Lucro Líquido Mensal
-            </span>
-            <TrendingUp
-              className={`h-4 w-4 ${
-                financialData.netProfit >= 0
-                  ? "text-emerald-500"
-                  : "text-amber-500"
-              }`}
-            />
+        <div className="rounded-2xl border border-border/60 bg-card p-5 flex flex-col justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Custos e taxas
+          </span>
+          <div>
+            <div className="text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums text-foreground">
+              {formatBRL(selectedMonthMetrics.totalCosts)}
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Infra {formatBRL(infraCostsBRL)} · Taxas{" "}
+              {formatBRL(selectedMonthMetrics.paymentFeesBRL)}
+              {selectedMonthMetrics.taxesBRL > 0
+                ? ` · Impostos ${formatBRL(selectedMonthMetrics.taxesBRL)}`
+                : ""}
+            </p>
           </div>
+        </div>
+
+        <div className="rounded-2xl border border-border/60 bg-card p-5 flex flex-col justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            Lucro líquido
+          </span>
           <div>
             <div
-              className={`text-2xl sm:text-3xl font-bold tracking-tight ${
-                financialData.netProfit >= 0
+              className={cn(
+                "text-2xl sm:text-3xl font-semibold tracking-tight tabular-nums",
+                selectedMonthMetrics.netProfit >= 0
                   ? "text-emerald-600 dark:text-emerald-400"
-                  : "text-amber-600 dark:text-amber-400"
-              }`}
+                  : "text-amber-600 dark:text-amber-400",
+              )}
             >
-              {formatBRL(financialData.netProfit)}
+              {formatBRL(selectedMonthMetrics.netProfit)}
             </div>
             <p className="text-xs text-muted-foreground mt-1">
-              {financialData.netProfit >= 0
-                ? "Resultado operacional positivo"
-                : "Abaixo do ponto de equilíbrio"}
-            </p>
-          </div>
-        </div>
-
-        {/* Clientes em Teste (Trial - Potencial Futuro) */}
-        <div className="p-5 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-sm shadow-xs flex flex-col justify-between gap-3">
-          <div className="flex items-center justify-between text-muted-foreground">
-            <span className="text-xs font-semibold uppercase tracking-wider">
-              Em Avaliação (Trial)
-            </span>
-            <Sparkles className="h-4 w-4 text-amber-500" />
-          </div>
-          <div>
-            <div className="text-2xl sm:text-3xl font-bold tracking-tight text-foreground">
-              {financialData.trialCount}
-            </div>
-            <p className="text-xs text-muted-foreground mt-1">
-              Potencial de até {formatBRL(financialData.trialCount * PLAN_PRICES.BASIC.monthly)} a {formatBRL(financialData.trialCount * PLAN_PRICES.ADVANCED.monthly)}/mês
+              {profitBasis === "cash"
+                ? "Calculado sobre o recebido real"
+                : "Calculado sobre a receita prevista"}{" "}
+              ({selectedMonthMetrics.netMarginPercent}%)
             </p>
           </div>
         </div>
       </div>
 
-      {/* 2. Seção: Meta Financeira e Análise de Clientes Necessários */}
-      <div className="p-6 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-sm shadow-xs flex flex-col gap-6">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-border/40 pb-4">
-          <div className="flex items-center gap-3">
-            <div className="h-10 w-10 rounded-xl bg-primary/10 text-primary flex items-center justify-center shrink-0">
-              <Target className="h-5 w-5" />
+      {/* 2. Indicadores de Saúde */}
+      <div className="rounded-2xl border border-border/60 bg-card grid grid-cols-2 lg:grid-cols-4 divide-y lg:divide-y-0 lg:divide-x divide-border/50">
+        <div className="p-4 sm:p-5 flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">Ticket médio</span>
+          <span className="text-lg font-semibold tabular-nums text-foreground">
+            {formatBRL(selectedMonthMetrics.arpu)}
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            Média por clínica ativa
+          </span>
+        </div>
+
+        <div className="p-4 sm:p-5 flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">Receita em risco</span>
+          <span
+            className={cn(
+              "text-lg font-semibold tabular-nums",
+              selectedMonthMetrics.revenueAtRisk > 0
+                ? "text-orange-600 dark:text-orange-400"
+                : "text-foreground",
+            )}
+          >
+            {formatBRL(selectedMonthMetrics.revenueAtRisk)}
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            {selectedMonthMetrics.overdueCount}{" "}
+            {selectedMonthMetrics.overdueCount === 1
+              ? "assinatura em atraso"
+              : "assinaturas em atraso"}
+          </span>
+        </div>
+
+        <div className="p-4 sm:p-5 flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">Em período de teste</span>
+          <span className="text-lg font-semibold tabular-nums text-foreground">
+            {selectedMonthMetrics.trialCount}
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            Potencial de {formatBRL(selectedMonthMetrics.trialPotentialMin)} a{" "}
+            {formatBRL(selectedMonthMetrics.trialPotentialMax)}
+          </span>
+        </div>
+
+        <div className="p-4 sm:p-5 flex flex-col gap-1">
+          <span className="text-xs text-muted-foreground">Ponto de equilíbrio</span>
+          <span className="text-lg font-semibold tabular-nums text-foreground">
+            {selectedMonthMetrics.netProfit >= 0 && selectedMonthMetrics.mrr > 0
+              ? "Atingido"
+              : selectedMonthMetrics.breakEvenClients > 0
+                ? `${selectedMonthMetrics.breakEvenClients} clientes Padrão`
+                : "Sem custo fixo"}
+          </span>
+          <span className="text-[11px] text-muted-foreground">
+            Para cobrir {formatBRL(infraCostsBRL)} de infraestrutura
+          </span>
+        </div>
+      </div>
+
+      {/* 3. Gráficos: Histórico e Projeção 12 meses */}
+      <section className="rounded-2xl border border-border/60 bg-card p-5 sm:p-6 flex flex-col gap-5">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div>
+            <h3 className="text-sm font-semibold text-foreground">
+              {chartTab === "history"
+                ? "Evolução nos meses com movimento"
+                : "Projeção de crescimento para 12 meses"}
+            </h3>
+            <p className="text-xs text-muted-foreground mt-0.5">
+              {chartTab === "history"
+                ? "Comparativo entre receita prevista, pagamentos recebidos e custos totais"
+                : `Estimativa a partir da receita prevista atual (${formatBRL(selectedMonthMetrics.mrr)})`}
+            </p>
+          </div>
+
+          <div className="inline-flex items-center rounded-xl border border-border/60 bg-muted/40 p-0.5 text-xs self-start sm:self-auto">
+            <button
+              type="button"
+              onClick={() => setChartTab("history")}
+              className={cn(
+                "px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer",
+                chartTab === "history"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Histórico
+            </button>
+            <button
+              type="button"
+              onClick={() => setChartTab("projection")}
+              className={cn(
+                "px-3 py-1.5 rounded-lg font-medium transition-all cursor-pointer",
+                chartTab === "projection"
+                  ? "bg-background text-foreground shadow-xs"
+                  : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              Projeção 12 meses
+            </button>
+          </div>
+        </div>
+
+        {chartTab === "history" ? (
+          <div className="h-72 w-full">
+            <ResponsiveContainer width="100%" height="100%">
+              <ComposedChart
+                data={historyChartData}
+                margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+              >
+                <CartesianGrid
+                  strokeDasharray="3 3"
+                  vertical={false}
+                  stroke="var(--border)"
+                  opacity={0.5}
+                />
+                <XAxis
+                  dataKey="name"
+                  tickLine={false}
+                  axisLine={false}
+                  tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
+                />
+                <YAxis
+                  tickLine={false}
+                  axisLine={false}
+                  tickFormatter={(v) => `R$ ${v}`}
+                  tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+                  width={68}
+                />
+                <Tooltip
+                  formatter={(value: number) => formatBRL(Number(value) || 0)}
+                  contentStyle={{
+                    borderRadius: "12px",
+                    border: "1px solid var(--border)",
+                    backgroundColor: "var(--card)",
+                    color: "var(--foreground)",
+                    fontSize: "12px",
+                  }}
+                />
+                <Bar
+                  dataKey="Previsto"
+                  name="Receita prevista"
+                  fill="#10b981"
+                  radius={[6, 6, 0, 0]}
+                  barSize={28}
+                />
+                <Bar
+                  dataKey="Recebido"
+                  name="Recebido real"
+                  fill="#6366f1"
+                  radius={[6, 6, 0, 0]}
+                  barSize={28}
+                />
+                <Line
+                  type="monotone"
+                  dataKey="Custos"
+                  name="Custos e taxas"
+                  stroke="#f97316"
+                  strokeWidth={2}
+                  dot={{ r: 3 }}
+                />
+              </ComposedChart>
+            </ResponsiveContainer>
+          </div>
+        ) : (
+          <div className="flex flex-col gap-5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 rounded-xl border border-border/50 bg-muted/20 p-4 text-xs">
+              <div className="flex flex-col gap-2">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Novos clientes por mês</span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    +{projNewClientsPerMonth}
+                  </span>
+                </div>
+                <Slider
+                  value={[projNewClientsPerMonth]}
+                  min={0}
+                  max={25}
+                  step={1}
+                  onValueChange={([v]) => setProjNewClientsPerMonth(v)}
+                />
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <span className="text-muted-foreground">Plano predominante</span>
+                <Select
+                  value={projDefaultPlan}
+                  onValueChange={(v) => setProjDefaultPlan(v as OfficialPlan)}
+                >
+                  <SelectTrigger className="h-8 rounded-lg text-xs bg-background">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="BASIC">Plano Básico (R$ 29,90)</SelectItem>
+                    <SelectItem value="MEDIUM">Plano Padrão (R$ 49,90)</SelectItem>
+                    <SelectItem value="ADVANCED">Plano Avançado (R$ 89,90)</SelectItem>
+                  </SelectContent>
+                </Select>
+              </div>
+
+              <div className="flex flex-col gap-2">
+                <div className="flex justify-between">
+                  <span className="text-muted-foreground">Cancelamento mensal</span>
+                  <span className="font-semibold text-foreground tabular-nums">
+                    {projMonthlyChurn}%
+                  </span>
+                </div>
+                <Slider
+                  value={[projMonthlyChurn]}
+                  min={0}
+                  max={20}
+                  step={1}
+                  onValueChange={([v]) => setProjMonthlyChurn(v)}
+                />
+              </div>
             </div>
+
+            <div className="h-72 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart
+                  data={projectionChartData}
+                  margin={{ top: 8, right: 8, left: 0, bottom: 0 }}
+                >
+                  <CartesianGrid
+                    strokeDasharray="3 3"
+                    vertical={false}
+                    stroke="var(--border)"
+                    opacity={0.5}
+                  />
+                  <XAxis
+                    dataKey="name"
+                    tickLine={false}
+                    axisLine={false}
+                    tick={{ fontSize: 12, fill: "var(--muted-foreground)" }}
+                  />
+                  <YAxis
+                    tickLine={false}
+                    axisLine={false}
+                    tickFormatter={(v) => `R$ ${v}`}
+                    tick={{ fontSize: 11, fill: "var(--muted-foreground)" }}
+                    width={72}
+                  />
+                  <Tooltip
+                    formatter={(value: number) => formatBRL(Number(value) || 0)}
+                    contentStyle={{
+                      borderRadius: "12px",
+                      border: "1px solid var(--border)",
+                      backgroundColor: "var(--card)",
+                      color: "var(--foreground)",
+                      fontSize: "12px",
+                    }}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="Receita"
+                    name="Receita mensal"
+                    stroke="#6366f1"
+                    fill="#6366f1"
+                    fillOpacity={0.14}
+                    strokeWidth={2}
+                  />
+                  <Area
+                    type="monotone"
+                    dataKey="Lucro"
+                    name="Lucro líquido"
+                    stroke="#10b981"
+                    fill="#10b981"
+                    fillOpacity={0.16}
+                    strokeWidth={2}
+                  />
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-3 pt-2 border-t border-border/40 text-xs">
+              <span className="text-muted-foreground">
+                Receita prevista no 12º mês:{" "}
+                <strong className="text-foreground tabular-nums">
+                  {formatBRL(projectedYearEndMrr)}
+                </strong>
+              </span>
+              <span className="text-muted-foreground">
+                Lucro líquido acumulado em 12 meses:{" "}
+                <strong
+                  className={cn(
+                    "tabular-nums",
+                    projectedAccumulatedProfit >= 0
+                      ? "text-emerald-600 dark:text-emerald-400"
+                      : "text-amber-600 dark:text-amber-400",
+                  )}
+                >
+                  {formatBRL(projectedAccumulatedProfit)}
+                </strong>
+              </span>
+            </div>
+          </div>
+        )}
+      </section>
+
+      {/* 4. Custos da Plataforma + Taxas Stripe por Método + Receita por Plano */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
+        {/* Esquerda: Custos da Plataforma + Taxas Stripe */}
+        <section className="lg:col-span-7 rounded-2xl border border-border/60 bg-card divide-y divide-border/50 overflow-hidden">
+          <div className="p-5 sm:px-6 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h3 className="text-base font-bold text-foreground">
-                Planejamento de Metas da Plataforma
+              <h3 className="text-sm font-semibold text-foreground">
+                Custos da plataforma
               </h3>
               <p className="text-xs text-muted-foreground mt-0.5">
-                Defina sua meta de receita mensal e veja quantos clientes você precisa conquistar em cada plano.
+                Infraestrutura real do Totten e conversão automática do dólar
               </p>
+            </div>
+
+            <div className="flex items-center gap-2 text-xs shrink-0">
+              <span className="text-muted-foreground">Dólar (USD):</span>
+              <div className="flex items-center gap-1">
+                <span className="text-muted-foreground">R$</span>
+                <Input
+                  type="number"
+                  step="0.05"
+                  min="1"
+                  value={config.usdRate}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      usdRate: Math.max(1, parseFloat(e.target.value) || 5.8),
+                    }))
+                  }
+                  className="h-8 w-20 text-xs font-medium rounded-lg bg-background tabular-nums"
+                />
+              </div>
             </div>
           </div>
 
-          <div className="flex items-center gap-2 self-start sm:self-auto">
-            <span className="text-xs text-muted-foreground font-medium">Meta Mensal:</span>
+          <div className="divide-y divide-border/40">
+            {config.costItems.map((item) => {
+              const convertedBrl =
+                item.currency === "USD" ? item.amount * config.usdRate : item.amount;
+
+              return (
+                <div
+                  key={item.id}
+                  className={cn(
+                    "px-5 py-3.5 sm:px-6 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 transition-opacity",
+                    !item.enabled && "opacity-55",
+                  )}
+                >
+                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                    <Switch
+                      checked={item.enabled}
+                      onCheckedChange={(checked) =>
+                        updateCostItem(item.id, { enabled: checked })
+                      }
+                      aria-label={`Ativar ${item.name}`}
+                    />
+                    <div className="flex flex-col min-w-0">
+                      <span className="text-xs sm:text-sm font-medium text-foreground truncate">
+                        {item.name}
+                      </span>
+                      <span className="text-[11px] text-muted-foreground truncate">
+                        {item.note}
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-end gap-2 shrink-0">
+                    <div className="inline-flex rounded-lg border border-border/60 bg-muted/40 p-0.5 text-[11px]">
+                      <button
+                        type="button"
+                        onClick={() => updateCostItem(item.id, { currency: "BRL" })}
+                        className={cn(
+                          "px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer",
+                          item.currency === "BRL"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        R$
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateCostItem(item.id, { currency: "USD" })}
+                        className={cn(
+                          "px-2 py-0.5 rounded-md font-medium transition-colors cursor-pointer",
+                          item.currency === "USD"
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        US$
+                      </button>
+                    </div>
+
+                    <Input
+                      type="number"
+                      min="0"
+                      step="0.5"
+                      value={item.amount}
+                      onChange={(e) =>
+                        updateCostItem(item.id, {
+                          amount: Math.max(0, parseFloat(e.target.value) || 0),
+                        })
+                      }
+                      className="h-8 w-20 text-xs font-medium rounded-lg bg-background text-right tabular-nums"
+                    />
+
+                    <span className="text-xs font-medium text-foreground min-w-[78px] text-right tabular-nums">
+                      {item.enabled ? formatBRL(convertedBrl) : "—"}
+                    </span>
+
+                    {!item.isDefault && (
+                      <button
+                        type="button"
+                        onClick={() => removeCostItem(item.id)}
+                        aria-label={`Remover ${item.name}`}
+                        className="text-muted-foreground hover:text-destructive p-1 rounded-md cursor-pointer"
+                      >
+                        <Trash2 className="h-3.5 w-3.5" />
+                      </button>
+                    )}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {showAddCost ? (
+            <form
+              onSubmit={handleAddCostItem}
+              className="px-5 py-4 sm:px-6 bg-muted/20 flex flex-wrap items-center gap-2"
+            >
+              <Input
+                value={newCostName}
+                onChange={(e) => setNewCostName(e.target.value)}
+                placeholder="Nome do custo (ex: Tráfego pago)"
+                className="h-8 flex-1 min-w-[160px] rounded-lg text-xs bg-background"
+                required
+              />
+              <Select
+                value={newCostCurrency}
+                onValueChange={(v) => setNewCostCurrency(v as "BRL" | "USD")}
+              >
+                <SelectTrigger className="h-8 w-[74px] rounded-lg text-xs bg-background">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="BRL">BRL</SelectItem>
+                  <SelectItem value="USD">USD</SelectItem>
+                </SelectContent>
+              </Select>
+              <Input
+                type="number"
+                min="0"
+                step="0.01"
+                value={newCostAmount}
+                onChange={(e) => setNewCostAmount(e.target.value)}
+                placeholder="Valor"
+                className="h-8 w-24 rounded-lg text-xs bg-background tabular-nums"
+                required
+              />
+              <Button type="submit" size="sm" className="h-8 rounded-lg text-xs cursor-pointer">
+                Adicionar
+              </Button>
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowAddCost(false)}
+                className="h-8 rounded-lg text-xs cursor-pointer"
+              >
+                Cancelar
+              </Button>
+            </form>
+          ) : (
+            <div className="px-5 py-3 sm:px-6 bg-muted/10 flex flex-wrap items-center justify-between gap-2">
+              <Button
+                type="button"
+                variant="ghost"
+                size="sm"
+                onClick={() => setShowAddCost(true)}
+                className="h-8 rounded-lg text-xs gap-1.5 px-2 text-muted-foreground hover:text-foreground cursor-pointer"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                Adicionar custo
+              </Button>
+              <span className="text-xs text-muted-foreground">
+                Total fixo mensal:{" "}
+                <strong className="text-foreground tabular-nums">
+                  {formatBRL(infraCostsBRL)}
+                </strong>
+              </span>
+            </div>
+          )}
+
+          {/* Taxas da Stripe por forma de pagamento + Impostos */}
+          <div className="p-5 sm:px-6 bg-muted/15 flex flex-col gap-4 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="font-semibold text-foreground">
+                Taxas da Stripe por forma de pagamento
+              </span>
+              <span className="text-[11px] text-muted-foreground">
+                Pagamentos manuais têm taxa zero
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <span className="text-muted-foreground font-medium">
+                  Cartão Stripe (% + R$ fixo)
+                </span>
+                <div className="flex items-center gap-1.5">
+                  <Input
+                    type="number"
+                    min="0"
+                    max="30"
+                    step="0.01"
+                    value={config.stripeCardFeePercent}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        stripeCardFeePercent: Math.max(
+                          0,
+                          parseFloat(e.target.value) || 0,
+                        ),
+                      }))
+                    }
+                    className="h-8 rounded-lg text-xs bg-background tabular-nums"
+                  />
+                  <Input
+                    type="number"
+                    min="0"
+                    max="20"
+                    step="0.01"
+                    value={config.stripeCardFixedFee}
+                    onChange={(e) =>
+                      setConfig((prev) => ({
+                        ...prev,
+                        stripeCardFixedFee: Math.max(
+                          0,
+                          parseFloat(e.target.value) || 0,
+                        ),
+                      }))
+                    }
+                    className="h-8 rounded-lg text-xs bg-background tabular-nums"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-muted-foreground font-medium">
+                  Pix na Stripe (%)
+                </span>
+                <Input
+                  type="number"
+                  min="0"
+                  max="30"
+                  step="0.01"
+                  value={config.stripePixFeePercent}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      stripePixFeePercent: Math.max(
+                        0,
+                        parseFloat(e.target.value) || 0,
+                      ),
+                    }))
+                  }
+                  className="h-8 rounded-lg text-xs bg-background tabular-nums"
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <span className="text-muted-foreground font-medium">
+                  Reserva de impostos (%)
+                </span>
+                <Input
+                  type="number"
+                  min="0"
+                  max="50"
+                  step="0.5"
+                  value={config.taxPercent}
+                  onChange={(e) =>
+                    setConfig((prev) => ({
+                      ...prev,
+                      taxPercent: Math.max(
+                        0,
+                        parseFloat(e.target.value) || 0,
+                      ),
+                    }))
+                  }
+                  className="h-8 rounded-lg text-xs bg-background tabular-nums"
+                />
+              </div>
+            </div>
+
+            {/* Resumo real do mês por forma de pagamento */}
+            <div className="rounded-xl border border-border/50 bg-background/70 divide-y divide-border/40">
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">
+                  Cartão Stripe ({selectedMonthMetrics.cardCount})
+                </span>
+                <span className="tabular-nums text-foreground">
+                  {formatBRL(selectedMonthMetrics.cardVolume)} ·{" "}
+                  <strong className="text-orange-600 dark:text-orange-400">
+                    -{formatBRL(selectedMonthMetrics.cardFees)}
+                  </strong>{" "}
+                  em taxas
+                </span>
+              </div>
+
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">
+                  Pix Stripe ({selectedMonthMetrics.pixCount})
+                </span>
+                <span className="tabular-nums text-foreground">
+                  {formatBRL(selectedMonthMetrics.pixVolume)} ·{" "}
+                  <strong className="text-orange-600 dark:text-orange-400">
+                    -{formatBRL(selectedMonthMetrics.pixFees)}
+                  </strong>{" "}
+                  em taxas
+                </span>
+              </div>
+
+              <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
+                <span className="text-muted-foreground">
+                  Manual direto ({selectedMonthMetrics.manualCount})
+                </span>
+                <span className="tabular-nums text-foreground">
+                  {formatBRL(selectedMonthMetrics.manualVolume)} ·{" "}
+                  <strong className="text-emerald-600 dark:text-emerald-400">
+                    sem taxa
+                  </strong>
+                </span>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        {/* Direita: Receita por Plano + Pagamentos do Mês */}
+        <div className="lg:col-span-5 flex flex-col gap-6">
+          <section className="rounded-2xl border border-border/60 bg-card p-5 sm:p-6 flex flex-col gap-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-foreground">
+                Receita por plano
+              </h3>
+              <span className="text-xs text-muted-foreground tabular-nums">
+                {selectedMonthMetrics.activeCount}{" "}
+                {selectedMonthMetrics.activeCount === 1 ? "ativa" : "ativas"}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-3.5 text-xs">
+              {[
+                {
+                  label: OFFICIAL_PLANS.BASIC.name,
+                  count: selectedMonthMetrics.basicCount,
+                  revenue: selectedMonthMetrics.basicRevenue,
+                  dot: "bg-blue-500",
+                },
+                {
+                  label: OFFICIAL_PLANS.MEDIUM.name,
+                  count: selectedMonthMetrics.mediumCount,
+                  revenue: selectedMonthMetrics.mediumRevenue,
+                  dot: "bg-purple-500",
+                },
+                {
+                  label: OFFICIAL_PLANS.ADVANCED.name,
+                  count: selectedMonthMetrics.advancedCount,
+                  revenue: selectedMonthMetrics.advancedRevenue,
+                  dot: "bg-emerald-500",
+                },
+              ].map((row) => {
+                const share =
+                  selectedMonthMetrics.mrr > 0
+                    ? Math.round((row.revenue / selectedMonthMetrics.mrr) * 100)
+                    : 0;
+
+                return (
+                  <div key={row.label} className="flex flex-col gap-1.5">
+                    <div className="flex items-center justify-between">
+                      <span className="inline-flex items-center gap-2 font-medium text-foreground">
+                        <span className={cn("size-2 rounded-full", row.dot)} />
+                        {row.label}
+                      </span>
+                      <span className="text-muted-foreground tabular-nums">
+                        {row.count} {row.count === 1 ? "cliente" : "clientes"} ·{" "}
+                        <strong className="text-foreground">
+                          {formatBRL(row.revenue)}
+                        </strong>
+                      </span>
+                    </div>
+                    <div className="h-2 w-full rounded-full bg-muted/60 overflow-hidden">
+                      <div
+                        className={cn("h-full rounded-full transition-all", row.dot)}
+                        style={{ width: `${share}%` }}
+                      />
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </section>
+
+          <section className="rounded-2xl border border-border/60 bg-card divide-y divide-border/50 overflow-hidden">
+            <div className="px-5 py-4 flex items-center justify-between">
+              <h3 className="text-sm font-semibold text-foreground">
+                Pagamentos registrados no mês
+              </h3>
+              <span className="text-xs font-medium text-foreground tabular-nums">
+                {formatBRL(selectedMonthMetrics.cashReceived)}
+              </span>
+            </div>
+
+            {selectedMonthMetrics.monthInvoices.length === 0 ? (
+              <div className="p-6 text-center flex flex-col items-center gap-2">
+                <p className="text-xs text-muted-foreground">
+                  Nenhuma fatura paga registrada neste mês ainda.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => setPaymentModalOpen(true)}
+                  className="rounded-xl text-xs h-8 cursor-pointer"
+                >
+                  Registrar recebimento manual
+                </Button>
+              </div>
+            ) : (
+              <div className="divide-y divide-border/40 max-h-72 overflow-y-auto">
+                {selectedMonthMetrics.monthInvoices.map((inv) => {
+                  const fee = computeFeeForPayment(inv.amount, inv.payment_method);
+                  const netAmount = Math.max(0, inv.amount - fee);
+
+                  return (
+                    <div
+                      key={inv.id}
+                      className="px-5 py-3 flex items-center justify-between gap-3 text-xs"
+                    >
+                      <div className="flex flex-col min-w-0">
+                        <span className="font-medium text-foreground truncate">
+                          {inv.organization_name}
+                        </span>
+                        <span className="text-[11px] text-muted-foreground">
+                          {OFFICIAL_PLANS[inv.plan]?.shortName} ·{" "}
+                          {new Date(inv.paid_at).toLocaleDateString("pt-BR")} ·{" "}
+                          {formatPaymentMethodLabel(inv.payment_method)}
+                        </span>
+                      </div>
+                      <div className="text-right shrink-0">
+                        <span className="font-semibold text-emerald-600 dark:text-emerald-400 tabular-nums block">
+                          {formatBRL(inv.amount)}
+                        </span>
+                        {fee > 0 && (
+                          <span className="text-[10px] text-muted-foreground tabular-nums">
+                            líq. {formatBRL(netAmount)}
+                          </span>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </section>
+        </div>
+      </div>
+
+      {/* 5. Planejamento de Metas e Simulador de Escala */}
+      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+        <section className="rounded-2xl border border-border/60 bg-card p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h3 className="text-sm font-semibold text-foreground">
+                Meta mensal de receita
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Acompanhe quanto falta para atingir o objetivo definido
+              </p>
+            </div>
+
             <div className="flex items-center gap-1.5">
-              <span className="text-xs font-semibold text-muted-foreground">R$</span>
+              <span className="text-xs text-muted-foreground">Meta R$</span>
               <Input
                 type="number"
                 min="100"
                 step="500"
-                value={goal || ""}
-                onChange={(e) => handleGoalChange(parseFloat(e.target.value) || 0)}
-                placeholder="5000"
-                className="h-9 w-28 text-sm font-bold bg-background rounded-xl border-border/60"
+                value={config.goal || ""}
+                onChange={(e) =>
+                  setConfig((prev) => ({
+                    ...prev,
+                    goal: Math.max(0, parseFloat(e.target.value) || 0),
+                  }))
+                }
+                className="h-9 w-28 text-sm font-semibold rounded-xl bg-background tabular-nums"
               />
             </div>
           </div>
-        </div>
 
-        {/* Barra de Progresso da Meta */}
-        <div className="flex flex-col gap-2">
-          <div className="flex justify-between items-center text-xs">
-            <span className="font-semibold text-foreground">
-              {financialData.progressPercent.toFixed(1)}% alcançado
-            </span>
-            <span className="text-muted-foreground">
-              {formatBRL(financialData.grossMonthlyRevenue)} de {formatBRL(goal)}
-            </span>
-          </div>
+          <div className="flex flex-col gap-2">
+            <div className="flex justify-between items-center text-xs">
+              <span className="font-semibold text-foreground tabular-nums">
+                {selectedMonthMetrics.progressPercent.toFixed(1)}% alcançado
+              </span>
+              <span className="text-muted-foreground tabular-nums">
+                {formatBRL(selectedMonthMetrics.mrr)} de {formatBRL(config.goal)}
+              </span>
+            </div>
 
-          <div className="w-full h-3 bg-muted/60 rounded-full overflow-hidden p-0.5 border border-border/40">
-            <div
-              className="h-full bg-primary rounded-full transition-all duration-500 ease-out"
-              style={{ width: `${financialData.progressPercent}%` }}
-            />
-          </div>
+            <div className="w-full h-2.5 bg-muted/60 rounded-full overflow-hidden">
+              <div
+                className="h-full bg-primary rounded-full transition-all duration-500"
+                style={{ width: `${selectedMonthMetrics.progressPercent}%` }}
+              />
+            </div>
 
-          {financialData.remainingToGoal > 0 ? (
             <p className="text-xs text-muted-foreground">
-              Faltam <span className="font-semibold text-foreground">{formatBRL(financialData.remainingToGoal)}</span> por mês para atingir sua meta.
+              {selectedMonthMetrics.remainingToGoal > 0
+                ? `Faltam ${formatBRL(selectedMonthMetrics.remainingToGoal)} por mês para atingir a meta.`
+                : "Meta mensal alcançada."}
             </p>
-          ) : (
-            <p className="text-xs text-emerald-600 dark:text-emerald-400 font-semibold inline-flex items-center gap-1.5">
-              <CheckCircle2 className="h-3.5 w-3.5" />
-              Parabéns! Você atingiu e superou sua meta estipulada!
-            </p>
+          </div>
+
+          {selectedMonthMetrics.remainingToGoal > 0 && (
+            <div className="grid grid-cols-3 gap-2.5 pt-2 border-t border-border/40 text-xs">
+              <div className="rounded-xl bg-muted/30 p-3">
+                <span className="text-[11px] text-muted-foreground block">
+                  No Básico
+                </span>
+                <span className="text-base font-semibold tabular-nums text-foreground">
+                  +{selectedMonthMetrics.neededBasic}
+                </span>
+              </div>
+              <div className="rounded-xl bg-muted/30 p-3">
+                <span className="text-[11px] text-muted-foreground block">
+                  No Padrão
+                </span>
+                <span className="text-base font-semibold tabular-nums text-foreground">
+                  +{selectedMonthMetrics.neededMedium}
+                </span>
+              </div>
+              <div className="rounded-xl bg-muted/30 p-3">
+                <span className="text-[11px] text-muted-foreground block">
+                  No Avançado
+                </span>
+                <span className="text-base font-semibold tabular-nums text-foreground">
+                  +{selectedMonthMetrics.neededAdvanced}
+                </span>
+              </div>
+            </div>
           )}
-        </div>
+        </section>
 
-        {/* Quantos clientes faltam por plano */}
-        {financialData.remainingToGoal > 0 && (
-          <div className="flex flex-col gap-3 pt-2">
-            <span className="text-xs font-semibold text-foreground uppercase tracking-wider">
-              Quantos clientes você precisa para bater a meta:
-            </span>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {/* Opção 1: No Plano Básico */}
-              <div className="p-4 rounded-xl border border-blue-500/20 bg-blue-500/5 flex flex-col justify-between gap-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs font-semibold text-blue-700 dark:text-blue-300">
-                    Plano Básico
-                  </span>
-                  <Badge variant="outline" className="border-blue-500/30 text-blue-700 dark:text-blue-300 bg-blue-500/10 text-[11px]">
-                    R$ 29,90/mês
-                  </Badge>
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className="text-2xl font-bold text-foreground">
-                    +{financialData.neededBasic}
-                  </span>
-                  <span className="text-xs text-muted-foreground">clientes pagantes</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Se todos os novos clientes assinarem o plano essencial.
-                </p>
-              </div>
-
-              {/* Opção 2: No Plano Padrão */}
-              <div className="p-4 rounded-xl border border-purple-500/20 bg-purple-500/5 flex flex-col justify-between gap-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs font-semibold text-purple-700 dark:text-purple-300">
-                    Plano Padrão
-                  </span>
-                  <Badge variant="outline" className="border-purple-500/30 text-purple-700 dark:text-purple-300 bg-purple-500/10 text-[11px]">
-                    R$ 49,90/mês
-                  </Badge>
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className="text-2xl font-bold text-foreground">
-                    +{financialData.neededMedium}
-                  </span>
-                  <span className="text-xs text-muted-foreground">clientes pagantes</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Mais procurado por estabelecimentos em crescimento.
-                </p>
-              </div>
-
-              {/* Opção 3: No Plano Avançado */}
-              <div className="p-4 rounded-xl border border-emerald-500/20 bg-emerald-500/5 flex flex-col justify-between gap-2">
-                <div className="flex justify-between items-center">
-                  <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                    Plano Avançado
-                  </span>
-                  <Badge variant="outline" className="border-emerald-500/30 text-emerald-700 dark:text-emerald-300 bg-emerald-500/10 text-[11px]">
-                    R$ 89,90/mês
-                  </Badge>
-                </div>
-                <div className="flex items-baseline gap-1.5 mt-1">
-                  <span className="text-2xl font-bold text-foreground">
-                    +{financialData.neededAdvanced}
-                  </span>
-                  <span className="text-xs text-muted-foreground">clientes pagantes</span>
-                </div>
-                <p className="text-[11px] text-muted-foreground">
-                  Menor esforço de aquisição para alcançar o objetivo.
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Ponto de Equilíbrio (Break-even dos custos) */}
-        {costs > 0 && (
-          <div className="p-4 rounded-xl border border-dashed border-border/60 bg-muted/20 flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 text-xs">
-            <div className="flex items-center gap-2 text-foreground font-medium">
-              <AlertCircle className="h-4 w-4 text-primary shrink-0" />
-              <span>
-                Para cobrir seu custo fixo de {formatBRL(costs)}/mês, você precisa de:
-              </span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
-              <span className="bg-background px-2.5 py-1 rounded-lg border border-border/40 font-semibold text-foreground">
-                {financialData.breakEvenBasic} clientes no Básico
-              </span>
-              <span>ou</span>
-              <span className="bg-background px-2.5 py-1 rounded-lg border border-border/40 font-semibold text-foreground">
-                {financialData.breakEvenMedium} no Padrão
-              </span>
-              <span>ou</span>
-              <span className="bg-background px-2.5 py-1 rounded-lg border border-border/40 font-semibold text-foreground">
-                {financialData.breakEvenAdvanced} no Avançado
-              </span>
-            </div>
-          </div>
-        )}
-      </div>
-
-      {/* 3. Distribuição Atual da Base por Plano & Simulador Interativo de Escala */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Distribuição Real dos Assinantes Atuais */}
-        <div className="p-6 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-sm shadow-xs flex flex-col justify-between gap-5">
-          <div className="flex items-center justify-between border-b border-border/40 pb-3">
-            <div className="flex items-center gap-2">
-              <PieChart className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-bold text-foreground">
-                Distribuição Atual dos Assinantes
-              </h3>
-            </div>
-            <span className="text-xs text-muted-foreground">
-              {financialData.activeCount} assinante{financialData.activeCount === 1 ? "" : "s"} ativo{financialData.activeCount === 1 ? "" : "s"}
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-3 text-xs">
-            {/* Linha Básico */}
-            <div className="p-3.5 rounded-xl border border-border/40 bg-muted/20 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-blue-500" />
-                <span className="font-semibold text-foreground">Plano Básico (R$ 29,90)</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-muted-foreground">{financialData.basicCount} cliente{financialData.basicCount === 1 ? "" : "s"}</span>
-                <span className="font-bold text-foreground">{formatBRL(financialData.basicRevenue)}/mês</span>
-              </div>
-            </div>
-
-            {/* Linha Padrão */}
-            <div className="p-3.5 rounded-xl border border-border/40 bg-muted/20 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-purple-500" />
-                <span className="font-semibold text-foreground">Plano Padrão (R$ 49,90)</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-muted-foreground">{financialData.mediumCount} cliente{financialData.mediumCount === 1 ? "" : "s"}</span>
-                <span className="font-bold text-foreground">{formatBRL(financialData.mediumRevenue)}/mês</span>
-              </div>
-            </div>
-
-            {/* Linha Avançado */}
-            <div className="p-3.5 rounded-xl border border-border/40 bg-muted/20 flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <span className="w-2.5 h-2.5 rounded-full bg-emerald-500" />
-                <span className="font-semibold text-foreground">Plano Avançado (R$ 89,90)</span>
-              </div>
-              <div className="flex items-center gap-3">
-                <span className="text-muted-foreground">{financialData.advancedCount} cliente{financialData.advancedCount === 1 ? "" : "s"}</span>
-                <span className="font-bold text-foreground">{formatBRL(financialData.advancedRevenue)}/mês</span>
-              </div>
-            </div>
-          </div>
-
-          <div className="p-3.5 rounded-xl border border-border/40 bg-background/50 flex justify-between items-center text-xs">
-            <span className="text-muted-foreground">Ticket Médio por Cliente:</span>
-            <span className="font-bold text-foreground">
-              {formatBRL(financialData.averageTicket)} / cliente
-            </span>
-          </div>
-        </div>
-
-        {/* Simulador Rápido de Projeção Financeira */}
-        <div className="p-6 rounded-2xl border border-border/60 bg-card/60 backdrop-blur-sm shadow-xs flex flex-col justify-between gap-5">
-          <div className="flex items-center justify-between border-b border-border/40 pb-3">
-            <div className="flex items-center gap-2">
-              <Sliders className="h-4 w-4 text-primary" />
-              <h3 className="text-sm font-bold text-foreground">
-                Simulador de Crescimento e Lucro
-              </h3>
-            </div>
-            <span className="text-xs text-muted-foreground">
-              Projeção sob demanda
-            </span>
-          </div>
-
-          <div className="flex flex-col gap-3 text-xs">
-            <div className="flex items-center justify-between gap-3">
-              <label className="text-muted-foreground">Clientes no Plano Básico (R$ 29,90):</label>
-              <Input
-                type="number"
-                min="0"
-                value={simBasic}
-                onChange={(e) => setSimBasic(Math.max(0, parseInt(e.target.value) || 0))}
-                className="h-8 w-20 text-center font-bold bg-background rounded-xl border-border/60"
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <label className="text-muted-foreground">Clientes no Plano Padrão (R$ 49,90):</label>
-              <Input
-                type="number"
-                min="0"
-                value={simMedium}
-                onChange={(e) => setSimMedium(Math.max(0, parseInt(e.target.value) || 0))}
-                className="h-8 w-20 text-center font-bold bg-background rounded-xl border-border/60"
-              />
-            </div>
-
-            <div className="flex items-center justify-between gap-3">
-              <label className="text-muted-foreground">Clientes no Plano Avançado (R$ 89,90):</label>
-              <Input
-                type="number"
-                min="0"
-                value={simAdvanced}
-                onChange={(e) => setSimAdvanced(Math.max(0, parseInt(e.target.value) || 0))}
-                className="h-8 w-20 text-center font-bold bg-background rounded-xl border-border/60"
-              />
-            </div>
-          </div>
-
-          <div className="p-4 rounded-xl border border-border/40 bg-muted/20 flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3">
+        <section className="rounded-2xl border border-border/60 bg-card p-5 sm:p-6 flex flex-col justify-between gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <span className="text-xs text-muted-foreground block">
-                Total Simulado: {simulationData.totalClients} estabelecimentos
-              </span>
-              <span className="text-lg font-bold text-foreground">
-                {formatBRL(simulationData.simRevenue)} <span className="text-xs font-normal text-muted-foreground">/mês bruto</span>
-              </span>
+              <h3 className="text-sm font-semibold text-foreground">
+                Simulador de escala
+              </h3>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Projete receita e lucro descontando as taxas da Stripe
+              </p>
             </div>
 
-            <div className="text-left sm:text-right">
-              <span className="text-xs text-muted-foreground block">Lucro Líquido Estimado:</span>
-              <span className={`text-lg font-bold ${simulationData.simNet >= 0 ? "text-emerald-600 dark:text-emerald-400" : "text-destructive"}`}>
-                {formatBRL(simulationData.simNet)} <span className="text-xs font-normal text-muted-foreground">/mês</span>
+            <Select
+              value={simPaymentMode}
+              onValueChange={(v) => setSimPaymentMode(v as SimPaymentMode)}
+            >
+              <SelectTrigger className="h-8 w-[155px] rounded-xl text-xs bg-background">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="card">Cartão Stripe</SelectItem>
+                <SelectItem value="pix">Pix Stripe</SelectItem>
+                <SelectItem value="mixed">Metade Cartão e Pix</SelectItem>
+                <SelectItem value="manual">Sem taxa</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+
+          <div className="flex flex-col gap-4 text-xs">
+            <div className="flex flex-col gap-2">
+              <div className="flex justify-between items-center">
+                <span className="text-muted-foreground">
+                  Plano Básico (R$ 29,90)
+                </span>
+                <span className="font-semibold text-foreground tabular-nums">
+                  {simBasic} clínicas
+                </span>
+              </div>
+              <Slider
+                value={[simBasic]}
+                min={0}
+                max={100}
+                step={1}
+                onValueChange={([v]) => setSimBasic(v)}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex justify-between items-center">
+                <span className="text-muted-foreground">
+                  Plano Padrão (R$ 49,90)
+                </span>
+                <span className="font-semibold text-foreground tabular-nums">
+                  {simMedium} clínicas
+                </span>
+              </div>
+              <Slider
+                value={[simMedium]}
+                min={0}
+                max={100}
+                step={1}
+                onValueChange={([v]) => setSimMedium(v)}
+              />
+            </div>
+
+            <div className="flex flex-col gap-2">
+              <div className="flex justify-between items-center">
+                <span className="text-muted-foreground">
+                  Plano Avançado (R$ 89,90)
+                </span>
+                <span className="font-semibold text-foreground tabular-nums">
+                  {simAdvanced} clínicas
+                </span>
+              </div>
+              <Slider
+                value={[simAdvanced]}
+                min={0}
+                max={50}
+                step={1}
+                onValueChange={([v]) => setSimAdvanced(v)}
+              />
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-border/50 bg-muted/20 p-4 grid grid-cols-3 gap-3 text-xs">
+            <div>
+              <span className="text-[11px] text-muted-foreground block">
+                Receita bruta
+              </span>
+              <span className="text-sm sm:text-base font-semibold tabular-nums text-foreground">
+                {formatBRL(simulationData.gross)}
+              </span>
+            </div>
+            <div>
+              <span className="text-[11px] text-muted-foreground block">
+                Taxas Stripe
+              </span>
+              <span className="text-sm sm:text-base font-semibold tabular-nums text-orange-600 dark:text-orange-400">
+                -{formatBRL(simulationData.stripeFees)}
+              </span>
+            </div>
+            <div>
+              <span className="text-[11px] text-muted-foreground block">
+                Lucro líquido ({simulationData.margin.toFixed(0)}%)
+              </span>
+              <span
+                className={cn(
+                  "text-sm sm:text-base font-semibold tabular-nums",
+                  simulationData.net >= 0
+                    ? "text-emerald-600 dark:text-emerald-400"
+                    : "text-destructive",
+                )}
+              >
+                {formatBRL(simulationData.net)}
               </span>
             </div>
           </div>
-        </div>
+        </section>
       </div>
+
+      {/* Modal: Registrar recebimento manual */}
+      <Dialog open={paymentModalOpen} onOpenChange={setPaymentModalOpen}>
+        <DialogContent className="sm:max-w-md rounded-2xl">
+          <DialogHeader>
+            <DialogTitle className="text-base">Registrar pagamento recebido</DialogTitle>
+            <DialogDescription className="text-xs">
+              Adicione um pagamento feito por fora (Pix direto ou transferência) para compor o recebido real no relatório.
+            </DialogDescription>
+          </DialogHeader>
+
+          <form onSubmit={handleRecordPayment} className="flex flex-col gap-4 mt-1 text-xs">
+            <div className="flex flex-col gap-1.5">
+              <label className="font-medium text-foreground">Empresa</label>
+              <Select
+                value={manualOrgId}
+                onValueChange={(id) => {
+                  setManualOrgId(id);
+                  const found = clinics.find((c) => c.id === id);
+                  if (found) {
+                    setManualAmount(getClinicMonthlyValue(found).toFixed(2));
+                  }
+                }}
+              >
+                <SelectTrigger className="h-9 rounded-xl text-xs">
+                  <SelectValue placeholder="Selecione a empresa" />
+                </SelectTrigger>
+                <SelectContent>
+                  {clinics.map((c) => (
+                    <SelectItem key={c.id} value={c.id}>
+                      {c.name} ({OFFICIAL_PLANS[c.plan]?.shortName})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="flex flex-col gap-1.5">
+                <label className="font-medium text-foreground">Valor (R$)</label>
+                <Input
+                  type="number"
+                  step="0.01"
+                  min="1"
+                  value={manualAmount}
+                  onChange={(e) => setManualAmount(e.target.value)}
+                  className="h-9 rounded-xl text-xs tabular-nums"
+                  required
+                />
+              </div>
+
+              <div className="flex flex-col gap-1.5">
+                <label className="font-medium text-foreground">Data do pagamento</label>
+                <Input
+                  type="date"
+                  value={manualDate}
+                  onChange={(e) => setManualDate(e.target.value)}
+                  className="h-9 rounded-xl text-xs"
+                  required
+                />
+              </div>
+            </div>
+
+            <DialogFooter className="pt-2 gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setPaymentModalOpen(false)}
+                className="rounded-xl text-xs h-9 cursor-pointer"
+              >
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                disabled={savingPayment}
+                className="rounded-xl text-xs h-9 gap-1.5 cursor-pointer"
+              >
+                {savingPayment && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
+                Salvar pagamento
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }
-
