@@ -19,6 +19,7 @@ import {
 } from "@/lib/server/security/appointment-throttle";
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
 import { PackageService } from "@/lib/server/services/packages/package.service";
+import { triggerAppointmentWhatsAppEvent } from "@/lib/server/integrations/whatsapp/automation-service";
 
 
 export type CreateAppointmentInput = {
@@ -304,6 +305,30 @@ export async function createAppointment(
 
     if (createdTxIds.length > 0) {
       triggerZibeeSyncByIds(createdTxIds, admin.organizationId).catch(console.error);
+    }
+
+    if (appointments[0]?.id) {
+      const firstAppt = appointments[0];
+      const whatsappJobs: Promise<unknown>[] = [
+        triggerAppointmentWhatsAppEvent({
+          organizationId: admin.organizationId,
+          appointmentId: firstAppt.id,
+          event: "pro_new_booking",
+        }),
+      ];
+      if (
+        firstAppt.status === AppointmentStatus.CONFIRMADO ||
+        firstAppt.status === AppointmentStatus.PENDENTE
+      ) {
+        whatsappJobs.push(
+          triggerAppointmentWhatsAppEvent({
+            organizationId: admin.organizationId,
+            appointmentId: firstAppt.id,
+            event: "client_confirmation",
+          })
+        );
+      }
+      await Promise.allSettled(whatsappJobs);
     }
 
     revalidatePath("/admin/agenda");
@@ -1362,6 +1387,61 @@ export async function updateAppointment(
       );
     }
 
+    const whatsappJobs: Promise<unknown>[] = [];
+    if (
+      data.status === "confirmado" &&
+      currentAppt.status !== AppointmentStatus.CONFIRMADO
+    ) {
+      whatsappJobs.push(
+        triggerAppointmentWhatsAppEvent({
+          organizationId: admin.organizationId,
+          appointmentId: id,
+          event: "client_confirmation",
+        })
+      );
+    } else if (
+      data.status === "nao_compareceu" &&
+      currentAppt.status !== AppointmentStatus.CANCELADO
+    ) {
+      whatsappJobs.push(
+        triggerAppointmentWhatsAppEvent({
+          organizationId: admin.organizationId,
+          appointmentId: id,
+          event: "client_no_show",
+        })
+      );
+    } else if (
+      data.status === "cancelado" &&
+      currentAppt.status !== AppointmentStatus.CANCELADO
+    ) {
+      whatsappJobs.push(
+        triggerAppointmentWhatsAppEvent({
+          organizationId: admin.organizationId,
+          appointmentId: id,
+          event: "client_cancelled",
+        }),
+        triggerAppointmentWhatsAppEvent({
+          organizationId: admin.organizationId,
+          appointmentId: id,
+          event: "pro_cancelled",
+        })
+      );
+    } else if (
+      data.status === "realizado" &&
+      currentAppt.status !== AppointmentStatus.REALIZADO
+    ) {
+      whatsappJobs.push(
+        triggerAppointmentWhatsAppEvent({
+          organizationId: admin.organizationId,
+          appointmentId: id,
+          event: "client_completed",
+        })
+      );
+    }
+    if (whatsappJobs.length > 0) {
+      await Promise.allSettled(whatsappJobs);
+    }
+
     revalidatePath("/admin/agenda");
     revalidatePath("/admin/auto/requests");
     revalidatePath("/admin/packages");
@@ -1742,7 +1822,10 @@ export async function updateAppointmentDateTime(
     await prisma.$transaction(async (tx) => {
       await tx.appointment.update({
         where: { id, organization_id: admin.organizationId },
-        data: { date_time: newDate },
+        data: {
+          date_time: newDate,
+          whatsapp_reminder_sent_at: null,
+        },
       });
 
       if (apptToMove.client_id) {
@@ -1783,6 +1866,19 @@ export async function updateAppointmentDateTime(
 
     // Registra a movimentação no monitor de segurança em memória
     recordAppointmentMove(admin.id, id);
+
+    await Promise.allSettled([
+      triggerAppointmentWhatsAppEvent({
+        organizationId: admin.organizationId,
+        appointmentId: id,
+        event: "client_rescheduled",
+      }),
+      triggerAppointmentWhatsAppEvent({
+        organizationId: admin.organizationId,
+        appointmentId: id,
+        event: "pro_rescheduled",
+      }),
+    ]);
 
     revalidatePath("/admin/agenda");
     revalidatePath("/admin/clients");
@@ -1983,6 +2079,12 @@ export async function registerManualNoShow(
         },
       });
     });
+
+    await triggerAppointmentWhatsAppEvent({
+      organizationId: admin.organizationId,
+      appointmentId: appt.id,
+      event: "client_no_show",
+    }).catch((err) => console.warn("[WhatsApp registerManualNoShow]", err));
 
     revalidatePath("/admin/agenda");
     revalidatePath("/admin/packages");
@@ -2369,6 +2471,24 @@ export async function createClientAppointmentAction(input: CreateClientAppointme
         console.error("[MERCADO_PAGO] Erro ao gerar PIX:", mpError);
       }
     }
+
+    const publicWhatsappJobs: Promise<unknown>[] = [
+      triggerAppointmentWhatsAppEvent({
+        organizationId: org.id,
+        appointmentId: appointment.id,
+        event: "pro_new_booking",
+      }),
+    ];
+    if (initialStatus === AppointmentStatus.CONFIRMADO) {
+      publicWhatsappJobs.push(
+        triggerAppointmentWhatsAppEvent({
+          organizationId: org.id,
+          appointmentId: appointment.id,
+          event: "client_confirmation",
+        })
+      );
+    }
+    await Promise.allSettled(publicWhatsappJobs);
 
     revalidatePath("/admin/agenda");
     revalidatePath("/admin/auto/requests");

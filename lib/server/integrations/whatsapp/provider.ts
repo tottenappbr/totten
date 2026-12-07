@@ -1,12 +1,17 @@
+import {
+  isMetaWhatsAppPlatformConfigured,
+  MetaCloudWhatsAppProvider,
+} from "./meta-cloud-provider";
 import type {
   WhatsAppAutomationEventKey,
   WhatsAppProvider,
   WhatsAppSendPayload,
+  WhatsAppSendResult,
 } from "./types";
 
 /**
- * Provider padrão enquanto a conexão externa (Zernio, Meta Cloud API ou API nacional)
- * não está ativa em produção. Mantém o contrato desacoplado sem disparar mensagens reais.
+ * Provider padrão enquanto a conexão externa da Meta Cloud API não está configurada.
+ * Mantém o contrato desacoplado sem disparar mensagens reais.
  */
 export class NoopWhatsAppProvider implements WhatsAppProvider {
   readonly name = "noop";
@@ -15,7 +20,9 @@ export class NoopWhatsAppProvider implements WhatsAppProvider {
     return false;
   }
 
-  async sendMessage(_payload: WhatsAppSendPayload): Promise<{ queued: boolean; provider: string }> {
+  async sendMessage(
+    _payload: WhatsAppSendPayload
+  ): Promise<WhatsAppSendResult> {
     return {
       queued: false,
       provider: this.name,
@@ -24,24 +31,34 @@ export class NoopWhatsAppProvider implements WhatsAppProvider {
 }
 
 export function getActiveWhatsAppProvider(): WhatsAppProvider {
+  if (isMetaWhatsAppPlatformConfigured()) {
+    return new MetaCloudWhatsAppProvider();
+  }
   return new NoopWhatsAppProvider();
 }
 
 export async function dispatchWhatsAppAutomationEvent(params: {
   organizationId: string;
-  event: WhatsAppAutomationEventKey;
+  event: WhatsAppAutomationEventKey | "test_hello_world" | "auto_reply";
   recipientPhone: string | null | undefined;
   message: string;
+  templateVariables?: Record<string, string>;
+  appointmentId?: string;
+  clientId?: string;
+  deliveryMode?: "template" | "text" | "hello_world";
+  bypassConnectionCheck?: boolean;
   metadata?: Record<string, unknown>;
-}) {
+}): Promise<WhatsAppSendResult> {
   if (!params.recipientPhone || !params.message.trim()) {
     return { queued: false, provider: "none" };
   }
 
   const provider = getActiveWhatsAppProvider();
-  const configured = await provider.isConfigured(params.organizationId);
-  if (!configured) {
-    return { queued: false, provider: provider.name };
+  if (!params.bypassConnectionCheck) {
+    const configured = await provider.isConfigured(params.organizationId);
+    if (!configured) {
+      return { queued: false, provider: provider.name };
+    }
   }
 
   return provider.sendMessage({
@@ -49,6 +66,10 @@ export async function dispatchWhatsAppAutomationEvent(params: {
     event: params.event,
     recipientPhone: params.recipientPhone,
     message: params.message,
+    templateVariables: params.templateVariables,
+    appointmentId: params.appointmentId,
+    clientId: params.clientId,
+    deliveryMode: params.deliveryMode,
     metadata: params.metadata,
   });
 }

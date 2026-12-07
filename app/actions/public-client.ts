@@ -7,6 +7,7 @@ import { getOrganizationEntitlements } from "@/lib/server/services/subscription/
 import { runAppointmentLifecycleChecks } from "@/lib/server/services/appointments/appointment-lifecycle.service";
 import { getAvailableTimesAndProfessionals } from "./availability";
 import { getClientLoyaltyInfo } from "./loyalty";
+import { triggerAppointmentWhatsAppEvent } from "@/lib/server/integrations/whatsapp/automation-service";
 
 export async function getClientHistoryByPhone(slug: string, phone: string) {
   try {
@@ -400,6 +401,19 @@ export async function cancelPendingAppointment(slug: string, clientId: string, a
       },
     });
 
+    await Promise.allSettled([
+      triggerAppointmentWhatsAppEvent({
+        organizationId: org.id,
+        appointmentId,
+        event: "client_cancelled",
+      }),
+      triggerAppointmentWhatsAppEvent({
+        organizationId: org.id,
+        appointmentId,
+        event: "pro_cancelled",
+      }),
+    ]);
+
     revalidatePath("/admin/agenda");
     revalidatePath(`/${slug}/cliente`);
     return { success: true };
@@ -514,9 +528,23 @@ export async function rescheduleClientAppointment(
       data: {
         date_time: nextDateTime,
         professional_id: nextProfessionalId,
+        whatsapp_reminder_sent_at: null,
         observations: `${currentObs}[Remarcado pelo cliente via Área do Cliente]`,
       },
     });
+
+    await Promise.allSettled([
+      triggerAppointmentWhatsAppEvent({
+        organizationId: org.id,
+        appointmentId,
+        event: "client_rescheduled",
+      }),
+      triggerAppointmentWhatsAppEvent({
+        organizationId: org.id,
+        appointmentId,
+        event: "pro_rescheduled",
+      }),
+    ]);
 
     revalidatePath("/admin/agenda");
     revalidatePath(`/${slug}/cliente`);

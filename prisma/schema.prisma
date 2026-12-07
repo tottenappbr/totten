@@ -42,6 +42,7 @@ model Organization {
   schedule_blocks       ScheduleBlock[]
   subscription_invoices SubscriptionInvoice[]
   suggestions           Suggestion[]
+  whatsapp_logs         WhatsAppMessageLog[]
 
   // Assinatura Totten (SaaS)
   plan                 String?                     @default("TRIAL") // TRIAL, BASIC, MEDIUM, ADVANCED
@@ -444,6 +445,10 @@ model Appointment {
   mp_payment_status         String?
   pix_expires_at            DateTime?
 
+  // WhatsApp Cloud API Automation Tracking
+  whatsapp_reminder_sent_at DateTime?
+  whatsapp_confirmed_at     DateTime?
+
   // Múltiplos serviços e campos personalizados do agendamento
   additional_services       Json?
   custom_fields_answers     Json?
@@ -456,9 +461,11 @@ model Appointment {
   check_in     CheckIn?
   transactions Transaction[]
   vouchers     ClientVoucher[]
+  whatsapp_logs WhatsAppMessageLog[]
 
   @@index([organization_id, date_time])
   @@index([organization_id, status, pix_expires_at])
+  @@index([organization_id, status, date_time, whatsapp_reminder_sent_at])
   @@index([client_id, date_time])
   @@index([recurrence_id])
   @@index([mp_payment_id])
@@ -889,4 +896,29 @@ model Suggestion {
   @@index([organization_id, created_at])
   @@index([status, created_at])
   @@map("suggestions")
+}
+
+model WhatsAppMessageLog {
+  id                  String       @id @default(cuid())
+  organization_id     String
+  appointment_id      String?
+  client_id           String?
+  event               String
+  direction           String       @default("OUTBOUND") // OUTBOUND | INBOUND
+  recipient_phone     String
+  template_name       String?
+  body                String?      @db.Text
+  external_message_id String?      @unique
+  status              String       @default("SENT") // SENT | DELIVERED | READ | FAILED | RECEIVED
+  error_message       String?      @db.Text
+  created_at          DateTime     @default(now())
+  updated_at          DateTime     @updatedAt
+
+  organization Organization @relation(fields: [organization_id], references: [id], onDelete: Cascade)
+  appointment  Appointment? @relation(fields: [appointment_id], references: [id], onDelete: SetNull)
+
+  @@index([organization_id, created_at])
+  @@index([recipient_phone, created_at])
+  @@index([appointment_id])
+  @@map("whatsapp_message_logs")
 }

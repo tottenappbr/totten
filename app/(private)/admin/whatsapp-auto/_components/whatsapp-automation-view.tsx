@@ -9,6 +9,7 @@ import { MobileBottomNav } from "@/components/mobile-bottom-nav";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
@@ -34,7 +35,10 @@ import {
 } from "@/components/ui/select";
 import {
   getWhatsAppAutomationConfigAction,
+  sendTestWhatsAppMessageAction,
+  toggleWhatsAppConnectionAction,
   updateWhatsAppAutomationConfigAction,
+  type WhatsAppAutomationStats,
 } from "@/app/actions/messages";
 import { WHATSAPP_TEMPLATE_VARIABLES } from "@/lib/whatsapp-utils";
 import {
@@ -67,6 +71,16 @@ export function WhatsAppAutomationView({
   );
   const [loadingAutomation, setLoadingAutomation] = useState(true);
   const [savingAutomation, setSavingAutomation] = useState(false);
+  const [platformConfigured, setPlatformConfigured] = useState(false);
+  const [stats, setStats] = useState<WhatsAppAutomationStats>({
+    sentThisMonth: 0,
+    confirmedThisMonth: 0,
+    failedThisMonth: 0,
+  });
+  const [togglingConnection, setTogglingConnection] = useState(false);
+  const [testPhone, setTestPhone] = useState("");
+  const [testMode, setTestMode] = useState<"hello_world" | "reminder_template">("hello_world");
+  const [sendingTest, setSendingTest] = useState(false);
 
   useEffect(() => {
     setMounted(true);
@@ -78,6 +92,8 @@ export function WhatsAppAutomationView({
       .then((res) => {
         if (mounted && res.success && res.config) {
           setAutomationConfig(res.config);
+          setPlatformConfigured(Boolean(res.platformConfigured));
+          if (res.stats) setStats(res.stats);
         }
       })
       .catch((err) => console.error("[WhatsAppAutomationView] Erro ao carregar:", err))
@@ -88,6 +104,53 @@ export function WhatsAppAutomationView({
       mounted = false;
     };
   }, []);
+
+  const handleToggleConnection = async (enable: boolean) => {
+    setTogglingConnection(true);
+    try {
+      const result = await toggleWhatsAppConnectionAction(enable);
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.success && result.config) {
+        setAutomationConfig(result.config);
+        toast.success(result.message || "Status atualizado!");
+      }
+    } catch (error) {
+      console.error("Erro ao alterar conexão:", error);
+      toast.error("Erro de conexão ao atualizar status do WhatsApp.");
+    } finally {
+      setTogglingConnection(false);
+    }
+  };
+
+  const handleSendTest = async () => {
+    if (!testPhone.trim()) {
+      toast.error("Informe um número de WhatsApp com DDD para teste.");
+      return;
+    }
+    setSendingTest(true);
+    try {
+      const result = await sendTestWhatsAppMessageAction({
+        phone: testPhone,
+        mode: testMode,
+      });
+      if (result.error) {
+        toast.error(result.error);
+        return;
+      }
+      if (result.success) {
+        toast.success(result.message || "Teste enviado com sucesso!");
+        setStats((prev) => ({ ...prev, sentThisMonth: prev.sentThisMonth + 1 }));
+      }
+    } catch (error) {
+      console.error("Erro ao enviar teste:", error);
+      toast.error("Erro ao enviar mensagem de teste.");
+    } finally {
+      setSendingTest(false);
+    }
+  };
 
   const handleSaveAutomation = async () => {
     setSavingAutomation(true);
@@ -185,6 +248,7 @@ export function WhatsAppAutomationView({
     description: string;
     enabled: boolean;
     template: string;
+    categoryBadge?: "UTILITY" | "MARKETING";
     onToggle: (checked: boolean) => void;
     onTemplateChange: (next: string) => void;
     extraControl?: React.ReactNode;
@@ -203,6 +267,18 @@ export function WhatsAppAutomationView({
           >
             {params.enabled ? "Ativo" : "Desativado"}
           </Badge>
+          {params.categoryBadge && (
+            <Badge
+              variant="outline"
+              className={
+                params.categoryBadge === "UTILITY"
+                  ? "text-[10px] font-semibold border-sky-500/30 text-sky-700 dark:text-sky-300 bg-sky-500/5"
+                  : "text-[10px] font-semibold border-amber-500/30 text-amber-700 dark:text-amber-300 bg-amber-500/5"
+              }
+            >
+              {params.categoryBadge === "UTILITY" ? "Utilitário" : "Marketing"}
+            </Badge>
+          )}
         </div>
       </AccordionTrigger>
       <AccordionContent className="pb-5 pt-1 space-y-3">
@@ -263,12 +339,22 @@ export function WhatsAppAutomationView({
               <CardTitle className="text-xl font-bold tracking-tight text-foreground flex flex-wrap items-center gap-2">
                 <Whatsapp className="h-6 w-6 text-[#25D366]" />
                 WhatsApp Automático
-                <Badge variant="secondary" className="text-[10px] font-bold">
-                  Em breve
-                </Badge>
+                {!platformConfigured ? (
+                  <Badge variant="outline" className="text-[10px] font-bold border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                    Aguardando configuração Meta
+                  </Badge>
+                ) : automationConfig.connection.status === "CONNECTED" ? (
+                  <Badge variant="outline" className="text-[10px] font-bold border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                    Conectado
+                  </Badge>
+                ) : (
+                  <Badge variant="secondary" className="text-[10px] font-bold">
+                    Pausado
+                  </Badge>
+                )}
               </CardTitle>
               <CardDescription className="text-sm text-muted-foreground mt-1">
-                Deixe suas mensagens automáticas organizadas por categoria. Os disparos só começarão após você conectar seu WhatsApp.
+                Envio automático de lembretes e confirmações com botões interativos pelo canal oficial da Meta.
               </CardDescription>
             </div>
 
@@ -341,41 +427,113 @@ export function WhatsAppAutomationView({
 
             {/* TAB 1: CONEXÃO */}
             <TabsContent value="connection" className="mt-0 space-y-4">
-              <div className="rounded-2xl border border-border/60 bg-muted/20 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                <div className="space-y-1.5">
-                  <div className="flex items-center gap-2">
-                    <h3 className="text-base font-semibold text-foreground">
-                      Conexão com seu WhatsApp
-                    </h3>
-                    <Badge variant="secondary" className="text-[10px] font-bold">
-                      Em breve
-                    </Badge>
+              {(() => {
+                const isOrgConnected = automationConfig.connection.status === "CONNECTED";
+                return (
+                  <div className="rounded-2xl border border-border/60 bg-muted/20 p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-base font-semibold text-foreground">
+                          Canal oficial Totten (Meta Cloud API)
+                        </h3>
+                        {!platformConfigured ? (
+                          <Badge variant="outline" className="text-[10px] font-bold border-amber-500/40 bg-amber-500/10 text-amber-700 dark:text-amber-300">
+                            Variáveis de ambiente pendentes
+                          </Badge>
+                        ) : isOrgConnected ? (
+                          <Badge variant="outline" className="text-[10px] font-bold border-emerald-500/40 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
+                            Ativo para disparos
+                          </Badge>
+                        ) : (
+                          <Badge variant="secondary" className="text-[10px] font-bold">
+                            Pausado
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-2xl">
+                        {platformConfigured
+                          ? "Os lembretes são enviados pelo número oficial do Totten com botões de confirmação em um toque. Se o cliente quiser conversar ou remarcar, o sistema direciona automaticamente para o WhatsApp da sua recepção."
+                          : "Defina WHATSAPP_ACCESS_TOKEN e WHATSAPP_PHONE_NUMBER_ID nas variáveis do projeto para liberar os disparos reais. Enquanto isso, seus gatilhos e mensagens nas abas Clientes e Profissionais podem ser editados normalmente."}
+                      </p>
+                    </div>
+
+                    <Button
+                      type="button"
+                      variant={isOrgConnected ? "outline" : "default"}
+                      disabled={!platformConfigured || togglingConnection}
+                      onClick={() => handleToggleConnection(!isOrgConnected)}
+                      className="w-full sm:w-auto rounded-full h-11 px-6 shrink-0 font-semibold"
+                    >
+                      {togglingConnection
+                        ? "Atualizando..."
+                        : isOrgConnected
+                          ? "Pausar disparos"
+                          : "Ativar disparos"}
+                    </Button>
                   </div>
-                  <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed max-w-2xl">
-                    Estamos finalizando a integração oficial para envio automático. Enquanto isso, você já pode revisar os textos nas abas{" "}
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("clients")}
-                      className="text-primary font-semibold hover:underline cursor-pointer"
-                    >
-                      Clientes
-                    </button>{" "}
-                    e{" "}
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab("professionals")}
-                      className="text-primary font-semibold hover:underline cursor-pointer"
-                    >
-                      Profissionais
-                    </button>{" "}
-                    e deixar tudo salvo.
-                  </p>
+                );
+              })()}
+
+              {/* Métricas do mês */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">Mensagens enviadas no mês</p>
+                  <p className="text-2xl font-bold text-foreground tabular-nums">{stats.sentThisMonth}</p>
+                  <p className="text-[11px] text-muted-foreground">Notificações e respostas automáticas</p>
                 </div>
 
-                <Button type="button" variant="outline" disabled className="w-full sm:w-auto rounded-full h-11 px-5 shrink-0">
-                  <Whatsapp className="h-4 w-4 mr-2" />
-                  Conectar WhatsApp
-                </Button>
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">Confirmadas via WhatsApp</p>
+                  <p className="text-2xl font-bold text-emerald-600 dark:text-emerald-400 tabular-nums">
+                    {stats.confirmedThisMonth}
+                  </p>
+                  <p className="text-[11px] text-muted-foreground">Clientes que tocaram em confirmar</p>
+                </div>
+
+                <div className="rounded-2xl border border-border/60 bg-card p-4 space-y-1">
+                  <p className="text-xs font-medium text-muted-foreground">Falhas de entrega no mês</p>
+                  <p className="text-2xl font-bold text-foreground tabular-nums">{stats.failedThisMonth}</p>
+                  <p className="text-[11px] text-muted-foreground">Números inválidos ou recusados</p>
+                </div>
+              </div>
+
+              {/* Teste rápido de envio */}
+              <div className="rounded-2xl border border-border/60 bg-card p-4 sm:p-5 space-y-3">
+                <div className="space-y-1">
+                  <h4 className="text-sm font-semibold text-foreground">Testar envio pela Meta Cloud API</h4>
+                  <p className="text-xs text-muted-foreground">
+                    Envie um disparo imediato para validar suas credenciais antes mesmo da aprovação dos modelos personalizados.
+                  </p>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+                  <Input
+                    type="tel"
+                    placeholder="WhatsApp com DDD (ex: 11999998888)"
+                    value={testPhone}
+                    onChange={(e) => setTestPhone(e.target.value)}
+                    className="sm:col-span-5 h-10 rounded-xl"
+                  />
+                  <Select
+                    value={testMode}
+                    onValueChange={(v) => setTestMode(v as "hello_world" | "reminder_template")}
+                  >
+                    <SelectTrigger className="sm:col-span-4 h-10 rounded-xl bg-background">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="hello_world">Modelo padrão Meta (hello_world)</SelectItem>
+                      <SelectItem value="reminder_template">Modelo lembrete (totten_lembrete_agendamento)</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Button
+                    type="button"
+                    onClick={handleSendTest}
+                    disabled={!platformConfigured || sendingTest}
+                    className="sm:col-span-3 h-10 rounded-xl font-semibold"
+                  >
+                    {sendingTest ? "Enviando..." : "Enviar teste"}
+                  </Button>
+                </div>
               </div>
 
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -454,6 +612,7 @@ export function WhatsAppAutomationView({
                   value: "client-confirmation",
                   title: "1. Confirmação de Agendamento",
                   description: "Enviada automaticamente quando o horário é confirmado.",
+                  categoryBadge: "UTILITY",
                   enabled: automationConfig.client.confirmation.enabled,
                   template: automationConfig.client.confirmation.template,
                   onToggle: (checked) =>
@@ -478,6 +637,7 @@ export function WhatsAppAutomationView({
                   value: "client-reminder",
                   title: "2. Lembrete Antes do Atendimento",
                   description: "Enviado automaticamente algumas horas antes do horário marcado.",
+                  categoryBadge: "UTILITY",
                   enabled: automationConfig.client.reminder.enabled,
                   template: automationConfig.client.reminder.template,
                   onToggle: (checked) =>
@@ -530,6 +690,7 @@ export function WhatsAppAutomationView({
                   value: "client-rescheduled",
                   title: "3. Agendamento Remarcado",
                   description: "Enviada quando a data ou o horário do atendimento mudar.",
+                  categoryBadge: "UTILITY",
                   enabled: automationConfig.client.rescheduled.enabled,
                   template: automationConfig.client.rescheduled.template,
                   onToggle: (checked) =>
@@ -554,6 +715,7 @@ export function WhatsAppAutomationView({
                   value: "client-cancelled",
                   title: "4. Agendamento Cancelado",
                   description: "Enviada quando o agendamento for cancelado.",
+                  categoryBadge: "UTILITY",
                   enabled: automationConfig.client.cancelled.enabled,
                   template: automationConfig.client.cancelled.template,
                   onToggle: (checked) =>
@@ -578,6 +740,7 @@ export function WhatsAppAutomationView({
                   value: "client-completed",
                   title: "5. Pós-atendimento Concluído",
                   description: "Agradecimento enviado após a conclusão do atendimento.",
+                  categoryBadge: "UTILITY",
                   enabled: automationConfig.client.completed.enabled,
                   template: automationConfig.client.completed.template,
                   onToggle: (checked) =>
@@ -600,8 +763,9 @@ export function WhatsAppAutomationView({
 
                 {renderClientTriggerItem({
                   value: "client-no-show",
-                  title: "6. Ausência / Não Compareceu",
+                  title: "6. Ausência no Atendimento",
                   description: "Enviada caso o cliente falte ao horário agendado.",
+                  categoryBadge: "UTILITY",
                   enabled: automationConfig.client.noShow.enabled,
                   template: automationConfig.client.noShow.template,
                   onToggle: (checked) =>
@@ -624,8 +788,9 @@ export function WhatsAppAutomationView({
 
                 {renderClientTriggerItem({
                   value: "client-reactivation",
-                  title: "7. Convite de Retorno / Reativação",
+                  title: "7. Convite de Retorno",
                   description: "Convida o cliente para voltar após um tempo sem agendar.",
+                  categoryBadge: "MARKETING",
                   enabled: automationConfig.client.reactivationInvite.enabled,
                   template: automationConfig.client.reactivationInvite.template,
                   onToggle: (checked) =>
@@ -681,6 +846,7 @@ export function WhatsAppAutomationView({
                   value: "client-birthday",
                   title: "8. Mensagem de Aniversário",
                   description: "Envia felicitações na data de nascimento cadastrada do cliente.",
+                  categoryBadge: "MARKETING",
                   enabled: automationConfig.client.birthday.enabled,
                   template: automationConfig.client.birthday.template,
                   onToggle: (checked) =>

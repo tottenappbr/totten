@@ -120,16 +120,27 @@ export const DEFAULT_WHATSAPP_AUTOMATION_CONFIG: WhatsAppAutomationConfig = {
 
 export interface WhatsAppSendPayload {
   organizationId: string;
-  event: WhatsAppAutomationEventKey;
+  event: WhatsAppAutomationEventKey | "test_hello_world" | "auto_reply";
   recipientPhone: string;
   message: string;
+  templateVariables?: Record<string, string>;
+  appointmentId?: string;
+  clientId?: string;
+  deliveryMode?: "template" | "text" | "hello_world";
   metadata?: Record<string, unknown>;
+}
+
+export interface WhatsAppSendResult {
+  queued: boolean;
+  provider: string;
+  externalId?: string;
+  error?: string;
 }
 
 export interface WhatsAppProvider {
   readonly name: string;
   isConfigured(organizationId: string): Promise<boolean>;
-  sendMessage(payload: WhatsAppSendPayload): Promise<{ queued: boolean; provider: string; externalId?: string }>;
+  sendMessage(payload: WhatsAppSendPayload): Promise<WhatsAppSendResult>;
 }
 
 export function mergeWhatsAppAutomationConfig(
