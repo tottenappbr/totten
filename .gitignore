@@ -34,3 +34,6 @@ autoatendimento.md
 .agents
 
 capturas/
+
+# Documentação local privada de retomada (WhatsApp Cloud API)
+docs/whatsapp-cloud-api-handoff.md
