@@ -3,6 +3,7 @@
 
 import { useEffect, useState, useMemo, useRef } from "react";
 import useSWR from "swr";
+import { useSession } from "next-auth/react";
 import { useRouter } from "next/navigation";
 import {
   format,
@@ -45,10 +46,15 @@ import { AgendaHeader } from "./_components/agenda-header";
 import { AgendaFilters, AgendaFiltersState } from "./_components/agenda-filters";
 import { AgendaSidebar } from "./_components/agenda-sidebar";
 import { AgendaSpeedDial } from "./_components/agenda-speed-dial";
+import {
+  MobileProfessionalBar,
+  type AgendaProfessional,
+} from "./_components/mobile-professional-bar";
 import { NewBlockModal } from "./_components/new-block-modal";
 import { NewWalkInModal } from "./_components/new-walk-in-modal";
 import { useSidebar } from "@/components/ui/sidebar";
 import { apiClient, ApiError } from "@/lib/api-client";
+import { getTeam } from "@/app/actions/team";
 import { NewPackageSaleModal } from "../_components/new-package-sale-modal";
 
 interface AgendaSettings {
@@ -123,6 +129,41 @@ export default function AgendaPage() {
 
   const [filters, setFilters] = useState<AgendaFiltersState>({});
 
+  const { data: session } = useSession();
+  const isOwner = session?.user?.role === "OWNER";
+  const { data: teamData } = useSWR(
+    isOwner ? "agenda-team" : null,
+    async () => {
+      const res = await getTeam();
+      return res.success && res.data ? res.data : [];
+    },
+  );
+
+  const activeProfessionals = useMemo<AgendaProfessional[]>(() => {
+    if (!isOwner || !teamData?.length) return [];
+
+    return teamData
+      .filter((m: any) => m.active !== false)
+      .map((m: any) => {
+        const name =
+          m.display_name?.trim() ||
+          [m.first_name, m.last_name].filter(Boolean).join(" ").trim() ||
+          "Profissional";
+        const firstName = m.first_name?.trim() || name.split(" ")[0];
+        return {
+          id: m.id,
+          name,
+          firstName,
+          imageUrl: m.profile_image_url ?? null,
+          isCurrentUser: m.id === session?.user?.id,
+        };
+      })
+      .sort((a, b) => Number(b.isCurrentUser) - Number(a.isCurrentUser));
+  }, [isOwner, teamData, session?.user?.id]);
+
+  const showMobileProfessionalBar =
+    isOwner && activeProfessionals.length > 1 && viewMode !== "month";
+
   // Chave sem prefixo /api: o apiClient já resolve o base path sozinho
   const { data: settings, mutate: mutateSettings } = useSWR<AgendaSettings>(
     "settings",
@@ -192,12 +233,9 @@ export default function AgendaPage() {
 
   const scheduleBlocks = (agendaData as any)?.scheduleBlocks || [];
 
-  const currentViewAppointments = useMemo(() => {
+  const baseFilteredAppointments = useMemo(() => {
     let list = mapAppointments(agendaData);
 
-    if (filters.professionalIds && filters.professionalIds.length > 0) {
-      list = list.filter((a) => a.professionalId != null && filters.professionalIds!.includes(a.professionalId));
-    }
     if (filters.patientIds && filters.patientIds.length > 0) {
       list = list.filter((a) => a.clientId != null && filters.patientIds!.includes(a.clientId));
     }
@@ -235,7 +273,37 @@ export default function AgendaPage() {
     }
 
     return list;
-  }, [agendaData, filters]);
+  }, [agendaData, filters.patientIds, filters.serviceIds, filters.statuses, filters.type]);
+
+  const currentViewAppointments = useMemo(() => {
+    if (filters.professionalIds && filters.professionalIds.length > 0) {
+      return baseFilteredAppointments.filter(
+        (a) => a.professionalId != null && filters.professionalIds!.includes(a.professionalId),
+      );
+    }
+    return baseFilteredAppointments;
+  }, [baseFilteredAppointments, filters.professionalIds]);
+
+  const { professionalCounts, totalPeriodCount } = useMemo(() => {
+    const periodBaseAppointments =
+      viewMode === "day"
+        ? baseFilteredAppointments.filter((a) =>
+            isSameDay(new Date(a.date_time || new Date()), selectedDate),
+          )
+        : baseFilteredAppointments;
+
+    const counts: Record<string, number> = {};
+    for (const appt of periodBaseAppointments) {
+      if (appt.professionalId) {
+        counts[appt.professionalId] = (counts[appt.professionalId] || 0) + 1;
+      }
+    }
+
+    return {
+      professionalCounts: counts,
+      totalPeriodCount: periodBaseAppointments.length,
+    };
+  }, [baseFilteredAppointments, viewMode, selectedDate]);
 
   // Filtros em memória (caso a view exija apenas os de hoje na roleta, por ex)
   const appointments = useMemo(
@@ -389,7 +457,11 @@ export default function AgendaPage() {
         }
         onOpenSettings={() => setIsSettingsOpen(true)}
         filtersNode={
-          <AgendaFilters filters={filters} onFiltersChange={setFilters} />
+          <AgendaFilters
+            filters={filters}
+            onFiltersChange={setFilters}
+            hideProfessionalFilter={showMobileProfessionalBar}
+          />
         }
         viewMode={viewMode}
         onViewModeChange={(val) => setViewMode(val)}
@@ -428,8 +500,28 @@ export default function AgendaPage() {
               onBackToCalendar={() => setIsWaitingRoomOpen(false)}
             />
           ) : (
-            <div className="flex flex-col gap-4 p-0 md:p-6 w-full relative flex-1 min-h-0">
-              <div className="flex justify-end md:hidden px-4 pt-4">
+            <div className="flex flex-col gap-2.5 md:gap-4 p-0 md:p-6 w-full relative flex-1 min-h-0">
+              {showMobileProfessionalBar && (
+                <MobileProfessionalBar
+                  professionals={activeProfessionals}
+                  selectedProfessionalIds={filters.professionalIds || []}
+                  onSelectProfessionalIds={(ids) =>
+                    setFilters((prev) => ({
+                      ...prev,
+                      professionalIds: ids.length > 0 ? ids : undefined,
+                    }))
+                  }
+                  appointmentCounts={professionalCounts}
+                  totalCount={totalPeriodCount}
+                />
+              )}
+
+              <div
+                className={cn(
+                  "flex justify-end md:hidden px-4",
+                  !showMobileProfessionalBar && "pt-2.5",
+                )}
+              >
                 <Tabs
                   value={viewMode}
                   onValueChange={(val) =>

@@ -52,7 +52,7 @@ export function MobileMonthAgenda({
 
   return (
     <div className="flex flex-col h-full w-full bg-background md:hidden absolute inset-0 overflow-y-auto">
-      <div className="flex-none flex justify-center p-4 border-b">
+      <div className="flex-none w-full border-y border-border/50 bg-card">
         <Calendar
           mode="single"
           selected={selectedDate}
@@ -60,8 +60,9 @@ export function MobileMonthAgenda({
             if (date) onSelectDate(date);
           }}
           locale={ptBR}
-          className="bg-card rounded-2xl shadow-sm border border-border/50"
+          className="w-full bg-card rounded-none border-none shadow-none px-3 py-3"
           classNames={{
+            root: "w-full",
             // Remove o fundo quadrado cinza (bg-accent) do dia atual no <td>
             today: "!bg-transparent text-accent-foreground font-bold",
             day: "relative w-full h-full p-0 text-center flex items-center justify-center focus-within:relative focus-within:z-20",
