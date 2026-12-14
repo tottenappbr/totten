@@ -154,13 +154,15 @@ export function MobileProfessionalBar({
               type="button"
               aria-pressed={isSelected}
               onClick={handleToggle}
-              className="relative shrink-0 rounded-full focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+              className={cn(
+                "relative shrink-0 inline-flex items-center gap-2 pl-1 pr-3 h-9 rounded-full border transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary",
+                isSelected
+                  ? "bg-primary text-primary-foreground border-primary shadow-xs"
+                  : "bg-muted/60 text-foreground/85 border-border/60 hover:bg-muted",
+              )}
             >
               <span
-                className={cn(
-                  "relative inline-flex h-9 items-center rounded-full p-[2px] transition-opacity",
-                  isSelected ? "opacity-100" : "opacity-65 hover:opacity-90",
-                )}
+                className="relative flex size-[30px] shrink-0 items-center justify-center rounded-full p-[2px]"
                 style={{ background: GLASS_BORDER_BG }}
               >
                 <span
@@ -170,20 +172,11 @@ export function MobileProfessionalBar({
                 />
                 <span
                   className={cn(
-                    "relative inline-flex h-full items-center gap-2 rounded-full pl-1 pr-3 transition-colors",
-                    isSelected
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-background text-foreground/90",
+                    "relative flex h-full w-full items-center justify-center rounded-full p-[1px]",
+                    isSelected ? "bg-primary" : "bg-background",
                   )}
                 >
-                  <Avatar
-                    className={cn(
-                      "size-7 shrink-0",
-                      isSelected
-                        ? "ring-1 ring-primary-foreground/30"
-                        : "ring-1 ring-border/60",
-                    )}
-                  >
+                  <Avatar className="size-full">
                     <AvatarImage
                       src={prof.imageUrl || undefined}
                       alt={prof.name}
@@ -200,15 +193,15 @@ export function MobileProfessionalBar({
                       {getInitials(prof.name)}
                     </AvatarFallback>
                   </Avatar>
-                  <span
-                    className={cn(
-                      "text-xs whitespace-nowrap leading-none",
-                      isSelected ? "font-bold" : "font-semibold",
-                    )}
-                  >
-                    {prof.firstName}
-                  </span>
                 </span>
+              </span>
+              <span
+                className={cn(
+                  "text-xs whitespace-nowrap leading-none",
+                  isSelected ? "font-bold" : "font-semibold",
+                )}
+              >
+                {prof.firstName}
               </span>
               {count > 0 && (
                 <span
