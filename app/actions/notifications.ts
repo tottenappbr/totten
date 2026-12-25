@@ -172,11 +172,12 @@ export async function getNotificationsAction(): Promise<{
           take: 5,
         }),
 
-        // 6. Planos/pacotes vencendo hoje ou nos próximos 3 dias
+        // 6. Pacotes vencendo hoje ou nos próximos 3 dias
         prisma.package.findMany({
           where: {
             organization_id: admin.organizationId,
             active: true,
+            paused_at: null,
             expires_at: {
               gte: startOfTodayBr,
               lte: in3DaysEnd,
@@ -189,10 +190,11 @@ export async function getNotificationsAction(): Promise<{
           take: 15,
         }),
 
-        // 7. Planos/pacotes vencidos nos últimos 7 dias
+        // 7. Pacotes vencidos nos últimos 7 dias
         prisma.package.findMany({
           where: {
             organization_id: admin.organizationId,
+            paused_at: null,
             expires_at: {
               gte: sevenDaysAgo,
               lte: endOfTodayBr,
@@ -301,7 +303,7 @@ export async function getNotificationsAction(): Promise<{
       }
     }
 
-    // Mapeia Planos/Pacotes vencendo hoje ou nos próximos 3 dias
+    // Mapeia Pacotes vencendo hoje ou nos próximos 3 dias
     for (const pkg of expiringPackagesRaw) {
       if (!pkg.expires_at || pkg.used_sessions >= pkg.total_sessions) continue;
       if (isPackageExpired(pkg.expires_at, now)) continue;
@@ -314,18 +316,18 @@ export async function getNotificationsAction(): Promise<{
         id: `pkg-expiring-${pkg.id}-${expiryStr}`,
         type: "PACKAGE_EXPIRING",
         title: isToday
-          ? "Plano/Pacote vence hoje"
-          : "Plano/Pacote perto do vencimento",
+          ? "Pacote vence hoje"
+          : "Pacote perto do vencimento",
         description: isToday
           ? `${clientName} — "${pkg.name}" encerra hoje (${expiryStr}) às 23h59.`
           : `${clientName} — "${pkg.name}" vence em ${expiryStr}.`,
         timestamp: isToday ? now.toISOString() : pkg.expires_at.toISOString(),
         actionUrl: `/admin/clients/${pkg.client_id}`,
-        actionLabel: "Ver Cliente / Renovar",
+        actionLabel: "Ver cliente",
       });
     }
 
-    // Mapeia Planos/Pacotes vencidos nos últimos 7 dias
+    // Mapeia Pacotes vencidos nos últimos 7 dias
     for (const pkg of expiredPackagesRaw) {
       if (!pkg.expires_at || !isPackageExpired(pkg.expires_at, now)) continue;
       const expiryStr = formatBrasiliaDate(pkg.expires_at);
@@ -334,11 +336,11 @@ export async function getNotificationsAction(): Promise<{
       items.push({
         id: `pkg-expired-${pkg.id}`,
         type: "PACKAGE_EXPIRED",
-        title: "Plano/Pacote vencido e bloqueado",
-        description: `O plano "${pkg.name}" de ${clientName} venceu em ${expiryStr} e foi bloqueado automaticamente.`,
+        title: "Pacote vencido e bloqueado",
+        description: `O pacote "${pkg.name}" de ${clientName} venceu em ${expiryStr} e foi bloqueado automaticamente.`,
         timestamp: pkg.expires_at.toISOString(),
         actionUrl: `/admin/clients/${pkg.client_id}`,
-        actionLabel: "Renovar Plano",
+        actionLabel: "Renovar pacote",
       });
     }
 

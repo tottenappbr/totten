@@ -20,8 +20,16 @@ export async function GET(request: NextRequest) {
     return NextResponse.json({ error: "Não autorizado" }, { status: 401 });
   }
 
+  let resumedPackagesCount = 0;
   let expiredPackagesCount = 0;
   let expiringTodayAlertsCount = 0;
+
+  try {
+    const resumeRes = await PackageService.processScheduledPackageResumes();
+    resumedPackagesCount = resumeRes.resumedPackagesCount;
+  } catch (err) {
+    console.error("[CRON_NOTIFICATIONS processScheduledPackageResumes]", err);
+  }
 
   try {
     const expiredRes = await PackageService.processExpiredPackages();
@@ -39,6 +47,7 @@ export async function GET(request: NextRequest) {
 
   return NextResponse.json({
     ok: true,
+    resumedPackagesCount,
     expiredPackagesCount,
     expiringTodayAlertsCount,
     webPushConfigured: isWebPushConfigured(),

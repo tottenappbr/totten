@@ -290,3 +290,25 @@ export function formatBrasiliaDate(date: Date | string): string {
     year: "numeric",
   }).format(new Date(date));
 }
+
+/**
+ * Calcula quantos dias inteiros restam até o vencimento no fuso de Brasília.
+ * Se já estiver vencido, retorna 0. Se vencer hoje, retorna 1.
+ */
+export function calculateRemainingBrasiliaDays(
+  expiresAt: Date | string,
+  referenceDate: Date = new Date(),
+): number {
+  if (isPackageExpired(expiresAt, referenceDate)) {
+    return 0;
+  }
+
+  const refParts = getBrasiliaDateParts(referenceDate);
+  const expParts = getBrasiliaDateParts(expiresAt);
+
+  const refUtc = Date.UTC(refParts.year, refParts.month - 1, refParts.day);
+  const expUtc = Date.UTC(expParts.year, expParts.month - 1, expParts.day);
+
+  const diffDays = Math.round((expUtc - refUtc) / (24 * 60 * 60 * 1000));
+  return Math.max(1, diffDays);
+}

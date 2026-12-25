@@ -520,7 +520,7 @@ export function NotificationsSettings() {
         <div className="space-y-3 pt-2 border-t border-border/40">
           <div className="flex flex-wrap items-center gap-2">
             <h3 className="font-semibold text-sm text-foreground uppercase tracking-wider">
-              Notificações no Celular (App / Push Nativo)
+              Notificações no Celular
             </h3>
             {pushStatus?.configured === false && (
               <Badge

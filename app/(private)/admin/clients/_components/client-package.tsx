@@ -38,7 +38,7 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import { Calendar as CalendarUI } from "@/components/ui/calendar";
-import { Package, Plus, LoaderDots, Archive, Calendar as CalendarIcon, CalendarDetail, Repeat } from "@boxicons/react";
+import { Package, Plus, LoaderDots, Archive, Calendar as CalendarIcon, CalendarDetail, Repeat, Pause, Play } from "@boxicons/react";
 import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { format } from "date-fns";
@@ -49,8 +49,13 @@ import {
   archivePackage,
   createPackageAction,
   extendPackageAction,
+  resumePackageAction,
 } from "@/app/actions/packages";
 import { formatBrasiliaDate, getBrasiliaDateParts } from "@/lib/date-utils";
+import {
+  PausePackageModal,
+  type PausePackageModalData,
+} from "../../_components/pause-package-modal";
 import { getSubscriptionStatusAction } from "@/app/(private)/admin/_actions/get-subscription-status";
 import { apiClient } from "@/lib/api-client";
 import { NewPackageSaleModal } from "../../_components/new-package-sale-modal";
@@ -70,6 +75,10 @@ export type PackageType = {
   created_at?: string;
   expiresAt?: string | null;
   isExpired?: boolean;
+  pausedAt?: string | null;
+  pauseReason?: string | null;
+  pauseUntil?: string | null;
+  pausedRemainingDays?: number | null;
   validityDays?: number | null;
 };
 
@@ -133,6 +142,38 @@ export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
   // Estados para o Modal de Renovação Rápida
   const [renewOpen, setRenewOpen] = useState(false);
   const [pkgToRenew, setPkgToRenew] = useState<RenewPackageModalData | null>(null);
+
+  // Estados para Pausa e Retomada
+  const [pauseOpen, setPauseOpen] = useState(false);
+  const [pkgToPause, setPkgToPause] = useState<PausePackageModalData | null>(null);
+  const [resumingId, setResumingId] = useState<string | null>(null);
+
+  const openPauseModal = (pkg: PackageType) => {
+    setPkgToPause({
+      id: pkg.id,
+      name: pkg.name,
+      expiresAt: pkg.expiresAt ?? null,
+    });
+    setPauseOpen(true);
+  };
+
+  const handleResumePackage = async (pkg: PackageType) => {
+    setResumingId(pkg.id);
+    try {
+      const res = await resumePackageAction(pkg.id);
+      if (res.success) {
+        toast.success("Pacote retomado com sucesso!");
+        mutate(packageCacheKey);
+        mutate(`clients/${clientId}`);
+      } else {
+        toast.error(res.error || "Não foi possível retomar o pacote.");
+      }
+    } catch {
+      toast.error("Erro de comunicação com o servidor.");
+    } finally {
+      setResumingId(null);
+    }
+  };
 
   const openRenewModal = (pkg: PackageType) => {
     setPkgToRenew({
@@ -233,7 +274,11 @@ export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
           </span>
           {(pkg.expiresAt || pkg.validityDays || pkg.active) && (
             <div className="flex items-center flex-wrap gap-2 mt-2">
-              {pkg.expiresAt ? (
+              {pkg.pausedAt ? (
+                <span className="text-[10px] font-black uppercase tracking-wider px-2 py-1 rounded-md bg-amber-500/15 text-amber-700 dark:text-amber-300">
+                  Pausado
+                </span>
+              ) : pkg.expiresAt ? (
                 <span
                   className={cn(
                     "text-[10px] font-black uppercase tracking-wider px-2 py-1 rounded-md",
@@ -251,7 +296,7 @@ export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
                   Validade inicia na 1ª sessão
                 </span>
               ) : null}
-              {pkg.active && (
+              {pkg.active && !pkg.pausedAt && (
                 <Button
                   variant="outline"
                   size="sm"
@@ -261,6 +306,30 @@ export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
                   Prorrogar
                 </Button>
               )}
+            </div>
+          )}
+
+          {pkg.pausedAt && (
+            <div className="mt-2.5 rounded-xl border border-amber-500/30 bg-amber-500/10 p-3 space-y-1 text-xs">
+              <p className="font-bold text-amber-800 dark:text-amber-300">
+                Motivo da pausa
+              </p>
+              <p className="text-foreground/90 leading-snug">
+                {pkg.pauseReason || "Sem observação registrada."}
+              </p>
+              <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-amber-800/80 dark:text-amber-300/80 pt-1">
+                <span>Pausado em {formatBrasiliaDate(pkg.pausedAt)}</span>
+                {pkg.pausedRemainingDays !== null &&
+                  pkg.pausedRemainingDays !== undefined && (
+                    <span>
+                      {pkg.pausedRemainingDays}{" "}
+                      {pkg.pausedRemainingDays === 1 ? "dia guardado" : "dias guardados"}
+                    </span>
+                  )}
+                {pkg.pauseUntil && (
+                  <span>Retorno em {formatBrasiliaDate(pkg.pauseUntil)}</span>
+                )}
+              </div>
             </div>
           )}
         </div>
@@ -290,6 +359,32 @@ export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
         </div>
 
         <div className="flex flex-col gap-2 mt-1">
+          {pkg.pausedAt ? (
+            <Button
+              className="w-full h-10 flex items-center justify-center bg-amber-600 hover:bg-amber-700 text-white font-bold"
+              onClick={() => handleResumePackage(pkg)}
+              disabled={resumingId === pkg.id}
+            >
+              {resumingId === pkg.id ? (
+                <>
+                  <LoaderDots className="h-4 w-4 mr-2 animate-spin" /> Retomando...
+                </>
+              ) : (
+                <>
+                  <Play className="h-4 w-4 mr-2" /> Retomar
+                </>
+              )}
+            </Button>
+          ) : (
+            <Button
+              variant="outline"
+              className="w-full h-10 flex items-center justify-center border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10"
+              onClick={() => openPauseModal(pkg)}
+              disabled={!clientActive || pkg.isExpired}
+            >
+              <Pause className="h-4 w-4 mr-2" /> Pausar
+            </Button>
+          )}
           <Button
             variant="outline"
             className="w-full h-10 flex items-center justify-center border-primary/25 text-primary hover:bg-primary/10"
@@ -515,6 +610,16 @@ export function ClientPackage({ clientId, clientActive }: ClientPackageProps) {
         onOpenChange={setRenewOpen}
         packageData={pkgToRenew}
         onRenewed={() => {
+          mutate(packageCacheKey);
+          mutate(`clients/${clientId}`);
+        }}
+      />
+
+      <PausePackageModal
+        open={pauseOpen}
+        onOpenChange={setPauseOpen}
+        packageData={pkgToPause}
+        onPaused={() => {
           mutate(packageCacheKey);
           mutate(`clients/${clientId}`);
         }}

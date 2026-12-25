@@ -50,6 +50,11 @@ export class TotemCheckInService {
         throw new Error("AGENDAMENTO_JA_PROCESSADO");
       }
 
+      // Trava de pausa: impede check-in enquanto o pacote estiver pausado
+      if (appt.package && appt.package.paused_at) {
+        throw new Error("PACKAGE_PAUSED");
+      }
+
       // Trava de validade: impede check-in em pacotes vencidos (mesmo antes do cron rodar)
       if (appt.package && isPackageExpired(appt.package.expires_at)) {
         throw new Error("PACKAGE_EXPIRED");
@@ -451,6 +456,11 @@ export class TotemCheckInService {
 
     const activePackage = client.packages[0];
 
+    // Trava de pausa: impede check-in enquanto o pacote estiver pausado
+    if (activePackage.paused_at) {
+      throw new Error("PACKAGE_PAUSED");
+    }
+
     // Trava de validade: impede check-in em pacotes vencidos
     if (isPackageExpired(activePackage.expires_at)) {
       throw new Error("PACKAGE_EXPIRED");
@@ -702,6 +712,11 @@ export class TotemCheckInService {
 
     if (!pkg) {
       throw new Error("PACOTE_INATIVO");
+    }
+
+    // Trava de pausa antes de expiração/inativo
+    if (pkg.paused_at) {
+      throw new Error("PACKAGE_PAUSED");
     }
 
     // Sempre checar expiração ANTES de active para exibir mensagem correta de vencido

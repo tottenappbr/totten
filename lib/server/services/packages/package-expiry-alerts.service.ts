@@ -91,7 +91,7 @@ export async function notifyExpiredPackage(pkg: {
 
   // 1. Web Push para os administradores da clínica (app instalado / navegador)
   await sendPushToOrganizationAdmins(pkg.organization_id, {
-    title: "Plano/Pacote vencido e bloqueado",
+    title: "Pacote vencido e bloqueado",
     body: `${pkg.clientName} — "${pkg.name}" venceu em ${dateStr} e foi travado automaticamente.`,
     url: `/admin/clients/${pkg.client_id}`,
     tag: `pkg-expired-${pkg.id}`,
@@ -106,7 +106,7 @@ export async function notifyExpiredPackage(pkg: {
 
     const body = `Olá, {{nome}}!
 
-O plano/pacote "${pkg.name}" da cliente ${pkg.clientName} venceu em ${dateStr} e foi bloqueado automaticamente pelo Totten para novos check-ins e agendamentos.${remainingLine}
+O pacote "${pkg.name}" da cliente ${pkg.clientName} venceu em ${dateStr} e foi bloqueado automaticamente pelo Totten para novos check-ins e agendamentos.${remainingLine}
 
 Você pode acessar a ficha do cliente para renovar o próximo ciclo em poucos cliques ou prorrogar a data de validade, caso deseje.`;
 
@@ -114,9 +114,9 @@ Você pode acessar a ficha do cliente para renovar o próximo ciclo em poucos cl
       to: contact.to,
       recipientName: contact.recipientName,
       clinicName: contact.clinicName,
-      subject: `Plano/Pacote vencido e bloqueado — ${pkg.clientName}`,
+      subject: `Pacote vencido e bloqueado — ${pkg.clientName}`,
       body,
-      ctaLabel: "Ver cliente e renovar plano",
+      ctaLabel: "Ver cliente",
       ctaUrl: `/admin/clients/${pkg.client_id}`,
       replyTo: PLATFORM_SUPPORT_EMAIL,
     });
@@ -150,6 +150,7 @@ export async function processPackagesExpiringTodayAlerts(
     where: {
       ...(organizationId ? { organization_id: organizationId } : {}),
       active: true,
+      paused_at: null,
       expires_at: {
         gte: startOfDay,
         lte: endOfDay,
@@ -241,11 +242,11 @@ export async function processPackagesExpiringTodayAlerts(
         },
       });
 
-      // 1. Web Push (um aviso por plano/pacote com tag distinta)
+      // 1. Web Push (um aviso por pacote com tag distinta)
       for (const pkg of toAlert) {
         const clientName = pkg.client?.name || "Cliente";
         await sendPushToOrganizationAdmins(orgId, {
-          title: "Plano/Pacote vence hoje",
+          title: "Pacote vence hoje",
           body: `${clientName} — "${pkg.name}" encerra hoje (${dateBr}) às 23h59.`,
           url: `/admin/clients/${pkg.client_id}`,
           tag: `pkg-expiring-${pkg.id}-${dateKey}`,
@@ -266,15 +267,15 @@ export async function processPackagesExpiringTodayAlerts(
             to: contact.to,
             recipientName: contact.recipientName,
             clinicName: contact.clinicName,
-            subject: `Plano/Pacote vence hoje — ${clientName}`,
+            subject: `Pacote vence hoje — ${clientName}`,
             body: `Olá, {{nome}}!
 
-O plano/pacote "${pkg.name}" da cliente ${clientName} vence hoje (${dateBr}) às 23h59.
+O pacote "${pkg.name}" da cliente ${clientName} vence hoje (${dateBr}) às 23h59.
 
 Sessões utilizadas: ${pkg.used_sessions} de ${pkg.total_sessions} (${remaining} restante(s)).
 
 Após o fim do dia, ele será bloqueado automaticamente para novos check-ins e agendamentos.`,
-            ctaLabel: "Ver cliente / Renovar",
+            ctaLabel: "Ver cliente",
             ctaUrl: `/admin/clients/${pkg.client_id}`,
             replyTo: PLATFORM_SUPPORT_EMAIL,
           }).catch((err) =>
@@ -292,15 +293,15 @@ Após o fim do dia, ele será bloqueado automaticamente para novos check-ins e a
             to: contact.to,
             recipientName: contact.recipientName,
             clinicName: contact.clinicName,
-            subject: `${toAlert.length} planos/pacotes vencem hoje (${dateBr})`,
+            subject: `${toAlert.length} pacotes vencem hoje (${dateBr})`,
             body: `Olá, {{nome}}!
 
-Os seguintes planos/pacotes vencem hoje (${dateBr}) às 23h59 e serão bloqueados automaticamente ao fim do dia:
+Os seguintes pacotes vencem hoje (${dateBr}) às 23h59 e serão bloqueados automaticamente ao fim do dia:
 
 ${lines}
 
 Acesse o painel de Pacotes para acompanhar ou renovar cada ciclo.`,
-            ctaLabel: "Abrir Gestão de Pacotes",
+            ctaLabel: "Abrir Pacotes",
             ctaUrl: "/admin/packages",
             replyTo: PLATFORM_SUPPORT_EMAIL,
           }).catch((err) =>

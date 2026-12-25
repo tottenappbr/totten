@@ -40,6 +40,8 @@ import {
   CalendarDetail,
   HelpCircle,
   Repeat,
+  Pause,
+  Play,
 } from "@boxicons/react";
 import { cn } from "@/lib/utils";
 // Importamos a nova Server Action aqui:
@@ -48,6 +50,7 @@ import {
   archivePackage,
   extendPackageAction,
   fixAppointmentAction,
+  resumePackageAction,
 } from "@/app/actions/packages";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
@@ -56,6 +59,7 @@ import { useSWRConfig } from "swr";
 import { updateAppointmentDateTime } from "@/app/actions/appointments";
 import { formatBrasiliaDate, getBrasiliaDateParts } from "@/lib/date-utils";
 import { RenewPackageModal } from "../../_components/renew-package-modal";
+import { PausePackageModal } from "../../_components/pause-package-modal";
 
 interface PackageDetailsModalProps {
   open: boolean;
@@ -84,6 +88,40 @@ export function PackageDetailsModal({
   const [isProrrogarDialogOpen, setIsProrrogarDialogOpen] = useState(false);
   const [newExpirationDate, setNewExpirationDate] = useState<Date | undefined>(undefined);
   const [isRenewOpen, setIsRenewOpen] = useState(false);
+  const [isPauseOpen, setIsPauseOpen] = useState(false);
+  const [isResuming, setIsResuming] = useState(false);
+
+  const handleResume = async () => {
+    if (!packageData?.id) return;
+    setIsResuming(true);
+    try {
+      const res = await resumePackageAction(packageData.id);
+      if (res.success) {
+        toast({
+          title: "Pacote retomado!",
+          description: "Os dias de validade guardados foram devolvidos.",
+        });
+        mutate(
+          (key: any) =>
+            typeof key === "string" &&
+            (key.includes("admin/agenda") ||
+              key.includes("admin/clients") ||
+              key.includes("admin/packages")),
+          undefined,
+          { revalidate: true },
+        );
+        onOpenChange(false);
+      } else {
+        toast({
+          title: "Erro",
+          description: res.error || "Falha ao retomar pacote.",
+          variant: "destructive",
+        });
+      }
+    } finally {
+      setIsResuming(false);
+    }
+  };
 
   // Estados para Remarcação Rápida de Sessão
   const [rescheduleItem, setRescheduleItem] = useState<any | null>(null);
@@ -287,6 +325,36 @@ export function PackageDetailsModal({
                 <p className="text-xs text-destructive/80 font-medium mt-1">
                   Este pacote foi encerrado.
                 </p>
+              </div>
+            </div>
+          )}
+
+          {packageData.active && packageData.pausedAt && (
+            <div className="bg-amber-500/10 border border-amber-500/30 p-4 rounded-2xl flex items-start gap-3">
+              <Pause className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+              <div className="space-y-1">
+                <h4 className="font-black text-sm text-amber-800 dark:text-amber-300 uppercase tracking-tight">
+                  Pacote pausado
+                </h4>
+                <p className="text-xs text-foreground/90 font-medium leading-snug">
+                  <strong>Motivo da pausa:</strong>{" "}
+                  {packageData.pauseReason || "Sem observação registrada."}
+                </p>
+                <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-[11px] text-amber-800/80 dark:text-amber-300/80 pt-0.5">
+                  <span>Pausado em {formatBrasiliaDate(packageData.pausedAt)}</span>
+                  {packageData.pausedRemainingDays !== null &&
+                    packageData.pausedRemainingDays !== undefined && (
+                      <span>
+                        {packageData.pausedRemainingDays}{" "}
+                        {packageData.pausedRemainingDays === 1
+                          ? "dia guardado"
+                          : "dias guardados"}
+                      </span>
+                    )}
+                  {packageData.pauseUntil && (
+                    <span>Retorno em {formatBrasiliaDate(packageData.pauseUntil)}</span>
+                  )}
+                </div>
               </div>
             </div>
           )}
@@ -531,7 +599,33 @@ export function PackageDetailsModal({
           </AlertDialogContent>
         </AlertDialog>
 
-        <div className="p-6 bg-background border-t border-border/40">
+        <div className="p-6 bg-background border-t border-border/40 space-y-2.5">
+          {packageData.active && (
+            packageData.pausedAt ? (
+              <Button
+                className="w-full rounded-full h-12 font-black text-xs uppercase tracking-tighter bg-amber-600 hover:bg-amber-700 text-white transition-all active:scale-[0.98]"
+                onClick={handleResume}
+                disabled={isResuming}
+              >
+                {isResuming ? (
+                  <LoaderDots className="h-4 w-4 mr-1.5 animate-spin" />
+                ) : (
+                  <Play className="h-4 w-4 mr-1.5" />
+                )}
+                {isResuming ? "Retomando..." : "Retomar"}
+              </Button>
+            ) : !packageData.isExpired ? (
+              <Button
+                variant="outline"
+                className="w-full rounded-full h-12 font-black text-xs uppercase tracking-tighter border-amber-500/40 text-amber-700 dark:text-amber-400 hover:bg-amber-500/10 transition-all active:scale-[0.98]"
+                onClick={() => setIsPauseOpen(true)}
+              >
+                <Pause className="h-4 w-4 mr-1.5" />
+                Pausar
+              </Button>
+            ) : null
+          )}
+
           <div className="flex items-center gap-2.5">
             <Button
               variant="outline"
@@ -563,7 +657,7 @@ export function PackageDetailsModal({
               <PopoverTrigger asChild>
                 <button
                   type="button"
-                  aria-label="Informações sobre prorrogação"
+                  aria-label="Informações sobre ações do pacote"
                   className="h-11 w-11 shrink-0 rounded-full border border-border/60 hover:border-foreground/30 hover:bg-muted/50 flex items-center justify-center text-muted-foreground hover:text-foreground transition-colors outline-none cursor-help"
                 >
                   <HelpCircle className="h-4 w-4" />
@@ -575,8 +669,9 @@ export function PackageDetailsModal({
                 className="w-[260px] text-xs leading-relaxed bg-foreground text-background border-none rounded-xl p-3 shadow-xl"
               >
                 <p>
-                  <strong>Renovar</strong> inicia um novo ciclo mantendo os dados do plano.{" "}
-                  <strong>Prorrogar</strong> estende a validade atual e restaura sessões expiradas.
+                  <strong>Pausar</strong> congela os dias restantes com motivo registrado.{" "}
+                  <strong>Renovar</strong> inicia um novo ciclo.{" "}
+                  <strong>Prorrogar</strong> altera a validade atual.
                 </p>
               </PopoverContent>
             </Popover>
@@ -607,6 +702,30 @@ export function PackageDetailsModal({
             { revalidate: true },
           );
           setIsRenewOpen(false);
+          onOpenChange(false);
+        }}
+      />
+
+      <PausePackageModal
+        open={isPauseOpen}
+        onOpenChange={setIsPauseOpen}
+        packageData={{
+          id: packageData.id,
+          name: packageData.packageName || packageData.name,
+          clientName: packageData.clientName,
+          expiresAt: packageData.expiresAt ?? null,
+        }}
+        onPaused={() => {
+          mutate(
+            (key: any) =>
+              typeof key === "string" &&
+              (key.includes("admin/agenda") ||
+                key.includes("admin/clients") ||
+                key.includes("admin/packages")),
+            undefined,
+            { revalidate: true },
+          );
+          setIsPauseOpen(false);
           onOpenChange(false);
         }}
       />

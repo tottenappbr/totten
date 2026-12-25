@@ -5,8 +5,11 @@ import { triggerZibeeSyncByIds, deleteTransactionFromZibee } from "@/lib/server/
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
 import {
+  addBrasiliaDays,
   addBrasiliaMonths,
   calculatePackageExpirationDate,
+  calculateRemainingBrasiliaDays,
+  getBrasiliaDayRange,
   isPackageExpired,
   formatBrasiliaDate,
 } from "@/lib/date-utils";
@@ -564,11 +567,12 @@ export class PackageService {
     ) as typeof rootPrisma;
     const now = new Date();
 
-    // Buscar pacotes ativos com expires_at no passado; refina em memória até 23:59:59 de Brasília
+    // Buscar pacotes ativos não pausados com expires_at no passado; refina em memória até 23:59:59 de Brasília
     const expiredPackagesRaw = await db.package.findMany({
       where: {
         ...(organizationId ? { organization_id: organizationId } : {}),
         active: true,
+        paused_at: null,
         expires_at: { lt: now },
       },
       include: {
@@ -719,6 +723,222 @@ export class PackageService {
     }
 
     return { expiredPackagesCount };
+  }
+
+  /**
+   * Pausa um pacote ativo, congelando os dias restantes até o vencimento e
+   * exigindo o motivo da pausa. Opcionalmente aceita data de retorno automático.
+   */
+  static async pausePackage(
+    organizationId: string,
+    packageId: string,
+    options: {
+      reason: string;
+      pauseUntil?: string | Date | null;
+      adminName?: string;
+    },
+  ) {
+    const db = getTenantPrisma(organizationId);
+    const cleanReason = (options.reason || "").trim();
+
+    if (cleanReason.length < 3) {
+      throw new Error("PAUSE_REASON_REQUIRED");
+    }
+
+    const pkg = await db.package.findUnique({
+      where: { id: packageId, organization_id: organizationId },
+    });
+
+    if (!pkg) {
+      throw new Error("PACKAGE_NOT_FOUND");
+    }
+
+    if (pkg.paused_at) {
+      throw new Error("PACKAGE_ALREADY_PAUSED");
+    }
+
+    if (!pkg.active) {
+      throw new Error("PACKAGE_INACTIVE");
+    }
+
+    const now = new Date();
+    if (isPackageExpired(pkg.expires_at, now)) {
+      throw new Error("PACKAGE_EXPIRED");
+    }
+
+    if (pkg.used_sessions >= pkg.total_sessions) {
+      throw new Error("PACKAGE_COMPLETED");
+    }
+
+    let pauseUntilDate: Date | null = null;
+    if (options.pauseUntil) {
+      const targetStart = getBrasiliaDayRange(options.pauseUntil).startOfDay;
+      const todayEnd = getBrasiliaDayRange(now).endOfDay;
+      if (targetStart.getTime() <= todayEnd.getTime()) {
+        throw new Error("INVALID_PAUSE_UNTIL");
+      }
+      pauseUntilDate = targetStart;
+    }
+
+    const remainingDays = pkg.expires_at
+      ? calculateRemainingBrasiliaDays(pkg.expires_at, now)
+      : null;
+
+    const updated = await db.$transaction(async (tx) => {
+      const res = await tx.package.update({
+        where: { id: pkg.id, organization_id: organizationId },
+        data: {
+          paused_at: now,
+          pause_reason: cleanReason,
+          pause_until: pauseUntilDate,
+          paused_remaining_days: remainingDays,
+        },
+      });
+
+      const daysInfo =
+        remainingDays !== null
+          ? ` (${remainingDays} ${remainingDays === 1 ? "dia guardado" : "dias guardados"})`
+          : "";
+      const returnInfo = pauseUntilDate
+        ? ` Retorno automático em ${formatBrasiliaDate(pauseUntilDate)}.`
+        : " Sem data de retorno definida.";
+
+      await tx.clientNote.create({
+        data: {
+          client_id: pkg.client_id,
+          organization_id: organizationId,
+          text: `Ação: Pacote "${pkg.name}" pausado por ${options.adminName || "Administrador"}${daysInfo}. Motivo: ${cleanReason}.${returnInfo}`,
+          date: now,
+        },
+      });
+
+      return res;
+    });
+
+    return updated;
+  }
+
+  /**
+   * Retoma um pacote pausado, devolvendo os dias de validade que estavam guardados
+   * a partir da data atual (até 23h59 Brasília) e registrando auditoria.
+   */
+  static async resumePackage(
+    organizationId: string,
+    packageId: string,
+    options?: {
+      adminName?: string;
+      automatic?: boolean;
+    },
+  ) {
+    const db = getTenantPrisma(organizationId);
+
+    const pkg = await db.package.findUnique({
+      where: { id: packageId, organization_id: organizationId },
+    });
+
+    if (!pkg) {
+      throw new Error("PACKAGE_NOT_FOUND");
+    }
+
+    if (!pkg.paused_at) {
+      throw new Error("PACKAGE_NOT_PAUSED");
+    }
+
+    const now = new Date();
+    const newExpiresAt =
+      pkg.paused_remaining_days && pkg.paused_remaining_days > 0
+        ? getBrasiliaDayRange(addBrasiliaDays(now, pkg.paused_remaining_days))
+            .endOfDay
+        : pkg.expires_at;
+
+    const updated = await db.$transaction(async (tx) => {
+      const lock = await tx.package.updateMany({
+        where: {
+          id: pkg.id,
+          organization_id: organizationId,
+          paused_at: { not: null },
+        },
+        data: {
+          paused_at: null,
+          pause_reason: null,
+          pause_until: null,
+          paused_remaining_days: null,
+          expires_at: newExpiresAt,
+        },
+      });
+
+      if (lock.count === 0) {
+        return null;
+      }
+
+      const actor = options?.automatic
+        ? "automaticamente na data prevista"
+        : `por ${options?.adminName || "Administrador"}`;
+      const expiryInfo = newExpiresAt
+        ? ` Nova validade: ${formatBrasiliaDate(newExpiresAt)}.`
+        : "";
+      const previousReason = pkg.pause_reason
+        ? ` Motivo anterior: ${pkg.pause_reason}.`
+        : "";
+
+      await tx.clientNote.create({
+        data: {
+          client_id: pkg.client_id,
+          organization_id: organizationId,
+          text: `Ação: Pacote "${pkg.name}" retomado ${actor}.${expiryInfo}${previousReason}`,
+          date: now,
+        },
+      });
+
+      return await tx.package.findUnique({
+        where: { id: pkg.id },
+      });
+    });
+
+    return updated;
+  }
+
+  /**
+   * Retoma automaticamente pacotes pausados cuja data de retorno programada (pause_until)
+   * já foi atingida. Quando organizationId é omitido, processa globalmente (cron).
+   */
+  static async processScheduledPackageResumes(
+    organizationId?: string,
+  ): Promise<{ resumedPackagesCount: number }> {
+    const db = (
+      organizationId ? getTenantPrisma(organizationId) : rootPrisma
+    ) as typeof rootPrisma;
+    const now = new Date();
+
+    const toResume = await db.package.findMany({
+      where: {
+        ...(organizationId ? { organization_id: organizationId } : {}),
+        active: true,
+        paused_at: { not: null },
+        pause_until: { lte: now },
+      },
+      select: {
+        id: true,
+        organization_id: true,
+      },
+      orderBy: { pause_until: "asc" },
+      ...(organizationId ? {} : { take: 200 }),
+    });
+
+    let resumedPackagesCount = 0;
+
+    for (const pkg of toResume) {
+      try {
+        const res = await this.resumePackage(pkg.organization_id, pkg.id, {
+          automatic: true,
+        });
+        if (res) resumedPackagesCount += 1;
+      } catch (err) {
+        console.warn("[PROCESS_SCHEDULED_RESUME]", pkg.id, err);
+      }
+    }
+
+    return { resumedPackagesCount };
   }
 
   /**

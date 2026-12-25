@@ -137,11 +137,13 @@ export async function runAppointmentLifecycleChecks(
 ): Promise<{
   expiredCount: number;
   completedCount: number;
+  resumedPackagesCount: number;
   expiredPackagesCount: number;
   expiringTodayAlertsCount: number;
 }> {
   let expiredCount = 0;
   let completedCount = 0;
+  let resumedPackagesCount = 0;
   let expiredPackagesCount = 0;
   let expiringTodayAlertsCount = 0;
 
@@ -157,6 +159,14 @@ export async function runAppointmentLifecycleChecks(
     completedCount = completeRes.completedCount;
   } catch (err) {
     console.error("[LIFECYCLE autoCompleteElapsedAppointments]", err);
+  }
+
+  try {
+    const resumeRes =
+      await PackageService.processScheduledPackageResumes(organizationId);
+    resumedPackagesCount = resumeRes.resumedPackagesCount;
+  } catch (err) {
+    console.error("[LIFECYCLE processScheduledPackageResumes]", err);
   }
 
   try {
@@ -176,6 +186,7 @@ export async function runAppointmentLifecycleChecks(
   return {
     expiredCount,
     completedCount,
+    resumedPackagesCount,
     expiredPackagesCount,
     expiringTodayAlertsCount,
   };

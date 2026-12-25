@@ -122,6 +122,13 @@ export async function createAppointment(
         };
       }
 
+      if (pkg.paused_at) {
+        return {
+          success: false,
+          error: `Este pacote está pausado${pkg.pause_reason ? ` (motivo: ${pkg.pause_reason})` : ""}. Retome o pacote antes de agendar novas sessões.`,
+        };
+      }
+
       // NOVO: Lógica FIRST_BOOKING e Verificação de Validade do Pacote
       const packageExpiryDate =
         await PackageService.activateFirstBookingExpirationIfNeeded(
@@ -560,6 +567,12 @@ export async function updateAppointment(
     }
 
     if (isMarkingAsDone && currentAppt.package && !currentAppt.package_deducted) {
+      if (currentAppt.package.paused_at) {
+        return {
+          success: false,
+          error: `Este pacote está pausado${currentAppt.package.pause_reason ? ` (motivo: ${currentAppt.package.pause_reason})` : ""}. Retome o pacote antes de dar baixa na sessão.`,
+        };
+      }
       if (isPackageExpired(currentAppt.package.expires_at)) {
         return {
           success: false,

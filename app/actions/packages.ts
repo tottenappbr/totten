@@ -22,15 +22,22 @@ export async function getPackagesDashboardData(params?: {
   page?: number;
   limit?: number;
   search?: string;
-  status?: "active" | "expired";
+  status?: "active" | "paused" | "expired";
 }) {
   try {
     const admin = await requireAuth();
     const page = params?.page || 1;
     const limit = params?.limit || 20;
     const skip = (page - 1) * limit;
-    const statusFilter = params?.status === "expired" ? "expired" : "active";
+    const statusFilter =
+      params?.status === "paused"
+        ? "paused"
+        : params?.status === "expired"
+          ? "expired"
+          : "active";
 
+    // Retoma pausas agendadas antes de processar vencimentos
+    await PackageService.processScheduledPackageResumes(admin.organizationId);
     // Sincroniza pacotes expirados criando agendamentos fantasmas "VENCIDO"
     await PackageService.processExpiredPackages(admin.organizationId);
 
@@ -45,6 +52,7 @@ export async function getPackagesDashboardData(params?: {
         SELECT id FROM packages
         WHERE organization_id = ${admin.organizationId}
           AND active = true
+          AND paused_at IS NULL
           AND used_sessions >= total_sessions - 2
           AND used_sessions < total_sessions
         ORDER BY created_at DESC
@@ -67,18 +75,22 @@ export async function getPackagesDashboardData(params?: {
     } else {
       const now = new Date();
       const where: any =
-        statusFilter === "expired"
+        statusFilter === "paused"
           ? {
               organization_id: admin.organizationId,
-              OR: [
-                { active: false },
-                { expires_at: { lt: now } },
-              ],
-            }
-          : {
-              organization_id: admin.organizationId,
               active: true,
-            };
+              paused_at: { not: null },
+            }
+          : statusFilter === "expired"
+            ? {
+                organization_id: admin.organizationId,
+                active: false,
+              }
+            : {
+                organization_id: admin.organizationId,
+                active: true,
+                paused_at: null,
+              };
 
       if (isExpiringFilter) {
         const in7Days = new Date();
@@ -93,19 +105,11 @@ export async function getPackagesDashboardData(params?: {
         params.search !== "expiring"
       ) {
         const searchLower = params.search.toLowerCase();
-        const searchCondition = {
-          OR: [
-            { client: { name: { contains: searchLower, mode: "insensitive" } } },
-            { service: { name: { contains: searchLower, mode: "insensitive" } } },
-            { name: { contains: searchLower, mode: "insensitive" } },
-          ],
-        };
-        if (where.OR) {
-          where.AND = [{ OR: where.OR }, searchCondition];
-          delete where.OR;
-        } else {
-          where.OR = searchCondition.OR;
-        }
+        where.OR = [
+          { client: { name: { contains: searchLower, mode: "insensitive" } } },
+          { service: { name: { contains: searchLower, mode: "insensitive" } } },
+          { name: { contains: searchLower, mode: "insensitive" } },
+        ];
       }
 
       const [count, items] = await Promise.all([
@@ -118,9 +122,11 @@ export async function getPackagesDashboardData(params?: {
             package_template: { select: { name: true, validity_days: true } },
           },
           orderBy:
-            statusFilter === "expired"
-              ? [{ expires_at: "desc" }, { updated_at: "desc" }]
-              : { created_at: "desc" },
+            statusFilter === "paused"
+              ? { paused_at: "desc" }
+              : statusFilter === "expired"
+                ? [{ expires_at: "desc" }, { updated_at: "desc" }]
+                : { created_at: "desc" },
           skip,
           take: limit,
         }),
@@ -134,12 +140,16 @@ export async function getPackagesDashboardData(params?: {
     const [kpiActive, kpiEndingSoonRaw, kpiExpiringSoon, kpiTotalPendingRaw] =
       await Promise.all([
         prisma.package.count({
-          where: { organization_id: admin.organizationId, active: true },
+          where: {
+            organization_id: admin.organizationId,
+            active: true,
+          },
         }),
         prisma.$queryRaw<Array<{ count: number }>>`
           SELECT COUNT(id)::int AS count FROM packages
           WHERE organization_id = ${admin.organizationId}
             AND active = true
+            AND paused_at IS NULL
             AND used_sessions >= total_sessions - 2
             AND used_sessions < total_sessions
         `,
@@ -151,6 +161,7 @@ export async function getPackagesDashboardData(params?: {
             where: {
               organization_id: admin.organizationId,
               active: true,
+              paused_at: null,
               expires_at: {
                 gt: now,
                 lte: in7Days,
@@ -196,6 +207,10 @@ export async function getPackagesDashboardData(params?: {
           createdAt: p.created_at.toISOString(),
           expiresAt,
           isExpired,
+          pausedAt: p.paused_at ? p.paused_at.toISOString() : null,
+          pauseReason: p.pause_reason ?? null,
+          pauseUntil: p.pause_until ? p.pause_until.toISOString() : null,
+          pausedRemainingDays: p.paused_remaining_days ?? null,
         };
       }),
       kpis: {
@@ -410,6 +425,12 @@ export async function createManualPackageCheckIn(
     });
 
     if (!pkg) return { success: false, error: "Pacote não encontrado." };
+    if (pkg.paused_at) {
+      return {
+        success: false,
+        error: `Este pacote está pausado${pkg.pause_reason ? ` (motivo: ${pkg.pause_reason})` : ""}. Retome o pacote antes de registrar check-in.`,
+      };
+    }
     if (isPackageExpired(pkg.expires_at)) {
       return {
         success: false,
@@ -1465,5 +1486,95 @@ export async function renewPackageAction(input: {
       success: false,
       error: "Erro interno ao renovar o plano/pacote.",
     };
+  }
+}
+
+/**
+ * Pausa um pacote ativo exigindo o motivo da pausa.
+ */
+export async function pausePackageAction(
+  packageId: string,
+  reason: string,
+  pauseUntil?: string | null,
+) {
+  try {
+    const admin = await requireAuth();
+
+    const updated = await PackageService.pausePackage(
+      admin.organizationId,
+      packageId,
+      {
+        reason,
+        pauseUntil: pauseUntil || null,
+        adminName: admin.name || "Administrador",
+      },
+    );
+
+    revalidatePath("/admin/packages");
+    revalidatePath("/admin/dashboard");
+    revalidatePath("/admin/agenda");
+    revalidatePath(`/admin/clients/${updated.client_id}`);
+
+    return { success: true, data: JSON.parse(JSON.stringify(updated)) };
+  } catch (error: any) {
+    console.error("[ACTION pausePackageAction]", error);
+    const domainErrors: Record<string, string> = {
+      PAUSE_REASON_REQUIRED:
+        "Informe o motivo da pausa com pelo menos 3 caracteres.",
+      PACKAGE_NOT_FOUND: "Pacote não encontrado.",
+      PACKAGE_ALREADY_PAUSED: "Este pacote já está pausado.",
+      PACKAGE_INACTIVE: "Apenas pacotes ativos podem ser pausados.",
+      PACKAGE_EXPIRED: "Este pacote já está vencido e não pode ser pausado.",
+      PACKAGE_COMPLETED: "Este pacote já concluiu todas as sessões.",
+      INVALID_PAUSE_UNTIL:
+        "A data de retorno automático precisa ser posterior a hoje.",
+    };
+
+    if (error.message && domainErrors[error.message]) {
+      return { success: false, error: domainErrors[error.message] };
+    }
+
+    return { success: false, error: "Erro interno ao pausar o pacote." };
+  }
+}
+
+/**
+ * Retoma um pacote pausado e devolve os dias de validade guardados.
+ */
+export async function resumePackageAction(packageId: string) {
+  try {
+    const admin = await requireAuth();
+
+    const updated = await PackageService.resumePackage(
+      admin.organizationId,
+      packageId,
+      {
+        adminName: admin.name || "Administrador",
+        automatic: false,
+      },
+    );
+
+    if (!updated) {
+      return { success: false, error: "Este pacote já foi retomado." };
+    }
+
+    revalidatePath("/admin/packages");
+    revalidatePath("/admin/dashboard");
+    revalidatePath("/admin/agenda");
+    revalidatePath(`/admin/clients/${updated.client_id}`);
+
+    return { success: true, data: JSON.parse(JSON.stringify(updated)) };
+  } catch (error: any) {
+    console.error("[ACTION resumePackageAction]", error);
+    const domainErrors: Record<string, string> = {
+      PACKAGE_NOT_FOUND: "Pacote não encontrado.",
+      PACKAGE_NOT_PAUSED: "Este pacote não está pausado.",
+    };
+
+    if (error.message && domainErrors[error.message]) {
+      return { success: false, error: domainErrors[error.message] };
+    }
+
+    return { success: false, error: "Erro interno ao retomar o pacote." };
   }
 }

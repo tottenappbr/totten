@@ -10,7 +10,10 @@ export class ClientPackagesService {
   static async getClientPackages(organizationId: string, clientId: string) {
     const prisma = getTenantPrisma(organizationId);
 
-    // Garante que pacotes vencidos desta organização estejam atualizados antes de listar
+    // Retoma pausas agendadas e garante que pacotes vencidos estejam atualizados antes de listar
+    await PackageService.processScheduledPackageResumes(organizationId).catch(
+      console.error,
+    );
     await PackageService.processExpiredPackages(organizationId).catch(
       console.error,
     );
@@ -43,6 +46,10 @@ export class ClientPackagesService {
         service_id: true,
         created_at: true,
         expires_at: true,
+        paused_at: true,
+        pause_reason: true,
+        pause_until: true,
+        paused_remaining_days: true,
         package_template: {
           select: {
             name: true,
@@ -79,6 +86,10 @@ export class ClientPackagesService {
         created_at: pkg.created_at.toISOString(),
         expiresAt,
         isExpired,
+        pausedAt: pkg.paused_at ? pkg.paused_at.toISOString() : null,
+        pauseReason: pkg.pause_reason ?? null,
+        pauseUntil: pkg.pause_until ? pkg.pause_until.toISOString() : null,
+        pausedRemainingDays: pkg.paused_remaining_days ?? null,
         validityDays: pkg.package_template?.validity_days ?? null,
         sessionDates: pkg.check_ins.map((checkin) =>
           checkin.date_time.toISOString(),

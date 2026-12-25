@@ -132,16 +132,27 @@ function KpiCard({
 
 function StatusIndicator({
   active,
+  paused,
   isEndingSoon,
 }: {
   active: boolean;
+  paused?: boolean;
   isEndingSoon: boolean;
 }) {
   if (!active) {
     return (
       <span
         className="flex h-2.5 w-2.5 rounded-full shrink-0 bg-muted-foreground opacity-50"
-        title="Arquivado"
+        title="Encerrado"
+      />
+    );
+  }
+
+  if (paused) {
+    return (
+      <span
+        className="flex h-2.5 w-2.5 rounded-full shrink-0 bg-amber-500"
+        title="Pausado"
       />
     );
   }
@@ -202,7 +213,12 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
             {pkg.clientName}
             {!pkg.active && (
               <span className="text-[9px] uppercase tracking-wider bg-destructive/10 text-destructive px-1.5 py-0.5 rounded-sm not-line-through">
-                Arquivado
+                Encerrado
+              </span>
+            )}
+            {pkg.active && pkg.pausedAt && (
+              <span className="text-[9px] uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded-sm not-line-through">
+                Pausado
               </span>
             )}
           </span>
@@ -210,7 +226,11 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
             <span className="text-[11px] text-muted-foreground truncate uppercase font-medium">
               {pkg.packageName}
             </span>
-            {pkg.expiresAt && (
+            {pkg.pausedAt ? (
+              <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm flex items-center gap-1 shrink-0 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold truncate max-w-[220px]">
+                {pkg.pauseReason || "Pausado"}
+              </span>
+            ) : pkg.expiresAt ? (
               <span
                 className={cn(
                   "text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm flex items-center gap-1 shrink-0",
@@ -223,7 +243,7 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
                   ? "Vencido"
                   : `Vence em ${formatBrasiliaDate(pkg.expiresAt)}`}
               </span>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -244,11 +264,15 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
         className="flex items-center justify-end w-8 sm:w-12 gap-2"
         onClick={() => onOpenDetails(pkg)}
       >
-        <StatusIndicator active={pkg.active} isEndingSoon={isEndingSoon} />
+        <StatusIndicator
+          active={pkg.active}
+          paused={Boolean(pkg.pausedAt)}
+          isEndingSoon={isEndingSoon}
+        />
       </div>
 
       <div className="flex items-center gap-1">
-        {pkg.active ? (
+        {pkg.active && !pkg.pausedAt ? (
           <Button
             variant="ghost"
             size="icon"
@@ -337,7 +361,7 @@ function PackagesPageContent() {
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
-  const [statusFilter, setStatusFilter] = useState<"active" | "expired">("active");
+  const [statusFilter, setStatusFilter] = useState<"active" | "paused" | "expired">("active");
   const debouncedSearch = useDebounce(search, 500);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -579,6 +603,21 @@ function PackagesPageContent() {
             <button
               type="button"
               onClick={() => {
+                setStatusFilter("paused");
+                setSearch("");
+              }}
+              className={cn(
+                "px-4 py-1.5 rounded-full text-xs font-semibold transition-all border",
+                statusFilter === "paused"
+                  ? "bg-foreground text-background border-foreground"
+                  : "bg-card text-muted-foreground border-border/60 hover:text-foreground",
+              )}
+            >
+              Pausados
+            </button>
+            <button
+              type="button"
+              onClick={() => {
                 setStatusFilter("expired");
                 setSearch("");
               }}
@@ -589,7 +628,7 @@ function PackagesPageContent() {
                   : "bg-card text-muted-foreground border-border/60 hover:text-foreground",
               )}
             >
-              Vencidos / Encerrados
+              Encerrados
             </button>
           </div>
         </div>

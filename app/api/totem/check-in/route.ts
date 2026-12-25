@@ -69,9 +69,14 @@ export async function POST(request: NextRequest) {
         message: "Saldo de sessões esgotado devido a requisições simultâneas.",
         status: 400,
       },
+      PACKAGE_PAUSED: {
+        message:
+          "Este pacote está pausado no momento. Por favor, procure a recepção para retomar.",
+        status: 400,
+      },
       PACKAGE_EXPIRED: {
         message:
-          "Seu plano/pacote está vencido. Por favor, dirija-se à recepção para renovar.",
+          "Seu pacote está vencido. Por favor, dirija-se à recepção para renovar.",
         status: 400,
       },
       PACKAGE_COMPLETED: {

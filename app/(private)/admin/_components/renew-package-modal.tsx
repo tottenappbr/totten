@@ -136,7 +136,7 @@ export function RenewPackageModal({
     <ResponsiveModal
       open={open}
       onOpenChange={onOpenChange}
-      title="Renovar Plano / Pacote"
+      title="Renovar pacote"
     >
       <div className="flex flex-col gap-4 py-4 px-1">
         <div className="bg-muted/30 p-4 rounded-2xl border border-border space-y-2">
@@ -152,7 +152,7 @@ export function RenewPackageModal({
             </div>
           )}
           <div className="flex justify-between text-sm gap-3">
-            <span className="text-muted-foreground">Plano/Pacote:</span>
+            <span className="text-muted-foreground">Pacote:</span>
             <span className="font-bold text-foreground text-right truncate">
               {packageData.name}
             </span>

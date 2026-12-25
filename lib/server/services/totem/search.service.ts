@@ -122,6 +122,7 @@ const agendamentos = await prisma.appointment.findMany({
       const validActivePackages = clientPackages.filter(
         (p) =>
           p.active &&
+          !p.paused_at &&
           p.used_sessions < p.total_sessions &&
           !isPackageExpired(p.expires_at),
       );
@@ -139,6 +140,10 @@ const agendamentos = await prisma.appointment.findMany({
             expires_at: pkg.expires_at ? pkg.expires_at.toISOString() : null,
           })),
         };
+      }
+
+      if (clientPackages.some((p) => p.active && p.paused_at)) {
+        throw new Error("PACKAGE_PAUSED");
       }
 
       if (
@@ -256,7 +261,7 @@ const agendamentos = await prisma.appointment.findMany({
       name: client.name,
       phone: client.phone_whatsapp,
       packages: client.packages
-        .filter((pkg: any) => !isPackageExpired(pkg.expires_at))
+        .filter((pkg: any) => !pkg.paused_at && !isPackageExpired(pkg.expires_at))
         .map((pkg: any) => ({
           id: pkg.id,
           name: pkg.name,

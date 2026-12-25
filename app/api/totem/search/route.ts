@@ -47,9 +47,14 @@ export async function POST(request: NextRequest) {
           "Pacote encerrado ou inválido. Por favor, dirija-se à recepção.",
         status: 400,
       },
+      PACKAGE_PAUSED: {
+        message:
+          "Este pacote está pausado no momento. Por favor, procure a recepção para retomar.",
+        status: 400,
+      },
       PACKAGE_EXPIRED: {
         message:
-          "Seu plano/pacote está vencido. Por favor, dirija-se à recepção para renovar.",
+          "Seu pacote está vencido. Por favor, dirija-se à recepção para renovar.",
         status: 400,
       },
       PACKAGE_COMPLETED: {
