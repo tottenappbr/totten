@@ -1,7 +1,26 @@
 // lib/client/push-client.ts
 "use client";
 
-import { savePushSubscriptionAction } from "@/app/actions/push";
+import {
+  getVapidPublicKeyAction,
+  savePushSubscriptionAction,
+} from "@/app/actions/push";
+
+async function resolveVapidPublicKey(override?: string): Promise<string | null> {
+  const fromOverride = override?.trim();
+  if (fromOverride) return fromOverride;
+
+  const fromEnv = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
+  if (fromEnv) return fromEnv;
+
+  try {
+    const res = await getVapidPublicKeyAction();
+    return res.publicKey?.trim() || null;
+  } catch (err) {
+    console.warn("[Push] Falha ao buscar chave VAPID pública do servidor:", err);
+    return null;
+  }
+}
 
 /**
  * Converte a chave pública VAPID (base64url) para Uint8Array aceito pelo pushManager.
@@ -67,7 +86,7 @@ export async function subscribeBrowserToPush(): Promise<BrowserPushSubscribeResu
     };
   }
 
-  const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
+  const vapidPublicKey = await resolveVapidPublicKey();
 
   try {
     const swReady = await navigator.serviceWorker.ready;
@@ -122,7 +141,7 @@ export async function syncExistingPushSubscription(): Promise<boolean> {
   if (!isBrowserPushSupported()) return false;
   if (Notification.permission !== "granted") return false;
 
-  const vapidPublicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim();
+  const vapidPublicKey = await resolveVapidPublicKey();
   if (!vapidPublicKey) return false;
 
   try {

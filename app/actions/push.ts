@@ -135,6 +135,30 @@ export async function removePushSubscriptionAction(
 }
 
 /**
+ * Retorna a chave pública VAPID a partir do runtime do servidor.
+ * Permite que a chave funcione mesmo quando configurada apenas como
+ * Segredo de Runtime no Cloudflare Workers (sem existir no build).
+ */
+export async function getVapidPublicKeyAction(): Promise<{
+  success: boolean;
+  publicKey: string | null;
+}> {
+  try {
+    await requireAuth();
+    return {
+      success: true,
+      publicKey: process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || null,
+    };
+  } catch (error) {
+    console.error("[getVapidPublicKeyAction] Erro:", error);
+    return {
+      success: false,
+      publicKey: null,
+    };
+  }
+}
+
+/**
  * Retorna se o servidor possui chaves VAPID configuradas e quantos aparelhos
  * o administrador logado possui inscritos para Push.
  */
@@ -142,7 +166,10 @@ export async function getPushStatusAction(): Promise<{
   success: boolean;
   configured: boolean;
   deviceCount: number;
+  publicKey: string | null;
 }> {
+  const publicKey = process.env.NEXT_PUBLIC_VAPID_PUBLIC_KEY?.trim() || null;
+
   try {
     const admin = await requireAuth();
     const currentAdmin = await prisma.admin.findUnique({
@@ -167,6 +194,7 @@ export async function getPushStatusAction(): Promise<{
       success: true,
       configured: isWebPushConfigured(),
       deviceCount: existingSubscriptions.length,
+      publicKey,
     };
   } catch (error) {
     console.error("[getPushStatusAction] Erro:", error);
@@ -174,6 +202,7 @@ export async function getPushStatusAction(): Promise<{
       success: false,
       configured: isWebPushConfigured(),
       deviceCount: 0,
+      publicKey,
     };
   }
 }
