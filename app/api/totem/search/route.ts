@@ -42,6 +42,28 @@ export async function POST(request: NextRequest) {
         message: "Este agendamento foi cancelado. Por favor, dirija-se à recepção.",
         status: 400,
       },
+      PACOTE_INATIVO: {
+        message:
+          "Pacote encerrado ou inválido. Por favor, dirija-se à recepção.",
+        status: 400,
+      },
+      PACKAGE_EXPIRED: {
+        message:
+          "Seu plano/pacote está vencido. Por favor, dirija-se à recepção para renovar.",
+        status: 400,
+      },
+      PACKAGE_COMPLETED: {
+        message: "Este pacote já utilizou todas as sessões contratadas.",
+        status: 400,
+      },
+      SALDO_ESGOTADO: {
+        message: "Saldo de sessões esgotado. Por favor, dirija-se à recepção.",
+        status: 400,
+      },
+      CHECKIN_JA_REGISTRADO: {
+        message: "Check-in já registrado.",
+        status: 400,
+      },
     };
 
     if (error.message && domainErrors[error.message]) {

@@ -8,6 +8,11 @@ import { revalidatePath } from "next/cache";
 import { PackageService } from "@/lib/server/services/packages/package.service";
 import { validateScheduleAppointment } from "@/lib/schedule-validation";
 import { triggerZibeeSyncById, deleteTransactionFromZibee } from "@/lib/server/integrations/zibee.service";
+import {
+  isPackageExpired,
+  normalizePackageExpirationDate,
+  formatBrasiliaDate,
+} from "@/lib/date-utils";
 
 /**
  * Busca todos os pacotes da organização e calcula os KPIs em tempo real.
@@ -17,20 +22,20 @@ export async function getPackagesDashboardData(params?: {
   page?: number;
   limit?: number;
   search?: string;
+  status?: "active" | "expired";
 }) {
   try {
     const admin = await requireAuth();
     const page = params?.page || 1;
     const limit = params?.limit || 20;
     const skip = (page - 1) * limit;
-
-    const baseWhere: any = { organization_id: admin.organizationId };
+    const statusFilter = params?.status === "expired" ? "expired" : "active";
 
     // Sincroniza pacotes expirados criando agendamentos fantasmas "VENCIDO"
     await PackageService.processExpiredPackages(admin.organizationId);
 
-    const isEndingSoonFilter = params?.search === "...";
-    const isExpiringFilter = params?.search === "expiring";
+    const isEndingSoonFilter = statusFilter === "active" && params?.search === "...";
+    const isExpiringFilter = statusFilter === "active" && params?.search === "expiring";
 
     let totalPackages = 0;
     let paginatedPackages: any[] = [];
@@ -60,25 +65,47 @@ export async function getPackagesDashboardData(params?: {
             })
           : [];
     } else {
-      const where: any = {
-        organization_id: admin.organizationId,
-        active: true,
-      };
+      const now = new Date();
+      const where: any =
+        statusFilter === "expired"
+          ? {
+              organization_id: admin.organizationId,
+              OR: [
+                { active: false },
+                { expires_at: { lt: now } },
+              ],
+            }
+          : {
+              organization_id: admin.organizationId,
+              active: true,
+            };
 
       if (isExpiringFilter) {
-        const now = new Date();
         const in7Days = new Date();
         in7Days.setDate(now.getDate() + 7);
         where.expires_at = {
           gt: now,
           lte: in7Days,
         };
-      } else if (params?.search) {
+      } else if (
+        params?.search &&
+        params.search !== "..." &&
+        params.search !== "expiring"
+      ) {
         const searchLower = params.search.toLowerCase();
-        where.OR = [
-          { client: { name: { contains: searchLower, mode: "insensitive" } } },
-          { service: { name: { contains: searchLower, mode: "insensitive" } } },
-        ];
+        const searchCondition = {
+          OR: [
+            { client: { name: { contains: searchLower, mode: "insensitive" } } },
+            { service: { name: { contains: searchLower, mode: "insensitive" } } },
+            { name: { contains: searchLower, mode: "insensitive" } },
+          ],
+        };
+        if (where.OR) {
+          where.AND = [{ OR: where.OR }, searchCondition];
+          delete where.OR;
+        } else {
+          where.OR = searchCondition.OR;
+        }
       }
 
       const [count, items] = await Promise.all([
@@ -90,7 +117,10 @@ export async function getPackagesDashboardData(params?: {
             service: { select: { name: true } },
             package_template: { select: { name: true, validity_days: true } },
           },
-          orderBy: { created_at: "desc" },
+          orderBy:
+            statusFilter === "expired"
+              ? [{ expires_at: "desc" }, { updated_at: "desc" }]
+              : { created_at: "desc" },
           skip,
           take: limit,
         }),
@@ -147,13 +177,17 @@ export async function getPackagesDashboardData(params?: {
 
         if (p.expires_at) {
           expiresAt = p.expires_at.toISOString();
-          isExpired = new Date() > p.expires_at;
+          isExpired = isPackageExpired(p.expires_at);
         }
 
         return {
           id: p.id,
           clientId: p.client_id,
           clientName: p.client.name,
+          serviceId: p.service_id,
+          packageTemplateId: p.package_template_id,
+          price: Number(p.price),
+          validityDays: p.package_template?.validity_days ?? null,
           // CORREÇÃO: Puxa do template primeiro, depois tenta do pacote
           packageName: p.package_template?.name || p.name,
           usedSessions: p.used_sessions,
@@ -245,7 +279,7 @@ export async function syncPackageBalance(packageId: string) {
 
     // Preserva o status de arquivamento caso o pacote tenha sido encerrado manualmente pelo estabelecimento
     const isManuallyArchived = !pkg.active && (pkg.used_sessions < pkg.total_sessions);
-    const isExpired = pkg.expires_at ? new Date() > pkg.expires_at : false;
+    const isExpired = isPackageExpired(pkg.expires_at);
     const willBeActive = isManuallyArchived ? false : (realCount < pkg.total_sessions && !isExpired);
 
     // 3. Atualiza o saldo do pacote para esse valor real apurado
@@ -376,16 +410,16 @@ export async function createManualPackageCheckIn(
     });
 
     if (!pkg) return { success: false, error: "Pacote não encontrado." };
+    if (isPackageExpired(pkg.expires_at)) {
+      return {
+        success: false,
+        error: "Este pacote já está vencido e não permite novos check-ins.",
+      };
+    }
     if (!pkg.active) {
       return {
         success: false,
         error: "Este pacote foi encerrado e não permite novos check-ins.",
-      };
-    }
-    if (pkg.expires_at && new Date() > new Date(pkg.expires_at)) {
-      return {
-        success: false,
-        error: "Este pacote já está vencido e não permite novos check-ins.",
       };
     }
     if (pkg.used_sessions >= pkg.total_sessions) {
@@ -471,6 +505,14 @@ export async function createManualPackageCheckIn(
     const createdTxIds: string[] = [];
 
     await prisma.$transaction(async (tx) => {
+      // Ativa validade no modo FIRST_BOOKING caso a 1ª sessão seja via baixa manual
+      await PackageService.activateFirstBookingExpirationIfNeeded(
+        tx,
+        pkg,
+        admin.organizationId,
+        checkInDate,
+      );
+
       // 1. Etapa 4: Detecção de agendamento existente pendente/confirmado do mesmo pacote no mesmo dia
       const dayStart = new Date(checkInDate);
       dayStart.setHours(0, 0, 0, 0);
@@ -1168,10 +1210,11 @@ export async function extendPackageAction(packageId: string, newDate: string | n
     }
 
     const updated = await prisma.$transaction(async (tx) => {
-      let dataToUpdate: any = { expires_at: newDate ? new Date(newDate) : null };
+      const normalizedDate = newDate ? normalizePackageExpirationDate(newDate) : null;
+      let dataToUpdate: any = { expires_at: normalizedDate };
 
       // Se a nova data é no futuro ou sem validade, precisamos limpar as sessões VENCIDAS
-      const isFutureOrNoLimit = !newDate || new Date(newDate) > new Date();
+      const isFutureOrNoLimit = !normalizedDate || !isPackageExpired(normalizedDate);
       let ghostSessionsRemoved = 0;
 
       if (isFutureOrNoLimit) {
@@ -1185,8 +1228,8 @@ export async function extendPackageAction(packageId: string, newDate: string | n
           await tx.appointment.deleteMany({
             where: { package_id: packageId, status: "VENCIDO" as any }
           });
-          
-          dataToUpdate.used_sessions = pkg.used_sessions - ghostSessionsRemoved;
+
+          dataToUpdate.used_sessions = Math.max(0, pkg.used_sessions - ghostSessionsRemoved);
           dataToUpdate.active = true; // Reativa o pacote
         }
       }
@@ -1196,8 +1239,8 @@ export async function extendPackageAction(packageId: string, newDate: string | n
         data: dataToUpdate,
       });
 
-      const oldDateStr = pkg.expires_at ? new Date(pkg.expires_at).toLocaleDateString("pt-BR") : "Sem validade";
-      const newDateStr = newDate ? new Date(newDate).toLocaleDateString("pt-BR") : "Sem validade";
+      const oldDateStr = pkg.expires_at ? formatBrasiliaDate(pkg.expires_at) : "Sem validade";
+      const newDateStr = normalizedDate ? formatBrasiliaDate(normalizedDate) : "Sem validade";
       
       let noteText = `A validade do pacote "${pkg.name}" foi alterada de ${oldDateStr} para ${newDateStr} pelo usuário ${admin.name}.`;
       if (ghostSessionsRemoved > 0) {
@@ -1279,5 +1322,148 @@ export async function fixAppointmentAction(appointmentId: string) {
       return { success: false, error: "Registro não encontrado" };
     }
     return { success: false, error: "Erro ao deletar registro" };
+  }
+}
+
+/**
+ * Renova um pacote/plano em 1 clique, criando um novo ciclo baseado no anterior.
+ * Se keepCycleDate = true e o modo da organização for ACQUISITION, usa a data
+ * de vencimento anterior como base para preservar exatamente o ciclo mensal (ex.: dia 22 -> dia 22).
+ */
+export async function renewPackageAction(input: {
+  sourcePackageId: string;
+  payUpfront: boolean;
+  paymentMethod?: string | null;
+  paymentMethodId?: string | null;
+  generateInstallments?: boolean;
+  installmentsCount?: number;
+  keepCycleDate?: boolean;
+}) {
+  try {
+    const admin = await requireAuth();
+
+    if (!input.sourcePackageId) {
+      return { success: false, error: "Pacote de origem não informado." };
+    }
+
+    const sourcePackage = await prisma.package.findUnique({
+      where: {
+        id: input.sourcePackageId,
+        organization_id: admin.organizationId,
+      },
+      include: {
+        service: { select: { id: true, name: true } },
+        package_template: {
+          select: {
+            id: true,
+            name: true,
+            price: true,
+            total_sessions: true,
+            validity_days: true,
+          },
+        },
+      },
+    });
+
+    if (!sourcePackage) {
+      return { success: false, error: "Pacote não encontrado." };
+    }
+
+    // Se o pacote anterior ainda constava como ativo, mas já venceu ou esgotou,
+    // arquiva antes para não colidir com o limite de pacotes ativos por cliente.
+    const shouldArchivePrevious =
+      sourcePackage.active &&
+      (isPackageExpired(sourcePackage.expires_at) ||
+        sourcePackage.used_sessions >= sourcePackage.total_sessions);
+
+    if (shouldArchivePrevious) {
+      await prisma.package.update({
+        where: { id: sourcePackage.id },
+        data: { active: false },
+      });
+    }
+
+    const settings = await prisma.settings.findUnique({
+      where: { organization_id: admin.organizationId },
+      select: { package_validity_mode: true },
+    });
+
+    let baseDate: Date | undefined;
+    if (
+      input.keepCycleDate &&
+      sourcePackage.expires_at &&
+      (!settings || settings.package_validity_mode === "ACQUISITION")
+    ) {
+      baseDate = new Date(sourcePackage.expires_at);
+    }
+
+    const created = await PackageService.createPackage(admin.organizationId, {
+      client_id: sourcePackage.client_id,
+      service_id: sourcePackage.service_id,
+      total_sessions:
+        sourcePackage.package_template?.total_sessions ??
+        sourcePackage.total_sessions,
+      price: Number(
+        sourcePackage.package_template?.price ?? sourcePackage.price,
+      ),
+      pay_upfront: input.payUpfront,
+      payment_method: input.paymentMethod ?? null,
+      payment_method_id: input.paymentMethodId ?? null,
+      generate_installments: Boolean(input.generateInstallments),
+      installments_count: input.installmentsCount ?? 1,
+      package_template_id: sourcePackage.package_template_id,
+      base_date: baseDate,
+    });
+
+    await prisma.clientNote.create({
+      data: {
+        client_id: sourcePackage.client_id,
+        organization_id: admin.organizationId,
+        text: `Ação: Plano/Pacote "${sourcePackage.name}" renovado por ${admin.name || "Administrador"}.${
+          created.expires_at
+            ? ` Novo vencimento: ${formatBrasiliaDate(created.expires_at)}.`
+            : ""
+        }`,
+        date: new Date(),
+      },
+    });
+
+    revalidatePath("/admin/packages");
+    revalidatePath("/admin/dashboard");
+    revalidatePath("/admin/finance/dashboard");
+    revalidatePath("/admin/finance/transactions");
+    revalidatePath("/admin/finance/receivables");
+    revalidatePath(`/admin/clients/${sourcePackage.client_id}`);
+
+    return { success: true, data: JSON.parse(JSON.stringify(created)) };
+  } catch (error: any) {
+    console.error("[ACTION renewPackageAction]", error);
+    const domainErrors: Record<string, string> = {
+      INVALID_DATA: "Dados inválidos para renovação.",
+      UPFRONT_PAYMENT_METHOD_REQUIRED:
+        "Selecione a forma de pagamento para renovação à vista.",
+      INVALID_INSTALLMENTS_COUNT: "O número de parcelas deve ser entre 2 e 48.",
+      CLIENT_NOT_FOUND: "Cliente não encontrado.",
+      SERVICE_NOT_FOUND: "Serviço não encontrado.",
+    };
+
+    if (error.message?.startsWith("PACKAGE_LIMIT_REACHED:")) {
+      const limitStr = error.message.split(":")[1];
+      const limit = Number(limitStr) || 1;
+      const pkgLabel = limit === 1 ? "pacote ativo" : "pacotes ativos";
+      return {
+        success: false,
+        error: `Este cliente já atingiu o limite de ${limit} ${pkgLabel} permitido pelo seu plano atual. Encerre um pacote existente antes de renovar.`,
+      };
+    }
+
+    if (error.message && domainErrors[error.message]) {
+      return { success: false, error: domainErrors[error.message] };
+    }
+
+    return {
+      success: false,
+      error: "Erro interno ao renovar o plano/pacote.",
+    };
   }
 }

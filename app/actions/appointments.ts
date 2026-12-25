@@ -7,7 +7,12 @@ import { getTenantPrisma } from "@/lib/prisma";
 import { AppointmentStatus, PaymentMethod } from "@prisma/client";
 import { requireAuth } from "@/lib/auth";
 import { revalidatePath } from "next/cache";
-import { generateRecurrentDates } from "@/lib/date-utils";
+import {
+  generateRecurrentDates,
+  isPackageExpired,
+  getBrasiliaDayRange,
+  formatBrasiliaDate,
+} from "@/lib/date-utils";
 import { randomUUID } from "crypto";
 import {
   triggerZibeeSyncByIds,
@@ -118,41 +123,22 @@ export async function createAppointment(
       }
 
       // NOVO: Lógica FIRST_BOOKING e Verificação de Validade do Pacote
-      let packageExpiryDate = pkg.expires_at ? new Date(pkg.expires_at) : null;
-
-      if (!packageExpiryDate && pkg.package_template_id) {
-        const settings = await prisma.settings.findUnique({
-          where: { organization_id: admin.organizationId },
-          select: { package_validity_mode: true },
-        });
-
-        if (settings?.package_validity_mode === "FIRST_BOOKING") {
-          const template = await prisma.packageTemplate.findUnique({
-            where: { id: pkg.package_template_id },
-            select: { validity_days: true },
-          });
-
-          if (template?.validity_days) {
-            // Conta a partir da primeira data de agendamento sendo criada
-            packageExpiryDate = new Date(appointmentDates[0]);
-            packageExpiryDate.setDate(packageExpiryDate.getDate() + template.validity_days);
-
-            // Atualiza o pacote no banco para já salvar a data de expiração
-            await prisma.package.update({
-              where: { id: pkg.id },
-              data: { expires_at: packageExpiryDate },
-            });
-          }
-        }
-      }
+      const packageExpiryDate =
+        await PackageService.activateFirstBookingExpirationIfNeeded(
+          prisma,
+          pkg,
+          admin.organizationId,
+          appointmentDates[0],
+        );
 
       if (packageExpiryDate) {
-        // As sessões não podem ser agendadas para DEPOIS do vencimento do pacote.
+        // As sessões não podem ser agendadas para DEPOIS do fim do dia de vencimento (23:59:59 Brasília).
+        const expiryLimit = getBrasiliaDayRange(packageExpiryDate).endOfDay;
         for (const appointmentDate of appointmentDates) {
-          if (appointmentDate > packageExpiryDate) {
+          if (appointmentDate > expiryLimit) {
             return {
               success: false,
-              error: `O pacote expira em ${packageExpiryDate.toLocaleDateString("pt-BR")}. Não é possível agendar sessões para datas posteriores.`,
+              error: `O pacote expira em ${formatBrasiliaDate(packageExpiryDate)}. Não é possível agendar sessões para datas posteriores.`,
             };
           }
         }
@@ -574,6 +560,12 @@ export async function updateAppointment(
     }
 
     if (isMarkingAsDone && currentAppt.package && !currentAppt.package_deducted) {
+      if (isPackageExpired(currentAppt.package.expires_at)) {
+        return {
+          success: false,
+          error: `Este pacote venceu em ${formatBrasiliaDate(currentAppt.package.expires_at!)} e não pode receber baixa. Prorrogue a validade ou remova o vínculo do pacote.`,
+        };
+      }
       if (!currentAppt.package.active) {
         return {
           success: false,
@@ -615,6 +607,13 @@ export async function updateAppointment(
         const newlyCompletedCount = affectedCount;
 
         if (isMarkingAsDone && currentAppt.package_id && currentAppt.package && newlyCompletedCount > 0) {
+          await PackageService.activateFirstBookingExpirationIfNeeded(
+            tx,
+            currentAppt.package,
+            admin.organizationId,
+            currentAppt.date_time || new Date(),
+          );
+
           // Trava atômica condicional no banco contra concorrência e race condition
           const maxAllowedIncrement = currentAppt.package.total_sessions - currentAppt.package.used_sessions;
           if (newlyCompletedCount > maxAllowedIncrement) {
@@ -713,6 +712,13 @@ export async function updateAppointment(
         }
 
         if (isMarkingAsDone && currentAppt.package_id && currentAppt.package && !currentAppt.package_deducted) {
+          await PackageService.activateFirstBookingExpirationIfNeeded(
+            tx,
+            currentAppt.package,
+            admin.organizationId,
+            currentAppt.date_time || new Date(),
+          );
+
           // Trava atômica condicional no banco contra concorrência e race condition (evita > total_sessions)
           const pacoteUpdate = await tx.package.updateMany({
             where: {

@@ -39,6 +39,7 @@ import {
   Trash,
   CalendarDetail,
   HelpCircle,
+  Repeat,
 } from "@boxicons/react";
 import { cn } from "@/lib/utils";
 // Importamos a nova Server Action aqui:
@@ -53,6 +54,8 @@ import { ptBR } from "date-fns/locale";
 import { useToast } from "@/components/ui/use-toast";
 import { useSWRConfig } from "swr";
 import { updateAppointmentDateTime } from "@/app/actions/appointments";
+import { formatBrasiliaDate, getBrasiliaDateParts } from "@/lib/date-utils";
+import { RenewPackageModal } from "../../_components/renew-package-modal";
 
 interface PackageDetailsModalProps {
   open: boolean;
@@ -80,6 +83,7 @@ export function PackageDetailsModal({
   // Estados para o Dialog de Prorrogação (VISUAL)
   const [isProrrogarDialogOpen, setIsProrrogarDialogOpen] = useState(false);
   const [newExpirationDate, setNewExpirationDate] = useState<Date | undefined>(undefined);
+  const [isRenewOpen, setIsRenewOpen] = useState(false);
 
   // Estados para Remarcação Rápida de Sessão
   const [rescheduleItem, setRescheduleItem] = useState<any | null>(null);
@@ -203,7 +207,10 @@ export function PackageDetailsModal({
       return;
     }
 
-    const res = await extendPackageAction(packageData.id, newExpirationDate.toISOString());
+    const res = await extendPackageAction(
+      packageData.id,
+      format(newExpirationDate, "yyyy-MM-dd"),
+    );
     if (res.success) {
       toast({
         title: "Data Prorrogada",
@@ -262,7 +269,7 @@ export function PackageDetailsModal({
                 >
                   {packageData.isExpired
                     ? "Vencido"
-                    : `Válido até ${new Date(packageData.expiresAt).toLocaleDateString("pt-BR")}`}
+                    : `Válido até ${formatBrasiliaDate(packageData.expiresAt)}`}
                 </span>
               </div>
             )}
@@ -525,12 +532,26 @@ export function PackageDetailsModal({
         </AlertDialog>
 
         <div className="p-6 bg-background border-t border-border/40">
-          <div className="flex items-center gap-3">
+          <div className="flex items-center gap-2.5">
+            <Button
+              variant="outline"
+              className="flex-1 rounded-full h-14 font-black text-xs uppercase tracking-tighter border-primary/25 text-primary hover:bg-primary/10 transition-all active:scale-[0.98]"
+              onClick={() => setIsRenewOpen(true)}
+            >
+              <Repeat className="h-4 w-4 mr-1.5" />
+              Renovar
+            </Button>
+
             <Button
               className="flex-1 rounded-full h-14 font-black text-xs uppercase tracking-tighter transition-all shadow-sm active:scale-[0.98]"
               onClick={() => {
                 if (packageData.expiresAt) {
-                  setNewExpirationDate(new Date(packageData.expiresAt));
+                  const parts = getBrasiliaDateParts(packageData.expiresAt);
+                  setNewExpirationDate(
+                    new Date(parts.year, parts.month - 1, parts.day),
+                  );
+                } else {
+                  setNewExpirationDate(undefined);
                 }
                 setIsProrrogarDialogOpen(true);
               }}
@@ -554,13 +575,41 @@ export function PackageDetailsModal({
                 className="w-[260px] text-xs leading-relaxed bg-foreground text-background border-none rounded-xl p-3 shadow-xl"
               >
                 <p>
-                  Permite estender ou redefinir a data de validade deste pacote. Caso o pacote possua sessões que já expiraram, elas serão reativadas automaticamente para uso.
+                  <strong>Renovar</strong> inicia um novo ciclo mantendo os dados do plano.{" "}
+                  <strong>Prorrogar</strong> estende a validade atual e restaura sessões expiradas.
                 </p>
               </PopoverContent>
             </Popover>
           </div>
         </div>
       </SheetContent>
+
+      <RenewPackageModal
+        open={isRenewOpen}
+        onOpenChange={setIsRenewOpen}
+        packageData={{
+          id: packageData.id,
+          name: packageData.packageName || packageData.name,
+          clientName: packageData.clientName,
+          totalSessions: packageData.totalSessions,
+          price: Number(packageData.price || 0),
+          expiresAt: packageData.expiresAt ?? null,
+          validityDays: packageData.validityDays ?? null,
+        }}
+        onRenewed={() => {
+          mutate(
+            (key: any) =>
+              typeof key === "string" &&
+              (key.includes("admin/agenda") ||
+                key.includes("admin/clients") ||
+                key.includes("admin/packages")),
+            undefined,
+            { revalidate: true },
+          );
+          setIsRenewOpen(false);
+          onOpenChange(false);
+        }}
+      />
     </Sheet>
   );
 }

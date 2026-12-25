@@ -15,11 +15,21 @@ import {
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { apiClient, ApiError } from "@/lib/api-client"; // 🛡️ Importamos a classe de Erro
+import { formatBrasiliaDate } from "@/lib/date-utils";
 
 type AppointmentOption = {
   id: string;
   service_name: string;
   date_time: string;
+};
+
+type PackageOption = {
+  id: string;
+  name: string;
+  service_name: string;
+  used_sessions: number;
+  total_sessions: number;
+  expires_at: string | null;
 };
 
 type SearchResponse =
@@ -37,9 +47,17 @@ type SearchResponse =
     status: "NOT_FOUND";
   }
   | {
+    status: "NO_APPOINTMENT_OR_PACKAGE";
+  }
+  | {
     status: "MULTIPLE_FOUND";
     clientName: string;
     appointments: AppointmentOption[];
+  }
+  | {
+    status: "PACKAGE_CHECKIN_AVAILABLE";
+    clientName: string;
+    packages: PackageOption[];
   };
 
 type CheckInResponse = {
@@ -67,6 +85,10 @@ export default function TotemCheckInContent() {
   const [pendingAppointment, setPendingAppointment] =
     useState<AppointmentOption | null>(null);
   const [showConfirmTime, setShowConfirmTime] = useState(false);
+  const [availablePackages, setAvailablePackages] = useState<PackageOption[]>(
+    [],
+  );
+  const [showPackageSelection, setShowPackageSelection] = useState(false);
   const [checkingIn, setCheckingIn] = useState(false);
 
   // Proteção de rota baseada na sessão do Totem
@@ -109,6 +131,18 @@ export default function TotemCheckInContent() {
 
       if (data.status === "NOT_FOUND") {
         router.push(`/totem/error?type=${mode}_NOT_FOUND`);
+        return;
+      }
+
+      if (data.status === "NO_APPOINTMENT_OR_PACKAGE") {
+        router.push(`/totem/error?type=NO_APPOINTMENT_OR_PACKAGE`);
+        return;
+      }
+
+      if (data.status === "PACKAGE_CHECKIN_AVAILABLE") {
+        setClientName(data.clientName);
+        setAvailablePackages(data.packages);
+        setShowPackageSelection(true);
         return;
       }
 
@@ -180,6 +214,47 @@ export default function TotemCheckInContent() {
           data.message || "Ocorreu um erro ao processar seu check-in.";
         router.push(
           `/totem/error?type=CUSTOM&message=${encodeURIComponent(errorMessage)}`
+        );
+        return;
+      }
+
+      if (data.success) {
+        const params = new URLSearchParams({
+          name: data.clientName,
+          service: data.serviceName,
+          time: data.time,
+        });
+
+        if (data.package_info) {
+          params.append("used", data.package_info.used.toString());
+          params.append("total", data.package_info.total.toString());
+        }
+
+        router.push(`/totem/success?${params.toString()}`);
+      } else {
+        router.push(`/totem/error?type=UNKNOWN`);
+      }
+    } finally {
+      setCheckingIn(false);
+    }
+  };
+
+  const handlePackageCheckIn = async (pkg: PackageOption) => {
+    setCheckingIn(true);
+    try {
+      const data = await apiClient<CheckInResponse>("totem/check-in", {
+        method: "POST",
+        body: JSON.stringify({
+          package_id: pkg.id,
+        }),
+        safe: true,
+      });
+
+      if (data instanceof ApiError) {
+        const errorMessage =
+          data.message || "Ocorreu um erro ao processar seu check-in.";
+        router.push(
+          `/totem/error?type=CUSTOM&message=${encodeURIComponent(errorMessage)}`,
         );
         return;
       }
@@ -306,6 +381,57 @@ export default function TotemCheckInContent() {
               Confirmar
             </Button>
           </div>
+        </DialogContent>
+      </Dialog>
+      {/* Modal: Check-in direto via Pacote/Plano ativo (sem agendamento prévio) */}
+      <Dialog
+        open={showPackageSelection}
+        onOpenChange={setShowPackageSelection}
+      >
+        <DialogContent className="w-[95vw] max-w-md rounded-3xl p-6">
+          <DialogHeader>
+            <DialogTitle className="text-center text-2xl font-serif">
+              Olá, {clientName}!
+            </DialogTitle>
+            <DialogDescription className="text-base text-muted-foreground text-center mt-2">
+              {availablePackages.length === 1
+                ? "Confirmar check-in no seu plano/pacote?"
+                : "Escolha o plano/pacote para fazer check-in:"}
+            </DialogDescription>
+          </DialogHeader>
+          <div className="flex flex-col gap-3 mt-6">
+            {availablePackages.map((pkg) => (
+              <Button
+                key={pkg.id}
+                onClick={() => handlePackageCheckIn(pkg)}
+                disabled={checkingIn}
+                variant="outline"
+                className="h-auto py-5 px-5 flex flex-col items-start gap-1.5 hover:border-primary rounded-2xl"
+              >
+                <span className="font-semibold text-base text-left">
+                  {pkg.name}
+                </span>
+                <span className="text-sm text-muted-foreground">
+                  {pkg.service_name} • Sessão {pkg.used_sessions + 1} de{" "}
+                  {pkg.total_sessions}
+                </span>
+                {pkg.expires_at && (
+                  <span className="text-xs text-muted-foreground">
+                    Válido até {formatBrasiliaDate(pkg.expires_at)}
+                  </span>
+                )}
+              </Button>
+            ))}
+          </div>
+          <Button
+            variant="ghost"
+            size="lg"
+            className="w-full h-12 rounded-full text-sm font-semibold mt-2"
+            onClick={() => setShowPackageSelection(false)}
+            disabled={checkingIn}
+          >
+            Cancelar
+          </Button>
         </DialogContent>
       </Dialog>
     </div>

@@ -378,6 +378,9 @@ export const PackageEditModal = memo(
               }}
               className="bg-muted/50 h-10"
             />
+            <p className="text-[11px] text-muted-foreground leading-snug">
+              Múltiplos de 30 dias funcionam como meses calendário (ex.: 30 dias = 1 mês, do dia 22 até às 23h59 do dia 22 do mês seguinte).
+            </p>
           </div>
         </div>
 

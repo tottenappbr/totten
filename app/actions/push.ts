@@ -3,6 +3,10 @@
 
 import { requireAuth } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
+import {
+  isWebPushConfigured,
+  sendPushToAdmin,
+} from "@/lib/server/services/notifications/web-push.service";
 
 export interface PushSubscriptionItem {
   endpoint: string;
@@ -127,5 +131,93 @@ export async function removePushSubscriptionAction(
   } catch (error) {
     console.error("[removePushSubscriptionAction] Erro:", error);
     return { success: false };
+  }
+}
+
+/**
+ * Retorna se o servidor possui chaves VAPID configuradas e quantos aparelhos
+ * o administrador logado possui inscritos para Push.
+ */
+export async function getPushStatusAction(): Promise<{
+  success: boolean;
+  configured: boolean;
+  deviceCount: number;
+}> {
+  try {
+    const admin = await requireAuth();
+    const currentAdmin = await prisma.admin.findUnique({
+      where: { id: admin.id },
+      select: { dashboard_layout: true },
+    });
+
+    const currentLayout =
+      currentAdmin?.dashboard_layout &&
+      typeof currentAdmin.dashboard_layout === "object" &&
+      !Array.isArray(currentAdmin.dashboard_layout)
+        ? (currentAdmin.dashboard_layout as Record<string, any>)
+        : {};
+
+    const existingSubscriptions: PushSubscriptionItem[] = Array.isArray(
+      currentLayout.push_subscriptions,
+    )
+      ? currentLayout.push_subscriptions
+      : [];
+
+    return {
+      success: true,
+      configured: isWebPushConfigured(),
+      deviceCount: existingSubscriptions.length,
+    };
+  } catch (error) {
+    console.error("[getPushStatusAction] Erro:", error);
+    return {
+      success: false,
+      configured: isWebPushConfigured(),
+      deviceCount: 0,
+    };
+  }
+}
+
+/**
+ * Dispara uma notificação Push real de teste para todos os dispositivos do admin logado.
+ */
+export async function sendTestPushAction(): Promise<{
+  success: boolean;
+  sent?: number;
+  error?: string;
+}> {
+  try {
+    const admin = await requireAuth();
+
+    if (!isWebPushConfigured()) {
+      return {
+        success: false,
+        error: "Chaves VAPID não configuradas no servidor.",
+      };
+    }
+
+    const res = await sendPushToAdmin(admin.id, {
+      title: "Teste de Notificação Totten",
+      body: "Tudo certo! Seu aparelho receberá avisos de vencimento de planos e check-ins.",
+      url: "/admin/packages",
+      tag: "totten-test-push",
+    });
+
+    if (res.sent === 0) {
+      return {
+        success: false,
+        sent: 0,
+        error:
+          "Nenhum aparelho ativo recebeu o teste. Ative as notificações neste dispositivo e tente novamente.",
+      };
+    }
+
+    return { success: true, sent: res.sent };
+  } catch (error: any) {
+    console.error("[sendTestPushAction] Erro:", error);
+    return {
+      success: false,
+      error: error?.message || "Erro ao enviar notificação de teste.",
+    };
   }
 }

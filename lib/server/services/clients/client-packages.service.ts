@@ -1,5 +1,7 @@
 // lib/server/services/clients/client-packages.service.ts
 import { getTenantPrisma } from "@/lib/prisma";
+import { isPackageExpired } from "@/lib/date-utils";
+import { PackageService } from "@/lib/server/services/packages/package.service";
 
 export class ClientPackagesService {
   /**
@@ -7,6 +9,11 @@ export class ClientPackagesService {
    */
   static async getClientPackages(organizationId: string, clientId: string) {
     const prisma = getTenantPrisma(organizationId);
+
+    // Garante que pacotes vencidos desta organização estejam atualizados antes de listar
+    await PackageService.processExpiredPackages(organizationId).catch(
+      console.error,
+    );
 
     // Valida se o cliente pertence à organização do admin
     const client = await prisma.client.findFirst({
@@ -35,6 +42,7 @@ export class ClientPackagesService {
         active: true,
         service_id: true,
         created_at: true,
+        expires_at: true,
         package_template: {
           select: {
             name: true,
@@ -57,12 +65,8 @@ export class ClientPackagesService {
     });
 
     const formattedPackages = packages.map((pkg) => {
-      // Cálculo visual da validade mockado (igual ao dashboard)
-      const validityDays = pkg.package_template?.validity_days || 365;
-      const createdDate = new Date(pkg.created_at);
-      const expiresAt = new Date(createdDate.getTime());
-      expiresAt.setDate(expiresAt.getDate() + validityDays);
-      const isExpired = new Date() > expiresAt;
+      const expiresAt = pkg.expires_at ? pkg.expires_at.toISOString() : null;
+      const isExpired = isPackageExpired(pkg.expires_at);
 
       return {
         id: pkg.id,
@@ -73,8 +77,9 @@ export class ClientPackagesService {
         active: pkg.active,
         service_id: pkg.service_id,
         created_at: pkg.created_at.toISOString(),
-        expiresAt: expiresAt.toISOString(),
-        isExpired: isExpired,
+        expiresAt,
+        isExpired,
+        validityDays: pkg.package_template?.validity_days ?? null,
         sessionDates: pkg.check_ins.map((checkin) =>
           checkin.date_time.toISOString(),
         ),

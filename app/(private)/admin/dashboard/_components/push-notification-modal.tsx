@@ -22,6 +22,11 @@ import {
   LoaderLines,
 } from "@boxicons/react";
 import { savePushSubscriptionAction } from "@/app/actions/push";
+import {
+  isBrowserPushSupported,
+  subscribeBrowserToPush,
+  syncExistingPushSubscription,
+} from "@/lib/client/push-client";
 
 export function PushNotificationModal() {
   const { data: session } = useSession();
@@ -37,7 +42,7 @@ export function PushNotificationModal() {
 
   // Verifica o estado atual de permissão ao montar no Dashboard
   useEffect(() => {
-    if (typeof window === "undefined" || !("Notification" in window)) {
+    if (!isBrowserPushSupported()) {
       setIsSupported(false);
       return;
     }
@@ -45,19 +50,22 @@ export function PushNotificationModal() {
     const currentPermission = Notification.permission;
     setPermissionState(currentPermission);
 
-    // Se ainda não tiver permissão concedida ("default" ou "denied"), abre o modal
-    if (currentPermission !== "granted") {
-      // Pequeno timeout suave para não colidir com o carregamento inicial da página
-      const timer = setTimeout(() => {
-        setIsOpen(true);
-      }, 700);
-      return () => clearTimeout(timer);
+    if (currentPermission === "granted") {
+      // Garante silenciosamente que quem já deu permissão antes tenha subscrição VAPID salva
+      syncExistingPushSubscription().catch(() => {});
+      return;
     }
+
+    // Se ainda não tiver permissão concedida ("default" ou "denied"), abre o modal
+    const timer = setTimeout(() => {
+      setIsOpen(true);
+    }, 700);
+    return () => clearTimeout(timer);
   }, []);
 
-  // Solicita permissão e registra subscrição
+  // Solicita permissão, registra SW e inscreve no pushManager com VAPID
   const handleEnablePush = async () => {
-    if (typeof window === "undefined" || !("Notification" in window)) {
+    if (!isBrowserPushSupported()) {
       toast.error("Este navegador não suporta notificações Push.");
       return;
     }
@@ -65,45 +73,38 @@ export function PushNotificationModal() {
     setIsRequesting(true);
 
     try {
-      const permission = await Notification.requestPermission();
-      setPermissionState(permission);
+      const result = await subscribeBrowserToPush();
+      if (result.permission) {
+        setPermissionState(result.permission);
+      }
 
-      if (permission === "granted") {
-        // 1. Tenta obter o Service Worker registrado
-        let subscription: any = null;
-
+      if (result.permission === "granted") {
+        // 1. Envia notificação imediata de boas-vindas / teste
         if ("serviceWorker" in navigator) {
           try {
             const registration = await navigator.serviceWorker.ready;
-
-            // Envia notificação imediata de boas-vindas / teste
-            registration.showNotification("Notificações Totten Ativadas! 🎉", {
-              body: "Seu aparelho agora receberá alertas de agendamentos e check-ins em tempo real.",
+            registration.showNotification("Notificações Totten Ativadas!", {
+              body: "Seu aparelho agora receberá alertas de planos vencendo, check-ins e agendamentos.",
               icon: "/android-chrome-192x192.png",
               badge: "/favicon-32x32.png",
               vibrate: [200, 100, 200],
               data: { url: "/admin/dashboard" },
             } as any);
-
-            // Tenta inscrever no pushManager se disponível
-            if ("pushManager" in registration) {
-              const existingSub = await registration.pushManager.getSubscription();
-              if (existingSub) {
-                subscription = existingSub.toJSON();
-              }
-            }
           } catch (swErr) {
-            console.warn("[Push] Service Worker push subscription aviso:", swErr);
+            console.warn("[Push] Aviso ao exibir boas-vindas:", swErr);
           }
         }
 
-        // 2. Salva subscrição no backend se disponível
-        if (subscription && subscription.endpoint) {
+        // 2. Salva subscrição VAPID no backend se disponível
+        if (result.subscription?.endpoint) {
           await savePushSubscriptionAction({
-            endpoint: subscription.endpoint,
-            keys: subscription.keys,
+            endpoint: result.subscription.endpoint,
+            keys: {
+              p256dh: result.subscription.keys?.p256dh,
+              auth: result.subscription.keys?.auth,
+            },
             userAgent: navigator.userAgent,
-          }).catch(() => { });
+          }).catch(() => {});
         }
 
         // 3. Salva preferência no localStorage escopado
@@ -120,13 +121,15 @@ export function PushNotificationModal() {
           }
         }
 
-        toast.success("Notificações Push ativadas com sucesso! 🎉", {
-          description: "Seu celular receberá avisos em tempo real como um app nativo.",
+        toast.success("Notificações Push ativadas com sucesso!", {
+          description:
+            result.error === "VAPID_NOT_CONFIGURED"
+              ? "Permissão concedida. Configure as chaves VAPID no servidor para alertas com o app fechado."
+              : "Seu celular receberá avisos em tempo real como um app nativo.",
         });
 
-        // Fecha o modal definitivamente já que a permissão agora é "granted"
         setIsOpen(false);
-      } else if (permission === "denied") {
+      } else if (result.permission === "denied") {
         toast.error("Permissão de notificações bloqueada no navegador.", {
           description: "Veja as instruções abaixo para desbloquear nas configurações.",
         });
@@ -231,10 +234,10 @@ export function PushNotificationModal() {
 
               <div className="p-3.5 rounded-2xl bg-muted/40 border border-border/40">
                 <h4 className="text-xs font-semibold text-foreground">
-                  Alerta Discreto e Silencioso
+                  Vencimento de Planos e Pacotes
                 </h4>
                 <p className="text-[11px] text-muted-foreground mt-0.5">
-                  Notificações limpas, sem sons estridentes nem interrupções enquanto atende.
+                  Seja avisado quando um plano mensal vencer hoje ou for bloqueado automaticamente.
                 </p>
               </div>
             </div>

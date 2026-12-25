@@ -10,9 +10,9 @@ export async function POST(request: NextRequest) {
     const admin = await requireAuth();
 
     const body = await request.json();
-    const { appointment_id } = body;
+    const { appointment_id, package_id } = body;
 
-    if (!appointment_id) {
+    if (!appointment_id && !package_id) {
       return NextResponse.json(
         { error: "Dados obrigatórios ausentes" },
         { status: 400 },
@@ -20,15 +20,21 @@ export async function POST(request: NextRequest) {
     }
 
     // Delega toda a transação e regras de negócio para a camada de serviço
-    const result = await TotemCheckInService.processCheckIn(
-      appointment_id,
-      admin.organizationId,
-    );
+    const result = appointment_id
+      ? await TotemCheckInService.processCheckIn(
+          appointment_id,
+          admin.organizationId,
+        )
+      : await TotemCheckInService.processCheckInByPackage(
+          package_id,
+          admin.organizationId,
+        );
 
     revalidatePath("/admin/dashboard");
     revalidatePath("/admin/history");
     revalidatePath("/admin/agenda");
     revalidatePath("/admin/clients");
+    revalidatePath("/admin/packages");
 
     return NextResponse.json({
       success: true,
@@ -64,7 +70,8 @@ export async function POST(request: NextRequest) {
         status: 400,
       },
       PACKAGE_EXPIRED: {
-        message: "Este pacote está vencido. Por favor, dirija-se à recepção.",
+        message:
+          "Seu plano/pacote está vencido. Por favor, dirija-se à recepção para renovar.",
         status: 400,
       },
       PACKAGE_COMPLETED: {

@@ -32,6 +32,8 @@ import {
   Inbox,
   ArrowRight,
   Sparkles,
+  Clock,
+  AlertTriangle,
 } from "@boxicons/react";
 import {
   getNotificationsAction,
@@ -124,6 +126,11 @@ export function NotificationBell() {
         return false;
       if (item.type === "LAST_SESSION" && !preferences.notifyLastSession)
         return false;
+      if (
+        (item.type === "PACKAGE_EXPIRING" || item.type === "PACKAGE_EXPIRED") &&
+        !preferences.notifyPackageExpiry
+      )
+        return false;
       return true;
     });
   }, [rawNotifications, preferences]);
@@ -208,6 +215,18 @@ export function NotificationBell() {
         return (
           <div className="h-8 w-8 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
             <Sparkles className="h-4 w-4" />
+          </div>
+        );
+      case "PACKAGE_EXPIRING":
+        return (
+          <div className="h-8 w-8 rounded-full bg-amber-500/10 text-amber-600 dark:text-amber-400 flex items-center justify-center shrink-0">
+            <Clock className="h-4 w-4" />
+          </div>
+        );
+      case "PACKAGE_EXPIRED":
+        return (
+          <div className="h-8 w-8 rounded-full bg-rose-500/10 text-rose-600 dark:text-rose-400 flex items-center justify-center shrink-0">
+            <AlertTriangle className="h-4 w-4" />
           </div>
         );
     }

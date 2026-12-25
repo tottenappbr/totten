@@ -1,5 +1,6 @@
 import { getTenantPrisma } from "@/lib/prisma";
 import { TotemCheckInService } from "./checkin.service";
+import { isPackageExpired } from "@/lib/date-utils";
 
 export class TotemSearchService {
   /**
@@ -85,9 +86,9 @@ const agendamentos = await prisma.appointment.findMany({
           gte: inicioDoDia,
           lte: fimDoDia,
         },
-        // Busca apenas agendamentos pendentes/confirmados
+        // Busca apenas agendamentos pendentes/confirmados (sem filtrar package.active
+        // para permitir retornar erro amigável PACKAGE_EXPIRED / PACOTE_INATIVO)
         status: { in: ["PENDENTE", "CONFIRMADO"] },
-        OR: [{ package_id: null }, { package: { active: true } }],
       },
       include: {
         service: {
@@ -104,7 +105,55 @@ const agendamentos = await prisma.appointment.findMany({
     });
 
     if (!agendamentos.length) {
-      return { status: "NOT_FOUND" };
+      // Sem agendamento para hoje: verifica se o cliente possui pacote/plano ativo para check-in direto
+      const clientPackages = await prisma.package.findMany({
+        where: {
+          client_id: cliente.id,
+          organization_id: organizationId,
+        },
+        include: {
+          service: { select: { name: true } },
+        },
+        orderBy: {
+          created_at: "desc",
+        },
+      });
+
+      const validActivePackages = clientPackages.filter(
+        (p) =>
+          p.active &&
+          p.used_sessions < p.total_sessions &&
+          !isPackageExpired(p.expires_at),
+      );
+
+      if (validActivePackages.length > 0) {
+        return {
+          status: "PACKAGE_CHECKIN_AVAILABLE",
+          clientName: cliente.name,
+          packages: validActivePackages.map((pkg) => ({
+            id: pkg.id,
+            name: pkg.name,
+            service_name: pkg.service.name,
+            used_sessions: pkg.used_sessions,
+            total_sessions: pkg.total_sessions,
+            expires_at: pkg.expires_at ? pkg.expires_at.toISOString() : null,
+          })),
+        };
+      }
+
+      if (
+        clientPackages.some(
+          (p) => p.expires_at && isPackageExpired(p.expires_at),
+        )
+      ) {
+        throw new Error("PACKAGE_EXPIRED");
+      }
+
+      if (clientPackages.some((p) => p.used_sessions >= p.total_sessions)) {
+        throw new Error("PACKAGE_COMPLETED");
+      }
+
+      return { status: "NO_APPOINTMENT_OR_PACKAGE" };
     }
 
     // Se tiver mais de um, manda pro front-end escolher
@@ -206,15 +255,17 @@ const agendamentos = await prisma.appointment.findMany({
       id: client.id,
       name: client.name,
       phone: client.phone_whatsapp,
-      packages: client.packages.map((pkg: any) => ({
-        id: pkg.id,
-        name: pkg.name,
-        serviceName: pkg.service.name,
-        totalSessions: pkg.total_sessions,
-        usedSessions: pkg.used_sessions,
-        remainingSessions: pkg.total_sessions - pkg.used_sessions,
-        price: pkg.price,
-      })),
+      packages: client.packages
+        .filter((pkg: any) => !isPackageExpired(pkg.expires_at))
+        .map((pkg: any) => ({
+          id: pkg.id,
+          name: pkg.name,
+          serviceName: pkg.service.name,
+          totalSessions: pkg.total_sessions,
+          usedSessions: pkg.used_sessions,
+          remainingSessions: pkg.total_sessions - pkg.used_sessions,
+          price: pkg.price,
+        })),
     };
   }
 }

@@ -50,6 +50,7 @@ import { getSelfServiceSettingsAction, updateSelfServiceSettingsAction } from "@
 import { toast } from "sonner";
 import { useDebounce } from "@/hooks/use-debounce";
 import { apiClient } from "@/lib/api-client";
+import { formatBrasiliaDate } from "@/lib/date-utils";
 import {
   validateScheduleAppointment,
   getProfessionalScheduleForDate,
@@ -220,7 +221,7 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
               >
                 {pkg.isExpired
                   ? "Vencido"
-                  : `Vence em ${new Date(pkg.expiresAt).toLocaleDateString("pt-BR")}`}
+                  : `Vence em ${formatBrasiliaDate(pkg.expiresAt)}`}
               </span>
             )}
           </div>
@@ -336,6 +337,7 @@ function PackagesPageContent() {
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"active" | "expired">("active");
   const debouncedSearch = useDebounce(search, 500);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -351,7 +353,7 @@ function PackagesPageContent() {
 
   useEffect(() => {
     if (page !== 1) setPage(1);
-  }, [debouncedSearch]);
+  }, [debouncedSearch, statusFilter]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -361,6 +363,7 @@ function PackagesPageContent() {
       page,
       limit: 20,
       search: searchQuery,
+      status: statusFilter,
     });
 
     if (result.success) {
@@ -369,7 +372,7 @@ function PackagesPageContent() {
       setTotalPages(result.totalPages || 1);
     }
     setLoading(false);
-  }, [page, debouncedSearch]);
+  }, [page, debouncedSearch, statusFilter]);
 
   useEffect(() => {
     loadData();
@@ -497,7 +500,10 @@ function PackagesPageContent() {
             description="Em andamento"
             icon={Group}
             loading={loading}
-            onClick={() => setSearch("")}
+            onClick={() => {
+              setStatusFilter("active");
+              setSearch("");
+            }}
             className="min-w-[80vw] md:min-w-0"
           />
           <KpiCard
@@ -506,7 +512,10 @@ function PackagesPageContent() {
             description="Saldo crítico"
             icon={AlertTriangle}
             loading={loading}
-            onClick={() => setSearch("...")}
+            onClick={() => {
+              setStatusFilter("active");
+              setSearch("...");
+            }}
             className="min-w-[80vw] md:min-w-0"
           />
           <KpiCard
@@ -515,7 +524,10 @@ function PackagesPageContent() {
             description="Vence em < 7 dias"
             icon={Calendar}
             loading={loading}
-            onClick={() => setSearch("expiring")}
+            onClick={() => {
+              setStatusFilter("active");
+              setSearch("expiring");
+            }}
             className="min-w-[80vw] md:min-w-0"
           />
           <KpiCard
@@ -528,23 +540,58 @@ function PackagesPageContent() {
           />
         </div>
 
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Buscar por cliente..."
-              className="pl-9 h-12 bg-background border-none shadow-sm focus-visible:ring-primary/20 rounded-full"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+        <div className="flex flex-col gap-3">
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Buscar por cliente..."
+                className="pl-9 h-12 bg-background border-none shadow-sm focus-visible:ring-primary/20 rounded-full"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Button
+              variant="outline"
+              onClick={openSettings}
+              className="h-12 w-12 rounded-full shrink-0 border border-border shadow-sm"
+            >
+              <Cog className="w-5 h-5 text-muted-foreground" />
+            </Button>
           </div>
-          <Button
-            variant="outline"
-            onClick={openSettings}
-            className="h-12 w-12 rounded-full shrink-0 border border-border shadow-sm"
-          >
-            <Cog className="w-5 h-5 text-muted-foreground" />
-          </Button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("active");
+                setSearch("");
+              }}
+              className={cn(
+                "px-4 py-1.5 rounded-full text-xs font-semibold transition-all border",
+                statusFilter === "active"
+                  ? "bg-foreground text-background border-foreground"
+                  : "bg-card text-muted-foreground border-border/60 hover:text-foreground",
+              )}
+            >
+              Ativos
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("expired");
+                setSearch("");
+              }}
+              className={cn(
+                "px-4 py-1.5 rounded-full text-xs font-semibold transition-all border",
+                statusFilter === "expired"
+                  ? "bg-foreground text-background border-foreground"
+                  : "bg-card text-muted-foreground border-border/60 hover:text-foreground",
+              )}
+            >
+              Vencidos / Encerrados
+            </button>
+          </div>
         </div>
 
         <Dialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>
