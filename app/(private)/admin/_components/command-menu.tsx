@@ -13,6 +13,7 @@ import {
   Search,
   Lock,
   LightBulb,
+  Receipt,
 } from "@boxicons/react";
 import {
   CommandDialog,
@@ -176,6 +177,16 @@ export function CommandMenu() {
                     <span>{sub.title}</span>
                   </CommandItem>
                 ))}
+                <CommandItem
+                  onSelect={() => runCommand(() => router.push("/admin/nfse"))}
+                  className="gap-2.5 cursor-pointer py-2"
+                >
+                  <Receipt size="sm" className="text-muted-foreground" />
+                  <span>Nota Fiscal de Serviço</span>
+                  <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground">
+                    Em breve
+                  </span>
+                </CommandItem>
               </CommandGroup>
             </>
           )}

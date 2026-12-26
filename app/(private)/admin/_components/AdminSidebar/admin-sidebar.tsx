@@ -14,6 +14,7 @@ import {
   Archive,
   Trophy,
   LightBulb,
+  Receipt,
 } from "@boxicons/react";
 import {
   Sidebar,
@@ -488,6 +489,36 @@ export function AdminSidebar({
                           onNavigate={closeMobile}
                         />
                       ))}
+
+                    {/* Nota Fiscal de Serviço — Em breve */}
+                    {canViewFinance && (
+                      <SidebarMenuItem>
+                        <SidebarMenuButton
+                          asChild
+                          isActive={pathname.startsWith("/admin/nfse")}
+                          className="hover:bg-muted/50"
+                          tooltip="Nota Fiscal de Serviço (Em breve)"
+                        >
+                          <Link
+                            href="/admin/nfse"
+                            prefetch={false}
+                            onClick={closeMobile}
+                            className="flex items-center gap-2 w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:w-auto"
+                          >
+                            <NavIcon
+                              icon={Receipt as BoxIcon}
+                              isActive={pathname.startsWith("/admin/nfse")}
+                            />
+                            <span className="group-data-[collapsible=icon]:hidden truncate">
+                              Nota Fiscal de Serviço
+                            </span>
+                            <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground shrink-0 group-data-[collapsible=icon]:hidden">
+                              Em breve
+                            </span>
+                          </Link>
+                        </SidebarMenuButton>
+                      </SidebarMenuItem>
+                    )}
                   </SidebarMenu>
                 </SidebarGroupContent>
               </SidebarGroup>
