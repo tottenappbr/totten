@@ -383,6 +383,10 @@ model Package {
   created_at          DateTime  @default(now())
   updated_at          DateTime  @updatedAt
   expires_at          DateTime?
+  paused_at           DateTime?
+  pause_reason        String?   @db.Text
+  pause_until         DateTime?
+  paused_remaining_days Int?
   package_template_id String?
 
   // SNAPSHOT

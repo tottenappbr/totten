@@ -133,7 +133,7 @@ export function AppointmentCardContent({
       >
         <div
           className={cn(
-            "flex truncate pr-6",
+            "flex truncate min-w-0",
             isCompact ? "flex-row items-center gap-2" : "flex-col",
           )}
         >

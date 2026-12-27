@@ -50,6 +50,7 @@ import { getSelfServiceSettingsAction, updateSelfServiceSettingsAction } from "@
 import { toast } from "sonner";
 import { useDebounce } from "@/hooks/use-debounce";
 import { apiClient } from "@/lib/api-client";
+import { formatBrasiliaDate } from "@/lib/date-utils";
 import {
   validateScheduleAppointment,
   getProfessionalScheduleForDate,
@@ -131,16 +132,27 @@ function KpiCard({
 
 function StatusIndicator({
   active,
+  paused,
   isEndingSoon,
 }: {
   active: boolean;
+  paused?: boolean;
   isEndingSoon: boolean;
 }) {
   if (!active) {
     return (
       <span
         className="flex h-2.5 w-2.5 rounded-full shrink-0 bg-muted-foreground opacity-50"
-        title="Arquivado"
+        title="Encerrado"
+      />
+    );
+  }
+
+  if (paused) {
+    return (
+      <span
+        className="flex h-2.5 w-2.5 rounded-full shrink-0 bg-amber-500"
+        title="Pausado"
       />
     );
   }
@@ -201,7 +213,12 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
             {pkg.clientName}
             {!pkg.active && (
               <span className="text-[9px] uppercase tracking-wider bg-destructive/10 text-destructive px-1.5 py-0.5 rounded-sm not-line-through">
-                Arquivado
+                Encerrado
+              </span>
+            )}
+            {pkg.active && pkg.pausedAt && (
+              <span className="text-[9px] uppercase tracking-wider bg-amber-500/15 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 rounded-sm not-line-through">
+                Pausado
               </span>
             )}
           </span>
@@ -209,7 +226,11 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
             <span className="text-[11px] text-muted-foreground truncate uppercase font-medium">
               {pkg.packageName}
             </span>
-            {pkg.expiresAt && (
+            {pkg.pausedAt ? (
+              <span className="text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm flex items-center gap-1 shrink-0 bg-amber-500/10 text-amber-700 dark:text-amber-300 font-semibold truncate max-w-[220px]">
+                {pkg.pauseReason || "Pausado"}
+              </span>
+            ) : pkg.expiresAt ? (
               <span
                 className={cn(
                   "text-[9px] uppercase tracking-wider px-1.5 py-0.5 rounded-sm flex items-center gap-1 shrink-0",
@@ -220,9 +241,9 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
               >
                 {pkg.isExpired
                   ? "Vencido"
-                  : `Vence em ${new Date(pkg.expiresAt).toLocaleDateString("pt-BR")}`}
+                  : `Vence em ${formatBrasiliaDate(pkg.expiresAt)}`}
               </span>
-            )}
+            ) : null}
           </div>
         </div>
       </div>
@@ -243,11 +264,15 @@ function PackageListItem({ pkg, onOpenDetails, onManualCheckIn }: any) {
         className="flex items-center justify-end w-8 sm:w-12 gap-2"
         onClick={() => onOpenDetails(pkg)}
       >
-        <StatusIndicator active={pkg.active} isEndingSoon={isEndingSoon} />
+        <StatusIndicator
+          active={pkg.active}
+          paused={Boolean(pkg.pausedAt)}
+          isEndingSoon={isEndingSoon}
+        />
       </div>
 
       <div className="flex items-center gap-1">
-        {pkg.active ? (
+        {pkg.active && !pkg.pausedAt ? (
           <Button
             variant="ghost"
             size="icon"
@@ -336,6 +361,7 @@ function PackagesPageContent() {
   const [loading, setLoading] = useState(true);
 
   const [search, setSearch] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"active" | "paused" | "expired">("active");
   const debouncedSearch = useDebounce(search, 500);
   const [totalPages, setTotalPages] = useState(1);
 
@@ -351,7 +377,7 @@ function PackagesPageContent() {
 
   useEffect(() => {
     if (page !== 1) setPage(1);
-  }, [debouncedSearch]);
+  }, [debouncedSearch, statusFilter]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -361,6 +387,7 @@ function PackagesPageContent() {
       page,
       limit: 20,
       search: searchQuery,
+      status: statusFilter,
     });
 
     if (result.success) {
@@ -369,7 +396,7 @@ function PackagesPageContent() {
       setTotalPages(result.totalPages || 1);
     }
     setLoading(false);
-  }, [page, debouncedSearch]);
+  }, [page, debouncedSearch, statusFilter]);
 
   useEffect(() => {
     loadData();
@@ -497,7 +524,10 @@ function PackagesPageContent() {
             description="Em andamento"
             icon={Group}
             loading={loading}
-            onClick={() => setSearch("")}
+            onClick={() => {
+              setStatusFilter("active");
+              setSearch("");
+            }}
             className="min-w-[80vw] md:min-w-0"
           />
           <KpiCard
@@ -506,7 +536,10 @@ function PackagesPageContent() {
             description="Saldo crítico"
             icon={AlertTriangle}
             loading={loading}
-            onClick={() => setSearch("...")}
+            onClick={() => {
+              setStatusFilter("active");
+              setSearch("...");
+            }}
             className="min-w-[80vw] md:min-w-0"
           />
           <KpiCard
@@ -515,7 +548,10 @@ function PackagesPageContent() {
             description="Vence em < 7 dias"
             icon={Calendar}
             loading={loading}
-            onClick={() => setSearch("expiring")}
+            onClick={() => {
+              setStatusFilter("active");
+              setSearch("expiring");
+            }}
             className="min-w-[80vw] md:min-w-0"
           />
           <KpiCard
@@ -528,23 +564,73 @@ function PackagesPageContent() {
           />
         </div>
 
-        <div className="flex gap-2">
-          <div className="relative flex-1">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-            <Input
-              placeholder="Buscar por cliente..."
-              className="pl-9 h-12 bg-background border-none shadow-sm focus-visible:ring-primary/20 rounded-full"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
+        <div className="flex flex-col gap-3">
+          <div className="flex gap-2">
+            <div className="relative flex-1">
+              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+              <Input
+                placeholder="Buscar por cliente..."
+                className="pl-9 h-12 bg-background border-none shadow-sm focus-visible:ring-primary/20 rounded-full"
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+              />
+            </div>
+            <Button
+              variant="outline"
+              onClick={openSettings}
+              className="h-12 w-12 rounded-full shrink-0 border border-border shadow-sm"
+            >
+              <Cog className="w-5 h-5 text-muted-foreground" />
+            </Button>
           </div>
-          <Button
-            variant="outline"
-            onClick={openSettings}
-            className="h-12 w-12 rounded-full shrink-0 border border-border shadow-sm"
-          >
-            <Cog className="w-5 h-5 text-muted-foreground" />
-          </Button>
+
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("active");
+                setSearch("");
+              }}
+              className={cn(
+                "px-4 py-1.5 rounded-full text-xs font-semibold transition-all border",
+                statusFilter === "active"
+                  ? "bg-foreground text-background border-foreground"
+                  : "bg-card text-muted-foreground border-border/60 hover:text-foreground",
+              )}
+            >
+              Ativos
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("paused");
+                setSearch("");
+              }}
+              className={cn(
+                "px-4 py-1.5 rounded-full text-xs font-semibold transition-all border",
+                statusFilter === "paused"
+                  ? "bg-foreground text-background border-foreground"
+                  : "bg-card text-muted-foreground border-border/60 hover:text-foreground",
+              )}
+            >
+              Pausados
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setStatusFilter("expired");
+                setSearch("");
+              }}
+              className={cn(
+                "px-4 py-1.5 rounded-full text-xs font-semibold transition-all border",
+                statusFilter === "expired"
+                  ? "bg-foreground text-background border-foreground"
+                  : "bg-card text-muted-foreground border-border/60 hover:text-foreground",
+              )}
+            >
+              Encerrados
+            </button>
+          </div>
         </div>
 
         <Dialog open={isSettingsOpen} onOpenChange={setIsSettingsOpen}>

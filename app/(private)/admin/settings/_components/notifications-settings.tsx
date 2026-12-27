@@ -8,6 +8,7 @@ import { getScopedStorageKey } from "@/lib/client/swr-cache";
 import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -19,13 +20,26 @@ import { toast } from "sonner";
 import { cn } from "@/lib/utils";
 import { getAutoBookingStatusAction } from "@/app/actions/notifications";
 import {
+  getPushStatusAction,
+  removePushSubscriptionAction,
+  savePushSubscriptionAction,
+  sendTestPushAction,
+} from "@/app/actions/push";
+import {
+  isBrowserPushSupported,
+  subscribeBrowserToPush,
+  unsubscribeBrowserFromPush,
+} from "@/lib/client/push-client";
+import {
   Calendar,
   CalendarX,
   Package,
   Last,
-  FileDetail,
   Coffee,
   CheckCircle,
+  BellRing,
+  Clock,
+  LoaderLines,
 } from "@boxicons/react";
 
 export interface NotificationPreferences {
@@ -34,6 +48,7 @@ export interface NotificationPreferences {
   notifyBookingRequests: boolean;
   notifyCancellations: boolean;
   notifyLastSession: boolean;
+  notifyPackageExpiry: boolean;
   notifyLowStock: boolean;
 
   // Resumo Matinal
@@ -45,6 +60,7 @@ export const DEFAULT_NOTIFICATION_PREFERENCES: NotificationPreferences = {
   notifyBookingRequests: true,
   notifyCancellations: true,
   notifyLastSession: true,
+  notifyPackageExpiry: true,
   notifyLowStock: true,
   dailyKickoff: true,
 };
@@ -62,6 +78,112 @@ export function NotificationsSettings() {
     DEFAULT_NOTIFICATION_PREFERENCES,
   );
   const [isLoaded, setIsLoaded] = useState(false);
+  const [pushSupported, setPushSupported] = useState(true);
+  const [pushPermission, setPushPermission] = useState<NotificationPermission>("default");
+  const [pushBusy, setPushBusy] = useState(false);
+  const [pushTesting, setPushTesting] = useState(false);
+  const [deviceSubscribed, setDeviceSubscribed] = useState(false);
+
+  const { data: pushStatus, mutate: mutatePushStatus } = useSWR(
+    "admin/push-status",
+    getPushStatusAction,
+    {
+      revalidateOnFocus: false,
+      revalidateOnMount: true,
+      dedupingInterval: 5000,
+    },
+  );
+
+  useEffect(() => {
+    if (!isBrowserPushSupported()) {
+      setPushSupported(false);
+      return;
+    }
+    setPushPermission(Notification.permission);
+    navigator.serviceWorker
+      .getRegistration()
+      .then((reg) => reg?.pushManager?.getSubscription())
+      .then((sub) => setDeviceSubscribed(Boolean(sub)))
+      .catch(() => setDeviceSubscribed(false));
+  }, []);
+
+  const handleEnableDevicePush = async () => {
+    setPushBusy(true);
+    try {
+      const result = await subscribeBrowserToPush();
+      if (result.permission) {
+        setPushPermission(result.permission);
+      }
+
+      if (!result.ok) {
+        if (result.error === "PERMISSION_DENIED") {
+          toast.error(
+            "Permissão bloqueada no navegador. Desbloqueie nas configurações do site.",
+          );
+        } else if (result.error === "UNSUPPORTED") {
+          toast.error("Este navegador não suporta notificações Push.");
+        } else {
+          toast.error("Não foi possível ativar as notificações neste aparelho.");
+        }
+        return;
+      }
+
+      if (result.subscription?.endpoint) {
+        const saved = await savePushSubscriptionAction({
+          endpoint: result.subscription.endpoint,
+          keys: {
+            p256dh: result.subscription.keys?.p256dh,
+            auth: result.subscription.keys?.auth,
+          },
+          userAgent: navigator.userAgent,
+        });
+        if (saved.success) {
+          setDeviceSubscribed(true);
+          mutatePushStatus();
+          toast.success("Notificações Push ativadas neste aparelho!");
+        } else {
+          toast.error(saved.error || "Erro ao registrar dispositivo.");
+        }
+      } else if (result.error === "VAPID_NOT_CONFIGURED") {
+        toast.info(
+          "Permissão concedida! Falta configurar as chaves VAPID no servidor para receber push em segundo plano.",
+        );
+      }
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleDisableDevicePush = async () => {
+    setPushBusy(true);
+    try {
+      const res = await unsubscribeBrowserFromPush();
+      if (res.endpoint) {
+        await removePushSubscriptionAction(res.endpoint);
+      }
+      setDeviceSubscribed(false);
+      mutatePushStatus();
+      toast.success("Notificações Push desativadas neste aparelho.");
+    } finally {
+      setPushBusy(false);
+    }
+  };
+
+  const handleSendTestPush = async () => {
+    setPushTesting(true);
+    try {
+      const res = await sendTestPushAction();
+      if (res.success) {
+        toast.success(
+          `Notificação de teste enviada para ${res.sent || 1} aparelho(s)!`,
+        );
+      } else {
+        toast.error(res.error || "Não foi possível enviar a notificação de teste.");
+      }
+    } finally {
+      setPushTesting(false);
+    }
+  };
 
   // SWR: Revalida ao montar com deduplicação curta de 5s
   const { data: autoBookingRes } = useSWR(
@@ -291,6 +413,28 @@ export function NotificationsSettings() {
               />
             </div>
 
+            {/* Vencimento de Planos e Pacotes */}
+            <div className="flex items-center justify-between gap-4 rounded-2xl border border-border/50 p-4 bg-background/50 hover:bg-muted/20 transition-colors">
+              <div className="flex items-center gap-3.5">
+                <div className="h-9 w-9 bg-rose-500/10 rounded-full flex items-center justify-center shrink-0 text-rose-500">
+                  <Clock className="h-4 w-4" />
+                </div>
+                <div>
+                  <Label className="text-sm font-semibold text-foreground cursor-pointer">
+                    Vencimento de Planos e Pacotes
+                  </Label>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Avisar no sino quando um plano/pacote estiver perto do vencimento, vencer hoje ou for bloqueado automaticamente.
+                  </p>
+                </div>
+              </div>
+              <Switch
+                checked={preferences.notifyPackageExpiry}
+                onCheckedChange={(val) => handleToggle("notifyPackageExpiry", val)}
+                disabled={!isLoaded}
+              />
+            </div>
+
             {/* Última Sessão de Pacote */}
             <div className="flex items-center justify-between gap-4 rounded-2xl border border-border/50 p-4 bg-background/50 hover:bg-muted/20 transition-colors">
               <div className="flex items-center gap-3.5">
@@ -368,6 +512,131 @@ export function NotificationsSettings() {
                 onCheckedChange={(val) => handleToggle("dailyKickoff", val)}
                 disabled={!isLoaded}
               />
+            </div>
+          </div>
+        </div>
+
+        {/* GRUPO 3: NOTIFICAÇÕES NO CELULAR (PUSH NATIVO PWA) */}
+        <div className="space-y-3 pt-2 border-t border-border/40">
+          <div className="flex flex-wrap items-center gap-2">
+            <h3 className="font-semibold text-sm text-foreground uppercase tracking-wider">
+              Notificações no Celular
+            </h3>
+            {pushStatus?.configured === false && (
+              <Badge
+                variant="secondary"
+                className="text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/30"
+              >
+                Chaves VAPID pendentes
+              </Badge>
+            )}
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Receba alertas fora do painel (mesmo com o app fechado) quando planos vencerem hoje ou forem bloqueados automaticamente.
+          </p>
+
+          <div className="rounded-2xl border border-border/50 p-4 bg-background/50 space-y-4">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+              <div className="flex items-start gap-3.5">
+                <div className="h-9 w-9 bg-primary/10 rounded-full flex items-center justify-center shrink-0 text-primary">
+                  <BellRing className="h-4 w-4" />
+                </div>
+                <div className="space-y-0.5">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-foreground">
+                      Status neste aparelho
+                    </span>
+                    {!pushSupported ? (
+                      <Badge variant="secondary" className="text-[10px]">
+                        Não suportado
+                      </Badge>
+                    ) : pushPermission === "denied" ? (
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] bg-rose-500/10 text-rose-600 dark:text-rose-400"
+                      >
+                        Bloqueado no navegador
+                      </Badge>
+                    ) : deviceSubscribed ||
+                      (pushPermission === "granted" &&
+                        (pushStatus?.deviceCount ?? 0) > 0) ? (
+                      <Badge
+                        variant="secondary"
+                        className="text-[10px] bg-emerald-500/10 text-emerald-700 dark:text-emerald-300"
+                      >
+                        Ativo ({pushStatus?.deviceCount ?? 1} aparelho
+                        {(pushStatus?.deviceCount ?? 1) === 1 ? "" : "s"})
+                      </Badge>
+                    ) : (
+                      <Badge variant="secondary" className="text-[10px]">
+                        Desativado
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="text-xs text-muted-foreground">
+                    {!pushSupported
+                      ? "Instale o Totten na tela inicial do celular ou use um navegador compatível para receber notificações."
+                      : pushPermission === "denied"
+                        ? "Toque no cadeado ao lado do endereço do site e altere Notificações para Permitir."
+                        : pushStatus?.configured === false
+                          ? "Configure NEXT_PUBLIC_VAPID_PUBLIC_KEY e VAPID_PRIVATE_KEY no servidor para habilitar o envio em segundo plano."
+                          : "Alertas de vencimento de planos/pacotes também são enviados por e-mail automaticamente."}
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2 shrink-0">
+                {pushSupported && pushPermission !== "denied" && (
+                  <>
+                    {deviceSubscribed ? (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="rounded-xl"
+                        onClick={handleDisableDevicePush}
+                        disabled={pushBusy}
+                      >
+                        {pushBusy ? (
+                          <LoaderLines className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                        ) : null}
+                        Desativar neste aparelho
+                      </Button>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        className="rounded-xl"
+                        onClick={handleEnableDevicePush}
+                        disabled={pushBusy}
+                      >
+                        {pushBusy ? (
+                          <LoaderLines className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                        ) : null}
+                        Ativar neste aparelho
+                      </Button>
+                    )}
+                  </>
+                )}
+
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  className="rounded-xl"
+                  onClick={handleSendTestPush}
+                  disabled={
+                    pushTesting ||
+                    pushStatus?.configured === false ||
+                    (pushStatus?.deviceCount ?? 0) === 0
+                  }
+                >
+                  {pushTesting ? (
+                    <LoaderLines className="h-3.5 w-3.5 mr-1.5 animate-spin" />
+                  ) : null}
+                  Enviar notificação de teste
+                </Button>
+              </div>
             </div>
           </div>
         </div>

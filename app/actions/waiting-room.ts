@@ -5,6 +5,7 @@ import { requireAuth } from "@/lib/auth";
 import { createAppointment, updateAppointment } from "./appointments";
 import { PackageService } from "@/lib/server/services/packages/package.service";
 import { triggerZibeeSyncByIds } from "@/lib/server/integrations/zibee.service";
+import { isPackageExpired } from "@/lib/date-utils";
 import { revalidatePath } from "next/cache";
 
 export async function getWaitingRoomData() {
@@ -234,11 +235,34 @@ export async function createManualCheckIn(data: {
       if (autoComplete && data.packageId) {
         const pkg = await tx.package.findUnique({
           where: { id: data.packageId, organization_id: organizationId },
-          select: { id: true, name: true, total_sessions: true, used_sessions: true, active: true },
+          select: {
+            id: true,
+            name: true,
+            total_sessions: true,
+            used_sessions: true,
+            active: true,
+            expires_at: true,
+            paused_at: true,
+            pause_reason: true,
+          },
         });
 
         if (!pkg) {
           throw new Error("Pacote não encontrado.");
+        }
+
+        if (pkg.paused_at) {
+          throw new Error(
+            `Este pacote está pausado${pkg.pause_reason ? ` (motivo: ${pkg.pause_reason})` : ""}. Retome o pacote antes de registrar a sessão.`,
+          );
+        }
+
+        if (isPackageExpired(pkg.expires_at)) {
+          throw new Error("Este pacote já está vencido e não pode receber baixa.");
+        }
+
+        if (!pkg.active) {
+          throw new Error("Este pacote foi encerrado e não pode receber baixa.");
         }
 
         const pacoteUpdate = await tx.package.updateMany({

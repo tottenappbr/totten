@@ -1,5 +1,7 @@
 import { AppointmentStatus } from "@prisma/client";
 import { prisma } from "@/lib/prisma";
+import { PackageService } from "@/lib/server/services/packages/package.service";
+import { processPackagesExpiringTodayAlerts } from "@/lib/server/services/packages/package-expiry-alerts.service";
 
 /**
  * Cancela automaticamente agendamentos SOLICITADO cujo PIX expirou sem pagamento
@@ -132,9 +134,18 @@ export async function autoCompleteElapsedAppointments(
  */
 export async function runAppointmentLifecycleChecks(
   organizationId?: string,
-): Promise<{ expiredCount: number; completedCount: number }> {
+): Promise<{
+  expiredCount: number;
+  completedCount: number;
+  resumedPackagesCount: number;
+  expiredPackagesCount: number;
+  expiringTodayAlertsCount: number;
+}> {
   let expiredCount = 0;
   let completedCount = 0;
+  let resumedPackagesCount = 0;
+  let expiredPackagesCount = 0;
+  let expiringTodayAlertsCount = 0;
 
   try {
     const pixRes = await expirePendingPixAppointments(organizationId);
@@ -150,5 +161,33 @@ export async function runAppointmentLifecycleChecks(
     console.error("[LIFECYCLE autoCompleteElapsedAppointments]", err);
   }
 
-  return { expiredCount, completedCount };
+  try {
+    const resumeRes =
+      await PackageService.processScheduledPackageResumes(organizationId);
+    resumedPackagesCount = resumeRes.resumedPackagesCount;
+  } catch (err) {
+    console.error("[LIFECYCLE processScheduledPackageResumes]", err);
+  }
+
+  try {
+    const pkgRes = await PackageService.processExpiredPackages(organizationId);
+    expiredPackagesCount = pkgRes.expiredPackagesCount;
+  } catch (err) {
+    console.error("[LIFECYCLE processExpiredPackages]", err);
+  }
+
+  try {
+    const alertRes = await processPackagesExpiringTodayAlerts(organizationId);
+    expiringTodayAlertsCount = alertRes.alertedCount;
+  } catch (err) {
+    console.error("[LIFECYCLE processPackagesExpiringTodayAlerts]", err);
+  }
+
+  return {
+    expiredCount,
+    completedCount,
+    resumedPackagesCount,
+    expiredPackagesCount,
+    expiringTodayAlertsCount,
+  };
 }

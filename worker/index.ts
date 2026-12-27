@@ -11,6 +11,7 @@ self.addEventListener("push", (event: any) => {
     icon: "/android-chrome-192x192.png",
     badge: "/favicon-32x32.png",
     url: "/admin/dashboard",
+    tag: "totten-push-notification",
   };
 
   if (event.data) {
@@ -28,7 +29,7 @@ self.addEventListener("push", (event: any) => {
     badge: data.badge,
     data: { url: data.url },
     vibrate: [200, 100, 200],
-    tag: "totten-push-notification",
+    tag: data.tag || "totten-push-notification",
     renotify: true,
   } as any;
 

@@ -479,7 +479,7 @@ export function FullCalendarAgenda({
       `}</style>
 
          <div className="overflow-x-auto overflow-y-hidden h-full w-full custom-scrollbar">
-            <div className={cn("h-full", viewMode === "week" ? "min-w-[800px]" : "w-full")}>
+            <div className={cn("h-full", viewMode === "week" ? "min-w-[1200px] md:min-w-[800px]" : "w-full")}>
                <FullCalendar
                   ref={calendarRef}
                   height="100%"

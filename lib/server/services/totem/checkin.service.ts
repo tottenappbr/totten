@@ -3,6 +3,8 @@ import { getTenantPrisma } from "@/lib/prisma";
 import { triggerZibeeSyncByIds } from "@/lib/server/integrations/zibee.service";
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
 import { organizationHasFeature } from "@/lib/server/services/subscription/entitlements";
+import { isPackageExpired } from "@/lib/date-utils";
+import { PackageService } from "@/lib/server/services/packages/package.service";
 
 export class TotemCheckInService {
   /**
@@ -48,6 +50,16 @@ export class TotemCheckInService {
         throw new Error("AGENDAMENTO_JA_PROCESSADO");
       }
 
+      // Trava de pausa: impede check-in enquanto o pacote estiver pausado
+      if (appt.package && appt.package.paused_at) {
+        throw new Error("PACKAGE_PAUSED");
+      }
+
+      // Trava de validade: impede check-in em pacotes vencidos (mesmo antes do cron rodar)
+      if (appt.package && isPackageExpired(appt.package.expires_at)) {
+        throw new Error("PACKAGE_EXPIRED");
+      }
+
       // Trava de segurança para pacotes inativos
       if (appt.package && appt.package.active === false) {
         throw new Error("PACOTE_INATIVO");
@@ -88,6 +100,16 @@ export class TotemCheckInService {
           auto_processed: autoComplete, // dispara reversão de estoque/financeiro se for true
         },
       });
+
+      // Ativa validade FIRST_BOOKING se a 1ª utilização ocorrer no Totem
+      if (appt.package) {
+        await PackageService.activateFirstBookingExpirationIfNeeded(
+          tx,
+          appt.package,
+          organizationId,
+          appt.date_time || new Date(),
+        );
+      }
 
       if (autoComplete) {
         // 2. Atualiza Pacote e Agendamento
@@ -327,7 +349,17 @@ export class TotemCheckInService {
         }).format(new Date());
 
         let noteText = "";
-        if (autoComplete) {
+        // Ativa validade FIRST_BOOKING se a 1ª utilização ocorrer no Totem
+      if (appt.package) {
+        await PackageService.activateFirstBookingExpirationIfNeeded(
+          tx,
+          appt.package,
+          organizationId,
+          appt.date_time || new Date(),
+        );
+      }
+
+      if (autoComplete) {
           noteText = `Ação: Check-in presencial no Totem (${serviceName} - ${nowStr}) finalizado como Realizado automaticamente.`;
           if (appt.package) {
             noteText += ` (Sessão ${appt.package.used_sessions + 1} de ${appt.package.total_sessions} consumida).`;
@@ -424,8 +456,13 @@ export class TotemCheckInService {
 
     const activePackage = client.packages[0];
 
+    // Trava de pausa: impede check-in enquanto o pacote estiver pausado
+    if (activePackage.paused_at) {
+      throw new Error("PACKAGE_PAUSED");
+    }
+
     // Trava de validade: impede check-in em pacotes vencidos
-    if (activePackage.expires_at && new Date() > new Date(activePackage.expires_at)) {
+    if (isPackageExpired(activePackage.expires_at)) {
       throw new Error("PACKAGE_EXPIRED");
     }
 
@@ -446,6 +483,14 @@ export class TotemCheckInService {
 
     // Registra o agendamento, check-in, baixa de estoque e consumo atômico do pacote
     const result = await prisma.$transaction(async (tx) => {
+      // Ativa validade FIRST_BOOKING caso a 1ª sessão seja check-in avulso por CPF
+      await PackageService.activateFirstBookingExpirationIfNeeded(
+        tx,
+        activePackage,
+        organizationId,
+        now,
+      );
+
       // 1. Trava atômica de concorrência com condição no banco (evita race condition de cliques duplos)
       const pacoteUpdate = await tx.package.updateMany({
         where: {
@@ -633,6 +678,303 @@ export class TotemCheckInService {
       check_in: {
         id: result.checkIn.id,
         date_time: result.checkIn.date_time,
+      },
+    };
+  }
+
+  /**
+   * Processa o check-in no Totem diretamente por pacote/plano ativo (sem agendamento prévio),
+   * validando expiração, ativando FIRST_BOOKING se necessário, criando o agendamento REALIZADO,
+   * baixando estoque, concedendo fidelidade e registrando auditoria.
+   */
+  static async processCheckInByPackage(
+    packageId: string,
+    organizationId: string,
+  ) {
+    const prisma = getTenantPrisma(organizationId);
+
+    const pkg = await prisma.package.findUnique({
+      where: {
+        id: packageId,
+        organization_id: organizationId,
+      },
+      include: {
+        client: true,
+        service: {
+          include: {
+            stock_items: {
+              include: { stock_item: true },
+            },
+          },
+        },
+      },
+    });
+
+    if (!pkg) {
+      throw new Error("PACOTE_INATIVO");
+    }
+
+    // Trava de pausa antes de expiração/inativo
+    if (pkg.paused_at) {
+      throw new Error("PACKAGE_PAUSED");
+    }
+
+    // Sempre checar expiração ANTES de active para exibir mensagem correta de vencido
+    if (isPackageExpired(pkg.expires_at)) {
+      throw new Error("PACKAGE_EXPIRED");
+    }
+
+    if (!pkg.active) {
+      throw new Error("PACOTE_INATIVO");
+    }
+
+    if (pkg.used_sessions >= pkg.total_sessions) {
+      throw new Error("PACKAGE_COMPLETED");
+    }
+
+    const hasLoyaltyPlan = await organizationHasFeature(
+      organizationId,
+      "loyalty",
+    );
+    const loyaltySettings = hasLoyaltyPlan
+      ? await prisma.loyaltySettings.findUnique({
+          where: { organization_id: organizationId },
+        })
+      : null;
+
+    const createdTxIds: string[] = [];
+    const now = new Date();
+
+    const result = await prisma.$transaction(async (tx) => {
+      // Ativa validade FIRST_BOOKING caso esta seja a 1ª utilização
+      await PackageService.activateFirstBookingExpirationIfNeeded(
+        tx,
+        pkg,
+        organizationId,
+        now,
+      );
+
+      // 1. Trava atômica de concorrência contra cliques duplos
+      const pacoteUpdate = await tx.package.updateMany({
+        where: {
+          id: pkg.id,
+          organization_id: organizationId,
+          active: true,
+          used_sessions: { lt: pkg.total_sessions },
+        },
+        data: {
+          used_sessions: { increment: 1 },
+        },
+      });
+
+      if (pacoteUpdate.count === 0) {
+        throw new Error("SALDO_ESGOTADO");
+      }
+
+      const updatedPkg = await tx.package.findUnique({
+        where: { id: pkg.id },
+        select: { used_sessions: true, total_sessions: true },
+      });
+
+      const currentUsedSessions =
+        updatedPkg?.used_sessions ?? pkg.used_sessions + 1;
+      const willRemainActive = currentUsedSessions < pkg.total_sessions;
+
+      if (!willRemainActive) {
+        await tx.package.update({
+          where: { id: pkg.id },
+          data: { active: false },
+        });
+      }
+
+      const service = pkg.service;
+      const hasStockOrMaterial = Boolean(
+        service &&
+          ((service.track_stock && service.stock_items.length > 0) ||
+            (!service.track_stock &&
+              service.material_cost &&
+              Number(service.material_cost) > 0)),
+      );
+
+      // 2. Cria o Agendamento REALIZADO para histórico/agenda
+      const appt = await tx.appointment.create({
+        data: {
+          date_time: now,
+          status: "REALIZADO",
+          client_id: pkg.client_id,
+          service_id: pkg.service_id,
+          package_id: pkg.id,
+          organization_id: organizationId,
+          has_charge: false,
+          session_number: currentUsedSessions,
+          snapshot_service_name: pkg.snapshot_service_name ?? service?.name,
+          snapshot_service_price: pkg.snapshot_service_price ?? service?.price,
+          snapshot_service_duration:
+            pkg.snapshot_service_duration ?? service?.duration,
+          stock_deducted: hasStockOrMaterial,
+          package_deducted: true,
+          observations:
+            "Check-in via Totem (Pacote/Plano sem agendamento prévio).",
+        },
+      });
+
+      if (!willRemainActive) {
+        await PackageService.handleExhaustedPackageFutureAppointments({
+          tx,
+          packageId: pkg.id,
+          organizationId,
+          packageName: pkg.name,
+          excludeAppointmentId: appt.id,
+          adminName: "Totem Autoatendimento",
+        });
+      }
+
+      // 3. Cria o registro de Check-in
+      const checkIn = await tx.checkIn.create({
+        data: {
+          appointment_id: appt.id,
+          client_id: pkg.client_id,
+          package_id: pkg.id,
+          organization_id: organizationId,
+          auto_processed: true,
+        },
+      });
+
+      // 4. Processamento de Insumos e Estoque
+      if (service && service.track_stock && service.stock_items.length > 0) {
+        for (const item of service.stock_items) {
+          const stockData = item.stock_item;
+          const usedQty = item.quantity_used;
+
+          await tx.stockItem.update({
+            where: { id: stockData.id, organization_id: organizationId },
+            data: { quantity: { decrement: usedQty } },
+          });
+
+          if (!stockData.was_expensed) {
+            const costOfUsedQty = Number(usedQty) * Number(stockData.unit_cost);
+            if (costOfUsedQty > 0) {
+              const expTx = await tx.transaction.create({
+                data: {
+                  type: "DESPESA",
+                  description: `Custo de Insumo: ${stockData.name}`,
+                  amount: costOfUsedQty,
+                  date: now,
+                  due_date: now,
+                  settlement_date: now,
+                  status: "PAGO",
+                  organization_id: organizationId,
+                  appointment_id: appt.id,
+                },
+              });
+              createdTxIds.push(expTx.id);
+            }
+          }
+        }
+      } else if (
+        service &&
+        !service.track_stock &&
+        service.material_cost &&
+        Number(service.material_cost) > 0
+      ) {
+        const expTx = await tx.transaction.create({
+          data: {
+            type: "DESPESA",
+            description: `Custo de Material: ${service.name}`,
+            amount: service.material_cost,
+            date: now,
+            due_date: now,
+            settlement_date: now,
+            status: "PAGO",
+            organization_id: organizationId,
+            appointment_id: appt.id,
+          },
+        });
+        createdTxIds.push(expTx.id);
+      }
+
+      // 5. Fidelidade
+      if (
+        loyaltySettings?.is_active &&
+        loyaltySettings?.check_in_active &&
+        pkg.client_id
+      ) {
+        const clientCurrent = await tx.client.findUnique({
+          where: { id: pkg.client_id },
+          select: { loyalty_points: true, loyalty_enrolled_at: true },
+        });
+        const isEnrolled =
+          loyaltySettings.scope === "global" ||
+          clientCurrent?.loyalty_enrolled_at !== null;
+        if (isEnrolled && clientCurrent) {
+          const newPoints = Math.min(
+            (clientCurrent.loyalty_points || 0) +
+              loyaltySettings.check_in_points,
+            loyaltySettings.max_points,
+          );
+          await tx.client.update({
+            where: { id: pkg.client_id },
+            data: {
+              loyalty_points: newPoints,
+              last_loyalty_activity_at: new Date(),
+            },
+          });
+
+          const diff = newPoints - (clientCurrent.loyalty_points || 0);
+          if (diff > 0) {
+            await tx.loyaltyTransaction.create({
+              data: {
+                organization_id: organizationId,
+                client_id: pkg.client_id,
+                type: "CHECK_IN",
+                points: diff,
+                balance_after: newPoints,
+                description: `Check-in no Totem (${pkg.name})`,
+                check_in_id: checkIn.id,
+                appointment_id: appt.id,
+                created_by_name: "Totem Autoatendimento",
+              },
+            });
+          }
+        }
+      }
+
+      // 6. Auditoria no Histórico do Cliente
+      const serviceName = pkg.snapshot_service_name || service?.name || pkg.name;
+      const nowStr = new Intl.DateTimeFormat("pt-BR", {
+        dateStyle: "short",
+        timeStyle: "short",
+        timeZone: "America/Sao_Paulo",
+      }).format(now);
+
+      await tx.clientNote.create({
+        data: {
+          text: `Ação: Check-in avulso via Totem no pacote/plano "${pkg.name}" (${serviceName} - ${nowStr}). (Sessão ${currentUsedSessions} de ${pkg.total_sessions} consumida).`,
+          client_id: pkg.client_id,
+          organization_id: organizationId,
+          date: now,
+        },
+      });
+
+      return { checkIn, currentUsedSessions };
+    });
+
+    if (createdTxIds.length > 0) {
+      triggerZibeeSyncByIds(createdTxIds, organizationId).catch(console.error);
+    }
+
+    return {
+      clientName: pkg.client.name,
+      serviceName: pkg.snapshot_service_name || pkg.service.name,
+      time: now.toLocaleTimeString("pt-BR", {
+        hour: "2-digit",
+        minute: "2-digit",
+        timeZone: "America/Sao_Paulo",
+      }),
+      checkInId: result.checkIn.id,
+      package_info: {
+        used: result.currentUsedSessions,
+        total: pkg.total_sessions,
       },
     };
   }

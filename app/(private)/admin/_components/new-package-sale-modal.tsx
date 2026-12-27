@@ -22,6 +22,7 @@ import { OrganizationPaymentMethod } from "@/types/finance";
 import { createPackageAction } from "@/app/actions/packages";
 import { getSubscriptionStatusAction } from "@/app/(private)/admin/_actions/get-subscription-status";
 import { apiClient } from "@/lib/api-client";
+import { isPackageExpired } from "@/lib/date-utils";
 
 interface PackageTemplate {
   id: string;
@@ -76,7 +77,7 @@ export function NewPackageSaleModal({
   const activePackages = clientData?.activePackages || [];
   const activeServiceIds = activePackages.map((p: any) => p.service_id);
   const validActivePackagesCount = activePackages.filter((p: any) => {
-    const isExpired = p.expires_at ? new Date(p.expires_at) <= new Date() : false;
+    const isExpired = isPackageExpired(p.expires_at);
     return p.used_sessions < p.total_sessions && !isExpired;
   }).length;
   const isAtPackageLimit =

@@ -38,9 +38,14 @@ export interface AgendaFiltersState {
 interface AgendaFiltersProps {
   filters: AgendaFiltersState;
   onFiltersChange: (filters: AgendaFiltersState) => void;
+  hideProfessionalFilter?: boolean;
 }
 
-export function AgendaFilters({ filters, onFiltersChange }: AgendaFiltersProps) {
+export function AgendaFilters({
+  filters,
+  onFiltersChange,
+  hideProfessionalFilter = false,
+}: AgendaFiltersProps) {
   const { data: session } = useSession();
   const isOwner = session?.user?.role === "OWNER";
 
@@ -55,7 +60,7 @@ export function AgendaFilters({ filters, onFiltersChange }: AgendaFiltersProps) 
 
   useEffect(() => {
     async function fetchTeam() {
-      if (isOwner) {
+      if (isOwner && !hideProfessionalFilter) {
         const res = await getTeam();
         if (res.success && res.data) {
           setTeam(res.data);
@@ -63,10 +68,10 @@ export function AgendaFilters({ filters, onFiltersChange }: AgendaFiltersProps) 
       }
     }
     fetchTeam();
-  }, [isOwner]);
+  }, [isOwner, hideProfessionalFilter]);
 
   const hasActiveFilters =
-    (filters.professionalIds && filters.professionalIds.length > 0) ||
+    (!hideProfessionalFilter && filters.professionalIds && filters.professionalIds.length > 0) ||
     (filters.serviceIds && filters.serviceIds.length > 0) ||
     (filters.statuses && filters.statuses.length > 0) ||
     (filters.patientIds && filters.patientIds.length > 0) ||
@@ -108,6 +113,7 @@ export function AgendaFilters({ filters, onFiltersChange }: AgendaFiltersProps) 
             session={session}
             clients={clients}
             settings={settings}
+            hideProfessionalFilter={hideProfessionalFilter}
           />
         </div>
       </SheetContent>
@@ -115,16 +121,34 @@ export function AgendaFilters({ filters, onFiltersChange }: AgendaFiltersProps) 
   );
 }
 
-export function AgendaFilterForm({ filters, onFiltersChange, isOwner, team, services, session, clients, settings }: any) {
+export function AgendaFilterForm({
+  filters,
+  onFiltersChange,
+  isOwner,
+  team,
+  services,
+  session,
+  clients,
+  settings,
+  hideProfessionalFilter = false,
+}: any) {
   const hasActiveFilters =
-    (filters.professionalIds && filters.professionalIds.length > 0) ||
+    (!hideProfessionalFilter && filters.professionalIds && filters.professionalIds.length > 0) ||
     (filters.serviceIds && filters.serviceIds.length > 0) ||
     (filters.statuses && filters.statuses.length > 0) ||
     (filters.patientIds && filters.patientIds.length > 0) ||
     (filters.type && filters.type !== "ALL");
 
   const clearFilters = () => {
-    onFiltersChange({});
+    if (hideProfessionalFilter) {
+      onFiltersChange(
+        filters.professionalIds?.length
+          ? { professionalIds: filters.professionalIds }
+          : {},
+      );
+    } else {
+      onFiltersChange({});
+    }
   };
 
   const CustomTrigger = ({ placeholder }: { placeholder: string }) => (
@@ -199,7 +223,7 @@ export function AgendaFilterForm({ filters, onFiltersChange, isOwner, team, serv
       </div>
 
       {/* 2. Profissional */}
-      {isOwner && (
+      {isOwner && !hideProfessionalFilter && (
         <div className="space-y-1">
           <Label className="text-sm font-medium text-muted-foreground">
             Profissional

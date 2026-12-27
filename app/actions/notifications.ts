@@ -3,10 +3,23 @@
 
 import { requireAuth } from "@/lib/auth";
 import { getTenantPrisma, prisma } from "@/lib/prisma";
+import {
+  addBrasiliaDays,
+  formatBrasiliaDate,
+  getBrasiliaDayRange,
+  isPackageExpired,
+} from "@/lib/date-utils";
 
 export interface NotificationItem {
   id: string;
-  type: "CHECK_IN" | "BOOKING_REQUEST" | "CANCELLATION" | "LOW_STOCK" | "LAST_SESSION";
+  type:
+    | "CHECK_IN"
+    | "BOOKING_REQUEST"
+    | "CANCELLATION"
+    | "LOW_STOCK"
+    | "LAST_SESSION"
+    | "PACKAGE_EXPIRING"
+    | "PACKAGE_EXPIRED";
   title: string;
   description: string;
   timestamp: string;
@@ -56,13 +69,27 @@ export async function getNotificationsAction(): Promise<{
     });
     const isAutoBookingActive = Boolean(linkBio?.is_active);
 
+    const now = new Date();
+    const { startOfDay: startOfTodayBr, endOfDay: endOfTodayBr } =
+      getBrasiliaDayRange(now);
+    const in3DaysEnd = getBrasiliaDayRange(addBrasiliaDays(now, 3)).endOfDay;
+    const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
+    const todayDateBr = formatBrasiliaDate(now);
+
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const endOfToday = new Date();
     endOfToday.setHours(23, 59, 59, 999);
 
-    const [checkIns, bookingRequests, cancellations, lowStockItems, lastSessionAppts] =
-      await Promise.all([
+    const [
+      checkIns,
+      bookingRequests,
+      cancellations,
+      lowStockItems,
+      lastSessionAppts,
+      expiringPackagesRaw,
+      expiredPackagesRaw,
+    ] = await Promise.all([
         // 1. Check-ins recentes no Totem
         prisma.checkIn.findMany({
           where: {
@@ -143,6 +170,41 @@ export async function getNotificationsAction(): Promise<{
             package: { select: { total_sessions: true, name: true } },
           },
           take: 5,
+        }),
+
+        // 6. Pacotes vencendo hoje ou nos próximos 3 dias
+        prisma.package.findMany({
+          where: {
+            organization_id: admin.organizationId,
+            active: true,
+            paused_at: null,
+            expires_at: {
+              gte: startOfTodayBr,
+              lte: in3DaysEnd,
+            },
+          },
+          include: {
+            client: { select: { id: true, name: true } },
+          },
+          orderBy: { expires_at: "asc" },
+          take: 15,
+        }),
+
+        // 7. Pacotes vencidos nos últimos 7 dias
+        prisma.package.findMany({
+          where: {
+            organization_id: admin.organizationId,
+            paused_at: null,
+            expires_at: {
+              gte: sevenDaysAgo,
+              lte: endOfTodayBr,
+            },
+          },
+          include: {
+            client: { select: { id: true, name: true } },
+          },
+          orderBy: { expires_at: "desc" },
+          take: 10,
         }),
       ]);
 
@@ -239,6 +301,47 @@ export async function getNotificationsAction(): Promise<{
           actionLabel: "Ver na Agenda",
         });
       }
+    }
+
+    // Mapeia Pacotes vencendo hoje ou nos próximos 3 dias
+    for (const pkg of expiringPackagesRaw) {
+      if (!pkg.expires_at || pkg.used_sessions >= pkg.total_sessions) continue;
+      if (isPackageExpired(pkg.expires_at, now)) continue;
+
+      const expiryStr = formatBrasiliaDate(pkg.expires_at);
+      const isToday = expiryStr === todayDateBr;
+      const clientName = pkg.client?.name || "Cliente";
+
+      items.push({
+        id: `pkg-expiring-${pkg.id}-${expiryStr}`,
+        type: "PACKAGE_EXPIRING",
+        title: isToday
+          ? "Pacote vence hoje"
+          : "Pacote perto do vencimento",
+        description: isToday
+          ? `${clientName} — "${pkg.name}" encerra hoje (${expiryStr}) às 23h59.`
+          : `${clientName} — "${pkg.name}" vence em ${expiryStr}.`,
+        timestamp: isToday ? now.toISOString() : pkg.expires_at.toISOString(),
+        actionUrl: `/admin/clients/${pkg.client_id}`,
+        actionLabel: "Ver cliente",
+      });
+    }
+
+    // Mapeia Pacotes vencidos nos últimos 7 dias
+    for (const pkg of expiredPackagesRaw) {
+      if (!pkg.expires_at || !isPackageExpired(pkg.expires_at, now)) continue;
+      const expiryStr = formatBrasiliaDate(pkg.expires_at);
+      const clientName = pkg.client?.name || "Cliente";
+
+      items.push({
+        id: `pkg-expired-${pkg.id}`,
+        type: "PACKAGE_EXPIRED",
+        title: "Pacote vencido e bloqueado",
+        description: `O pacote "${pkg.name}" de ${clientName} venceu em ${expiryStr} e foi bloqueado automaticamente.`,
+        timestamp: pkg.expires_at.toISOString(),
+        actionUrl: `/admin/clients/${pkg.client_id}`,
+        actionLabel: "Renovar pacote",
+      });
     }
 
     // Ordena do mais recente para o mais antigo

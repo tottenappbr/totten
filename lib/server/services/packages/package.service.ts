@@ -1,10 +1,19 @@
 // lib/server/services/packages/package.service.ts (Schema atualizado com due_date)
-import { getTenantPrisma } from "@/lib/prisma";
+import { getTenantPrisma, prisma as rootPrisma } from "@/lib/prisma";
 import { PaymentMethod } from "@prisma/client";
 import { triggerZibeeSyncByIds, deleteTransactionFromZibee } from "@/lib/server/integrations/zibee.service";
 import { createSettledRevenueWithFee } from "@/lib/server/services/payments/settlement.service";
 import { getOrganizationEntitlements } from "@/lib/server/services/subscription/entitlements";
-import { addBrasiliaMonths } from "@/lib/date-utils";
+import {
+  addBrasiliaDays,
+  addBrasiliaMonths,
+  calculatePackageExpirationDate,
+  calculateRemainingBrasiliaDays,
+  getBrasiliaDayRange,
+  isPackageExpired,
+  formatBrasiliaDate,
+} from "@/lib/date-utils";
+import { notifyExpiredPackage } from "@/lib/server/services/packages/package-expiry-alerts.service";
 
 export class PackageService {
   /**
@@ -204,6 +213,7 @@ export class PackageService {
       generate_installments,
       installments_count,
       package_template_id,
+      base_date,
     } = data;
 
     let finalPaymentMethodId = payment_method_id || null;
@@ -273,7 +283,7 @@ export class PackageService {
       const validActiveCount = existingActivePackages.filter(
         (p) =>
           p.used_sessions < p.total_sessions &&
-          (!p.expires_at || p.expires_at > now),
+          !isPackageExpired(p.expires_at, now),
       ).length;
 
       if (validActiveCount >= entitlements.maxActivePackagesPerClient) {
@@ -318,8 +328,11 @@ export class PackageService {
           });
 
           if (!settings || settings.package_validity_mode === "ACQUISITION") {
-            expiresAt = new Date();
-            expiresAt.setDate(expiresAt.getDate() + template.validity_days);
+            const startDate = base_date ? new Date(base_date) : new Date();
+            expiresAt = calculatePackageExpirationDate(
+              startDate,
+              template.validity_days,
+            );
           }
         }
       }
@@ -488,27 +501,125 @@ export class PackageService {
   }
 
   /**
-   * Processa pacotes expirados criando agendamentos "VENCIDO"
-   * para consumir o saldo remanescente.
+   * Ativa a validade de um pacote no modo FIRST_BOOKING caso ainda não possua expires_at.
+   * Seguro para chamar em criação de agendamento, baixa manual, conclusão na agenda e Totem.
    */
-  static async processExpiredPackages(organizationId: string) {
-    const prisma = getTenantPrisma(organizationId);
+  static async activateFirstBookingExpirationIfNeeded(
+    tx: any,
+    pkg: {
+      id: string;
+      expires_at: Date | null;
+      package_template_id: string | null;
+    },
+    organizationId: string,
+    referenceDate: Date = new Date(),
+  ): Promise<Date | null> {
+    if (pkg.expires_at) {
+      return new Date(pkg.expires_at);
+    }
 
-    // Buscar pacotes ativos, com data de expiração no passado, e que tenham sessões sobrando
-    const expiredPackagesRaw = await prisma.package.findMany({
-      where: {
-        organization_id: organizationId,
-        active: true,
-        expires_at: { lt: new Date() },
-      },
+    if (!pkg.package_template_id) {
+      return null;
+    }
+
+    const settings = await tx.settings.findUnique({
+      where: { organization_id: organizationId },
+      select: { package_validity_mode: true },
     });
 
-    const expiredPackages = expiredPackagesRaw.filter(p => p.used_sessions < p.total_sessions);
+    if (settings?.package_validity_mode !== "FIRST_BOOKING") {
+      return null;
+    }
+
+    const template = await tx.packageTemplate.findUnique({
+      where: { id: pkg.package_template_id },
+      select: { validity_days: true },
+    });
+
+    if (!template?.validity_days) {
+      return null;
+    }
+
+    const expiresAt = calculatePackageExpirationDate(
+      referenceDate,
+      template.validity_days,
+    );
+
+    await tx.package.update({
+      where: { id: pkg.id },
+      data: { expires_at: expiresAt },
+    });
+
+    return expiresAt;
+  }
+
+  /**
+   * Processa pacotes expirados criando agendamentos "VENCIDO" para consumir
+   * o saldo remanescente, arquivando o pacote e convertendo agendamentos futuros
+   * pendentes em avulsos com log de auditoria.
+   * Quando organizationId é omitido, processa globalmente (para uso no cron).
+   */
+  static async processExpiredPackages(
+    organizationId?: string,
+  ): Promise<{ expiredPackagesCount: number }> {
+    const db = (
+      organizationId ? getTenantPrisma(organizationId) : rootPrisma
+    ) as typeof rootPrisma;
+    const now = new Date();
+
+    // Buscar pacotes ativos não pausados com expires_at no passado; refina em memória até 23:59:59 de Brasília
+    const expiredPackagesRaw = await db.package.findMany({
+      where: {
+        ...(organizationId ? { organization_id: organizationId } : {}),
+        active: true,
+        paused_at: null,
+        expires_at: { lt: now },
+      },
+      include: {
+        client: { select: { name: true } },
+      },
+      orderBy: { expires_at: "asc" },
+      ...(organizationId ? {} : { take: 200 }),
+    });
+
+    const expiredPackages = expiredPackagesRaw.filter((p) =>
+      isPackageExpired(p.expires_at, now),
+    );
+
+    let expiredPackagesCount = 0;
+    const newlyExpiredPackages: Array<{
+      id: string;
+      name: string;
+      organization_id: string;
+      client_id: string;
+      clientName: string;
+      expires_at: Date | null;
+      remainingSessions: number;
+    }> = [];
 
     for (const pkg of expiredPackages) {
-      const remaining = pkg.total_sessions - pkg.used_sessions;
-      if (remaining > 0) {
-        await prisma.$transaction(async (tx) => {
+      const remaining = Math.max(0, pkg.total_sessions - pkg.used_sessions);
+      const orgId = pkg.organization_id;
+      const expiryLabel = pkg.expires_at
+        ? formatBrasiliaDate(pkg.expires_at)
+        : "data anterior";
+
+      const didExpire = await db.$transaction(async (tx) => {
+        // Trava atômica: garante que apenas uma execução processe e notifique este vencimento
+        const lockResult = await tx.package.updateMany({
+          where: { id: pkg.id, active: true },
+          data: {
+            used_sessions:
+              remaining > 0 ? pkg.total_sessions : pkg.used_sessions,
+            active: false,
+          },
+        });
+
+        if (lockResult.count === 0) {
+          return false;
+        }
+
+        if (remaining > 0) {
           // Criar N agendamentos fantasmas com status VENCIDO
           const newAppointments = [];
           for (let i = 0; i < remaining; i++) {
@@ -521,7 +632,7 @@ export class PackageService {
               client_id: pkg.client_id,
               service_id: pkg.service_id,
               package_id: pkg.id,
-              organization_id: organizationId,
+              organization_id: orgId,
               snapshot_service_name: pkg.snapshot_service_name,
               snapshot_service_price: pkg.snapshot_service_price,
               snapshot_service_duration: pkg.snapshot_service_duration,
@@ -530,27 +641,304 @@ export class PackageService {
 
           await tx.appointment.createMany({ data: newAppointments });
 
-          // Atualizar o pacote para consumir as sessões e arquivá-lo (pois acabou)
-          await tx.package.update({
-            where: { id: pkg.id },
-            data: {
-              used_sessions: pkg.total_sessions,
-              active: false, // Arquiva automaticamente ao consumir tudo
-            },
-          });
-
-          // Registrar log
+          // Registrar log de expiração
           await tx.clientNote.create({
             data: {
               client_id: pkg.client_id,
-              organization_id: organizationId,
-              text: `O pacote "${pkg.name}" expirou. Foram geradas ${remaining} sessões vencidas automaticamente.`,
+              organization_id: orgId,
+              text: `O pacote "${pkg.name}" expirou em ${expiryLabel}. Foram geradas ${remaining} sessões vencidas automaticamente.`,
               date: new Date(),
-            }
+            },
           });
+        }
+
+        // Converter eventuais agendamentos futuros pendentes vinculados ao pacote expirado
+        const pendingAppointments = await tx.appointment.findMany({
+          where: {
+            package_id: pkg.id,
+            organization_id: orgId,
+            status: {
+              in: ["PENDENTE", "CONFIRMADO", "SOLICITADO"],
+            },
+          },
+          include: {
+            service: { select: { name: true } },
+          },
+        });
+
+        if (pendingAppointments.length > 0) {
+          await tx.appointment.updateMany({
+            where: {
+              id: { in: pendingAppointments.map((a: any) => a.id) },
+            },
+            data: {
+              package_id: null,
+              has_charge: true,
+            },
+          });
+
+          for (const appt of pendingAppointments) {
+            const dateStr = new Intl.DateTimeFormat("pt-BR", {
+              dateStyle: "short",
+              timeStyle: "short",
+              timeZone: "America/Sao_Paulo",
+            }).format(appt.date_time);
+
+            const serviceName =
+              appt.snapshot_service_name || appt.service?.name || "Serviço";
+
+            await tx.clientNote.create({
+              data: {
+                client_id: appt.client_id,
+                organization_id: orgId,
+                text: `Ação: O agendamento futuro de ${serviceName} do dia ${dateStr} foi convertido para avulso a cobrar porque o pacote "${pkg.name}" expirou em ${expiryLabel}.`,
+                date: new Date(),
+              },
+            });
+          }
+        }
+
+        return true;
+      });
+
+      if (didExpire) {
+        expiredPackagesCount += 1;
+        newlyExpiredPackages.push({
+          id: pkg.id,
+          name: pkg.name,
+          organization_id: orgId,
+          client_id: pkg.client_id,
+          clientName: pkg.client?.name || "Cliente",
+          expires_at: pkg.expires_at,
+          remainingSessions: remaining,
         });
       }
     }
+
+    // Dispara alertas (E-mail + Web Push) fora da transação e de forma não-bloqueante
+    for (const expiredPkg of newlyExpiredPackages) {
+      await notifyExpiredPackage(expiredPkg).catch((err) =>
+        console.warn("[PROCESS_EXPIRED_NOTIFY]", expiredPkg.id, err),
+      );
+    }
+
+    return { expiredPackagesCount };
+  }
+
+  /**
+   * Pausa um pacote ativo, congelando os dias restantes até o vencimento e
+   * exigindo o motivo da pausa. Opcionalmente aceita data de retorno automático.
+   */
+  static async pausePackage(
+    organizationId: string,
+    packageId: string,
+    options: {
+      reason: string;
+      pauseUntil?: string | Date | null;
+      adminName?: string;
+    },
+  ) {
+    const db = getTenantPrisma(organizationId);
+    const cleanReason = (options.reason || "").trim();
+
+    if (cleanReason.length < 3) {
+      throw new Error("PAUSE_REASON_REQUIRED");
+    }
+
+    const pkg = await db.package.findUnique({
+      where: { id: packageId, organization_id: organizationId },
+    });
+
+    if (!pkg) {
+      throw new Error("PACKAGE_NOT_FOUND");
+    }
+
+    if (pkg.paused_at) {
+      throw new Error("PACKAGE_ALREADY_PAUSED");
+    }
+
+    if (!pkg.active) {
+      throw new Error("PACKAGE_INACTIVE");
+    }
+
+    const now = new Date();
+    if (isPackageExpired(pkg.expires_at, now)) {
+      throw new Error("PACKAGE_EXPIRED");
+    }
+
+    if (pkg.used_sessions >= pkg.total_sessions) {
+      throw new Error("PACKAGE_COMPLETED");
+    }
+
+    let pauseUntilDate: Date | null = null;
+    if (options.pauseUntil) {
+      const targetStart = getBrasiliaDayRange(options.pauseUntil).startOfDay;
+      const todayEnd = getBrasiliaDayRange(now).endOfDay;
+      if (targetStart.getTime() <= todayEnd.getTime()) {
+        throw new Error("INVALID_PAUSE_UNTIL");
+      }
+      pauseUntilDate = targetStart;
+    }
+
+    const remainingDays = pkg.expires_at
+      ? calculateRemainingBrasiliaDays(pkg.expires_at, now)
+      : null;
+
+    const updated = await db.$transaction(async (tx) => {
+      const res = await tx.package.update({
+        where: { id: pkg.id, organization_id: organizationId },
+        data: {
+          paused_at: now,
+          pause_reason: cleanReason,
+          pause_until: pauseUntilDate,
+          paused_remaining_days: remainingDays,
+        },
+      });
+
+      const daysInfo =
+        remainingDays !== null
+          ? ` (${remainingDays} ${remainingDays === 1 ? "dia guardado" : "dias guardados"})`
+          : "";
+      const returnInfo = pauseUntilDate
+        ? ` Retorno automático em ${formatBrasiliaDate(pauseUntilDate)}.`
+        : " Sem data de retorno definida.";
+
+      await tx.clientNote.create({
+        data: {
+          client_id: pkg.client_id,
+          organization_id: organizationId,
+          text: `Ação: Pacote "${pkg.name}" pausado por ${options.adminName || "Administrador"}${daysInfo}. Motivo: ${cleanReason}.${returnInfo}`,
+          date: now,
+        },
+      });
+
+      return res;
+    });
+
+    return updated;
+  }
+
+  /**
+   * Retoma um pacote pausado, devolvendo os dias de validade que estavam guardados
+   * a partir da data atual (até 23h59 Brasília) e registrando auditoria.
+   */
+  static async resumePackage(
+    organizationId: string,
+    packageId: string,
+    options?: {
+      adminName?: string;
+      automatic?: boolean;
+    },
+  ) {
+    const db = getTenantPrisma(organizationId);
+
+    const pkg = await db.package.findUnique({
+      where: { id: packageId, organization_id: organizationId },
+    });
+
+    if (!pkg) {
+      throw new Error("PACKAGE_NOT_FOUND");
+    }
+
+    if (!pkg.paused_at) {
+      throw new Error("PACKAGE_NOT_PAUSED");
+    }
+
+    const now = new Date();
+    const newExpiresAt =
+      pkg.paused_remaining_days && pkg.paused_remaining_days > 0
+        ? getBrasiliaDayRange(addBrasiliaDays(now, pkg.paused_remaining_days))
+            .endOfDay
+        : pkg.expires_at;
+
+    const updated = await db.$transaction(async (tx) => {
+      const lock = await tx.package.updateMany({
+        where: {
+          id: pkg.id,
+          organization_id: organizationId,
+          paused_at: { not: null },
+        },
+        data: {
+          paused_at: null,
+          pause_reason: null,
+          pause_until: null,
+          paused_remaining_days: null,
+          expires_at: newExpiresAt,
+        },
+      });
+
+      if (lock.count === 0) {
+        return null;
+      }
+
+      const actor = options?.automatic
+        ? "automaticamente na data prevista"
+        : `por ${options?.adminName || "Administrador"}`;
+      const expiryInfo = newExpiresAt
+        ? ` Nova validade: ${formatBrasiliaDate(newExpiresAt)}.`
+        : "";
+      const previousReason = pkg.pause_reason
+        ? ` Motivo anterior: ${pkg.pause_reason}.`
+        : "";
+
+      await tx.clientNote.create({
+        data: {
+          client_id: pkg.client_id,
+          organization_id: organizationId,
+          text: `Ação: Pacote "${pkg.name}" retomado ${actor}.${expiryInfo}${previousReason}`,
+          date: now,
+        },
+      });
+
+      return await tx.package.findUnique({
+        where: { id: pkg.id },
+      });
+    });
+
+    return updated;
+  }
+
+  /**
+   * Retoma automaticamente pacotes pausados cuja data de retorno programada (pause_until)
+   * já foi atingida. Quando organizationId é omitido, processa globalmente (cron).
+   */
+  static async processScheduledPackageResumes(
+    organizationId?: string,
+  ): Promise<{ resumedPackagesCount: number }> {
+    const db = (
+      organizationId ? getTenantPrisma(organizationId) : rootPrisma
+    ) as typeof rootPrisma;
+    const now = new Date();
+
+    const toResume = await db.package.findMany({
+      where: {
+        ...(organizationId ? { organization_id: organizationId } : {}),
+        active: true,
+        paused_at: { not: null },
+        pause_until: { lte: now },
+      },
+      select: {
+        id: true,
+        organization_id: true,
+      },
+      orderBy: { pause_until: "asc" },
+      ...(organizationId ? {} : { take: 200 }),
+    });
+
+    let resumedPackagesCount = 0;
+
+    for (const pkg of toResume) {
+      try {
+        const res = await this.resumePackage(pkg.organization_id, pkg.id, {
+          automatic: true,
+        });
+        if (res) resumedPackagesCount += 1;
+      } catch (err) {
+        console.warn("[PROCESS_SCHEDULED_RESUME]", pkg.id, err);
+      }
+    }
+
+    return { resumedPackagesCount };
   }
 
   /**

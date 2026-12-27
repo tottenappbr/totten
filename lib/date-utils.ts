@@ -217,3 +217,98 @@ export function generateRecurrentDates(
 
   return dates;
 }
+
+/**
+ * Adiciona dias corridos a uma data mantendo o horário seguro de meio-dia no fuso de Brasília.
+ */
+export function addBrasiliaDays(baseDate: Date, daysToAdd: number): Date {
+  const baseParts = getBrasiliaDateParts(baseDate);
+  const bM = String(baseParts.month).padStart(2, "0");
+  const bD = String(baseParts.day).padStart(2, "0");
+  const midday = new Date(`${baseParts.year}-${bM}-${bD}T12:00:00-03:00`);
+
+  const target = new Date(midday.getTime() + daysToAdd * 24 * 60 * 60 * 1000);
+  const targetParts = getBrasiliaDateParts(target);
+  const tM = String(targetParts.month).padStart(2, "0");
+  const tD = String(targetParts.day).padStart(2, "0");
+
+  return new Date(`${targetParts.year}-${tM}-${tD}T12:00:00-03:00`);
+}
+
+/**
+ * Calcula a data de expiração de um pacote/plano sempre às 23:59:59.999 no fuso de Brasília.
+ * - 365 dias = 12 meses calendário
+ * - Múltiplos de 30 dias (30, 60, 90, 180...) = meses calendário (ex: 22/03 → 22/04)
+ * - Demais valores = dias corridos
+ */
+export function calculatePackageExpirationDate(
+  baseDate: Date,
+  validityDays: number,
+): Date {
+  let targetDate: Date;
+
+  if (validityDays === 365) {
+    targetDate = addBrasiliaMonths(baseDate, 12);
+  } else if (validityDays >= 30 && validityDays % 30 === 0) {
+    targetDate = addBrasiliaMonths(baseDate, validityDays / 30);
+  } else {
+    targetDate = addBrasiliaDays(baseDate, validityDays);
+  }
+
+  return getBrasiliaDayRange(targetDate).endOfDay;
+}
+
+/**
+ * Normaliza uma data de expiração de pacote para o fim do dia (23:59:59.999) em Brasília.
+ */
+export function normalizePackageExpirationDate(dateInput: Date | string): Date {
+  return getBrasiliaDayRange(dateInput).endOfDay;
+}
+
+/**
+ * Verifica se um pacote está vencido comparando com o fim do dia (23:59:59.999)
+ * da data de expiração no fuso de Brasília.
+ */
+export function isPackageExpired(
+  expiresAt: Date | string | null | undefined,
+  now: Date = new Date(),
+): boolean {
+  if (!expiresAt) return false;
+  const endOfExpiryDay = getBrasiliaDayRange(expiresAt).endOfDay;
+  return now.getTime() > endOfExpiryDay.getTime();
+}
+
+/**
+ * Formata uma data no padrão dd/MM/yyyy explicitamente no fuso horário de Brasília,
+ * evitando deslocamento de +1 dia em servidores UTC para datas em 23:59:59-03:00.
+ */
+export function formatBrasiliaDate(date: Date | string): string {
+  return new Intl.DateTimeFormat("pt-BR", {
+    timeZone: BRAZIL_TIMEZONE,
+    day: "2-digit",
+    month: "2-digit",
+    year: "numeric",
+  }).format(new Date(date));
+}
+
+/**
+ * Calcula quantos dias inteiros restam até o vencimento no fuso de Brasília.
+ * Se já estiver vencido, retorna 0. Se vencer hoje, retorna 1.
+ */
+export function calculateRemainingBrasiliaDays(
+  expiresAt: Date | string,
+  referenceDate: Date = new Date(),
+): number {
+  if (isPackageExpired(expiresAt, referenceDate)) {
+    return 0;
+  }
+
+  const refParts = getBrasiliaDateParts(referenceDate);
+  const expParts = getBrasiliaDateParts(expiresAt);
+
+  const refUtc = Date.UTC(refParts.year, refParts.month - 1, refParts.day);
+  const expUtc = Date.UTC(expParts.year, expParts.month - 1, expParts.day);
+
+  const diffDays = Math.round((expUtc - refUtc) / (24 * 60 * 60 * 1000));
+  return Math.max(1, diffDays);
+}

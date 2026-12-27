@@ -28,6 +28,21 @@ const errorMessages: Record<string, { title: string; description: string }> = {
     description:
       "Você não possui um pacote de sessões ativo. Fale com a recepção.",
   },
+  PACKAGE_PAUSED: {
+    title: "Pacote pausado",
+    description:
+      "Este pacote está pausado no momento. Por favor, procure a recepção para retomar.",
+  },
+  PACKAGE_EXPIRED: {
+    title: "Pacote vencido",
+    description:
+      "Seu pacote está vencido. Por favor, dirija-se à recepção para renovar.",
+  },
+  NO_APPOINTMENT_OR_PACKAGE: {
+    title: "Nenhum horário ou pacote ativo",
+    description:
+      "Não encontramos agendamento para hoje nem um pacote ativo no seu cadastro. Fale com a recepção.",
+  },
   CHECKIN_DUPLICATE: {
     title: "Check-in já realizado",
     description:
